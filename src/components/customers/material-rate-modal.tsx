@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { exportCustomerRatesToPDF } from '@/lib/pdf-rates';
 import { shareCustomerRatesViaWhatsApp } from '@/lib/whatsapp';
-import { deduplicateMaterialRates } from '@/lib/utils';
+import { deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
 
 interface MaterialRateModalProps {
   customer: Customer;
@@ -82,7 +82,13 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
 
   const filteredRates = activeSiteFilter === 'all'
     ? rates
-    : rates.filter((r) => r.site_name === activeSiteFilter || r.site_id === activeSiteFilter);
+    : rates.filter((r) => {
+        const filterKey = normalizeSiteKey(activeSiteFilter);
+        return (
+          (r.site_id && r.site_id === activeSiteFilter) ||
+          (filterKey && normalizeSiteKey(r.site_name) === filterKey)
+        );
+      });
 
   const handleAddRow = () => {
     const newId = `mr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -203,6 +209,7 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
       material_rates: deduped,
       transportation_charges: tc,
       selection_charges: sc,
+      replace_material_rates: true,
     });
     showToast(`Saved ${deduped.length} agreed material rate(s) successfully!`, 'success');
     if (onSaved) onSaved(deduped);
@@ -258,7 +265,10 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
 
               {sites.map((s, idx) => {
                 const sName = s.site_name || `Site ${idx + 1}`;
-                const count = rates.filter((r) => r.site_name === sName || r.site_id === s.id).length;
+                const sKey = normalizeSiteKey(sName);
+                const count = rates.filter(
+                  (r) => (s.id && r.site_id === s.id) || (sKey && normalizeSiteKey(r.site_name) === sKey)
+                ).length;
                 return (
                   <button
                     key={s.id || idx}

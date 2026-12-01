@@ -545,17 +545,35 @@ export function exportQuotationToPDF(
   const applyGst = Boolean(quotation.apply_gst);
   const transportCharges = Number(quotation.transportation_charges || 0);
   const selectionCharges = Number(quotation.selection_charges || 0);
+  const discountAmount = Number(quotation.discount_amount || 0);
   const itemsSubtotal = (quotation.items || []).reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
-  const subtotalAmount = Number(quotation.subtotal_amount || (itemsSubtotal + transportCharges + selectionCharges));
+  const grossSubtotal = itemsSubtotal + transportCharges + selectionCharges;
+  const subtotalAmount =
+    quotation.subtotal_amount != null
+      ? Number(quotation.subtotal_amount)
+      : Math.max(0, grossSubtotal - discountAmount);
   const cgstAmount = quotation.cgst_amount ?? (applyGst ? Math.round(subtotalAmount * 0.09) : 0);
   const sgstAmount = quotation.sgst_amount ?? (applyGst ? Math.round(subtotalAmount * 0.09) : 0);
   const applyAdditional9 = Boolean(quotation.apply_additional_9);
   const additional9Amount = quotation.additional_9_amount ?? (applyAdditional9 ? Math.round(subtotalAmount * 0.09) : 0);
   const grandTotal = Number(quotation.total_amount || (subtotalAmount + cgstAmount + sgstAmount + additional9Amount));
 
+  // Count how many summary rows will render so we adjust row height cleanly if > 5 rows
+  const totalSummaryRows =
+    (transportCharges > 0 || selectionCharges > 0 || discountAmount > 0 ? 1 : 0) +
+    (transportCharges > 0 ? 1 : 0) +
+    (selectionCharges > 0 ? 1 : 0) +
+    (discountAmount > 0 ? 1 : 0) +
+    (applyGst ? 3 : transportCharges > 0 || selectionCharges > 0 || discountAmount > 0 ? 1 : 0) +
+    (applyGst && applyAdditional9 && additional9Amount > 0 ? 1 : 0) +
+    1; // GRAND TOTAL
+
+  const compactRows = totalSummaryRows >= 7;
   const rightAmountColWidth = isA4 ? 26 : 21;
   const renderTotalRow = (label: string, value: string, isGrandTotal = false) => {
-    const rowH = isGrandTotal ? (isA4 ? 5.8 : 5.0) : (isA4 ? 4.4 : 3.8);
+    const rowH = isGrandTotal
+      ? (isA4 ? (compactRows ? 5.2 : 5.8) : (compactRows ? 4.5 : 5.0))
+      : (isA4 ? (compactRows ? 3.8 : 4.4) : (compactRows ? 3.3 : 3.8));
     if (isGrandTotal) {
       doc.setFillColor(235, 238, 242);
       doc.rect(rightX, totalsY, rightColWidth, rowH, 'F');
@@ -566,18 +584,21 @@ export function exportQuotationToPDF(
     doc.line(rightX + rightColWidth - rightAmountColWidth, totalsY, rightX + rightColWidth - rightAmountColWidth, totalsY + rowH);
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(isGrandTotal ? (isA4 ? 8.2 : 7.2) : (isA4 ? 7.2 : 6.3));
+    doc.setFontSize(isGrandTotal ? (isA4 ? 8.2 : 7.2) : (isA4 ? (compactRows ? 6.8 : 7.2) : (compactRows ? 5.9 : 6.3)));
     doc.setTextColor(...blackColor);
-    doc.text(label, rightX + 2.5, totalsY + (isGrandTotal ? (isA4 ? 4.0 : 3.5) : (isA4 ? 3.1 : 2.7)));
-    doc.text(value, rightX + rightColWidth - 2.0, totalsY + (isGrandTotal ? (isA4 ? 4.0 : 3.5) : (isA4 ? 3.1 : 2.7)), {
+    const textOffsetY = isGrandTotal
+      ? (isA4 ? (compactRows ? 3.6 : 4.0) : (compactRows ? 3.2 : 3.5))
+      : (isA4 ? (compactRows ? 2.7 : 3.1) : (compactRows ? 2.4 : 2.7));
+    doc.text(label, rightX + 2.5, totalsY + textOffsetY);
+    doc.text(value, rightX + rightColWidth - 2.0, totalsY + textOffsetY, {
       align: 'right',
     });
 
     totalsY += rowH;
   };
 
-  // Render charges breakdown
-  if (transportCharges > 0 || selectionCharges > 0) {
+  // Render charges & discount breakdown
+  if (transportCharges > 0 || selectionCharges > 0 || discountAmount > 0) {
     renderTotalRow('ITEMS SUBTOTAL', formatAmountNum(itemsSubtotal));
     if (transportCharges > 0) {
       renderTotalRow('DELIVERY CHARGES', formatAmountNum(transportCharges));
@@ -585,10 +606,17 @@ export function exportQuotationToPDF(
     if (selectionCharges > 0) {
       renderTotalRow('LOADING / UNLOADING', formatAmountNum(selectionCharges));
     }
+    if (discountAmount > 0) {
+      const discLabel =
+        quotation.discount_type === 'percent' && quotation.discount_value
+          ? `DISCOUNT (${quotation.discount_value}%)`
+          : 'DISCOUNT';
+      renderTotalRow(discLabel, `-${formatAmountNum(discountAmount)}`);
+    }
   }
 
   // Render totals: If GST is applied, show Sub Total, CGST, SGST, Grand Total.
-  // If NO GST, show Sub Total (if charges exist) + Grand Total
+  // If NO GST, show Sub Total (if charges or discount exist) + Grand Total
   if (applyGst) {
     renderTotalRow('SUB TOTAL', formatAmountNum(subtotalAmount));
     renderTotalRow('CGST 9%', formatAmountNum(cgstAmount));
@@ -598,7 +626,7 @@ export function exportQuotationToPDF(
     }
     renderTotalRow('GRAND TOTAL', formatAmountNum(grandTotal), true);
   } else {
-    if (transportCharges > 0 || selectionCharges > 0) {
+    if (transportCharges > 0 || selectionCharges > 0 || discountAmount > 0) {
       renderTotalRow('SUB TOTAL', formatAmountNum(subtotalAmount));
     }
     renderTotalRow('GRAND TOTAL', formatAmountNum(grandTotal), true);

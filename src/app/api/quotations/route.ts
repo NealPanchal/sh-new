@@ -4,7 +4,7 @@ import { getAllQuotations, saveQuotationsAsync, getAllCustomers } from '@/lib/se
 import { syncFromFirestoreIfCold, invalidateDataCache } from '@/lib/server-storage';
 import { deleteDocFromFirestoreRest } from '@/lib/server-firestore';
 import { Quotation } from '@/types';
-import { deduplicateMaterialRates } from '@/lib/utils';
+import { deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -146,7 +146,7 @@ export async function POST(req: NextRequest) {
         const existingRates = Array.isArray(cust.material_rates) ? [...cust.material_rates] : [];
         const rateMap = new Map<string, any>();
         const getRateKey = (mr: any) => {
-          const sKey = (mr.site_name || mr.site_id || '').trim().toLowerCase();
+          const sKey = normalizeSiteKey(mr.site_name || mr.site_id);
           const raw = (mr.particulars || mr.material || '').trim();
           const cleanParticulars = raw.replace(/^\s*\[\s*([^\]]+?)\s*\]\s*/, '').trim().toLowerCase();
           let r = (mr.room || 'general').trim().toLowerCase();
@@ -154,8 +154,7 @@ export async function POST(req: NextRequest) {
           if (bracketMatch && r === 'general') {
             r = bracketMatch[1].trim().toLowerCase();
           }
-          const cKey = (mr.code || '').trim().toLowerCase();
-          return `${sKey}::${r}::${cleanParticulars}::${cKey}`;
+          return `${sKey}::${r}::${cleanParticulars}`;
         };
 
         existingRates.forEach((mr: any) => {
@@ -207,13 +206,13 @@ export async function POST(req: NextRequest) {
 
           const desc = rawDesc;
           const brand = (it.brand || '').trim();
+          const itemCode = ((it as any).code || (it as any).item_code || it.product_id || it.colour_finish || '').trim();
           const sId = q.site_id || null;
           const sName = q.site_name || null;
-          const sKey = (sName || sId || '').trim().toLowerCase();
+          const sKey = normalizeSiteKey(sName || sId);
           const rKey = (extractedRoom || 'General').toLowerCase();
           const mKey = desc.toLowerCase();
-          const cKey = (it.colour_finish || '').trim().toLowerCase();
-          const key = `${sKey}::${rKey}::${mKey}::${cKey}`;
+          const key = `${sKey}::${rKey}::${mKey}`;
 
           const prev = rateMap.get(key);
           if (prev) {
@@ -224,7 +223,7 @@ export async function POST(req: NextRequest) {
               company_name: brand || prev.company_name || 'Showhouse',
               rate: rate,
               room: (prev.room && prev.room !== 'General') ? prev.room : (extractedRoom || prev.room || 'General'),
-              code: it.colour_finish || prev.code || '',
+              code: itemCode || prev.code || '',
               site_id: sId || prev.site_id,
               site_name: sName || prev.site_name,
             });
@@ -236,7 +235,7 @@ export async function POST(req: NextRequest) {
               material: desc,
               particulars: desc,
               room: extractedRoom || 'General',
-              code: it.colour_finish || '',
+              code: itemCode,
               company_name: brand || 'Showhouse',
               rate: rate,
             });

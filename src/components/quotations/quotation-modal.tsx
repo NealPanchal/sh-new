@@ -4,9 +4,10 @@ import React, { useState, useEffect } from 'react';
 import { Customer, CustomerSite, Quotation, QuotationItem, UnitType } from '@/types';
 import { useApp } from '@/lib/context';
 import { getCurrentUser } from '@/lib/auth';
-import { X, Plus, Trash2, Layers, Send, Save, Download, Building2, Calendar, FileText } from 'lucide-react';
+import { X, Plus, Trash2, Layers, Send, Save, Download, Building2, Calendar, FileText, Tag } from 'lucide-react';
 import { shareQuotationViaWhatsApp } from '@/lib/whatsapp';
 import { exportQuotationToPDF } from '@/lib/pdf-quotation';
+import { deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
 
 interface QuotationModalProps {
   customer: Customer;
@@ -43,6 +44,16 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
   );
   const [selectionCharges, setSelectionCharges] = useState(
     editQuotation?.selection_charges ? String(editQuotation.selection_charges) : ''
+  );
+  const [discountType, setDiscountType] = useState<'percent' | 'amount'>(
+    editQuotation?.discount_type === 'amount' ? 'amount' : 'percent'
+  );
+  const [discountValue, setDiscountValue] = useState(
+    editQuotation?.discount_value
+      ? String(editQuotation.discount_value)
+      : editQuotation?.discount_amount
+      ? String(editQuotation.discount_amount)
+      : ''
   );
   const [preparedBy, setPreparedBy] = useState(currentUser?.name || 'Vrushank');
   const [notes, setNotes] = useState('');
@@ -108,19 +119,23 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
     },
   ]);
 
-  // Helper to filter materials strictly for the selected site
-  const getMaterialsForSite = (siteName?: string | null, siteId?: string | null) => {
-    if (!customer.material_rates || customer.material_rates.length === 0) return [];
+  // Helper to filter materials strictly for the selected site (deduplicated)
+  const customerRates = React.useMemo(() => {
+    return deduplicateMaterialRates(customer.material_rates, customer.sites);
+  }, [customer.material_rates, customer.sites]);
 
-    const targetName = (siteName || '').trim().toLowerCase();
+  const getMaterialsForSite = (siteName?: string | null, siteId?: string | null) => {
+    if (!customerRates || customerRates.length === 0) return [];
+
+    const targetKey = normalizeSiteKey(siteName);
     const targetId = (siteId || '').trim();
 
-    if (targetName && targetName !== 'all sites') {
+    if (targetKey && targetKey !== 'all sites') {
       // 1. Strict match by site_name or site_id
-      const strictMatches = customer.material_rates.filter((mr) => {
-        const mrSiteName = (mr.site_name || '').trim().toLowerCase();
+      const strictMatches = customerRates.filter((mr) => {
+        const mrSiteKey = normalizeSiteKey(mr.site_name);
         const mrSiteId = (mr.site_id || '').trim();
-        return (mrSiteName && mrSiteName === targetName) || (targetId && mrSiteId && mrSiteId === targetId);
+        return (mrSiteKey && mrSiteKey === targetKey) || (targetId && mrSiteId && mrSiteId === targetId);
       });
 
       if (strictMatches.length > 0) {
@@ -128,16 +143,16 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
       }
 
       // 2. If no rates are tagged strictly for this site, fall back to unassigned / "All Sites"
-      const generalMatches = customer.material_rates.filter((mr) => {
-        const mrSiteName = (mr.site_name || '').trim().toLowerCase();
-        return !mrSiteName || mrSiteName === 'all sites';
+      const generalMatches = customerRates.filter((mr) => {
+        const mrSiteKey = normalizeSiteKey(mr.site_name);
+        return !mrSiteKey || mrSiteKey === 'all sites';
       });
       if (generalMatches.length > 0) {
         return generalMatches;
       }
     }
 
-    return customer.material_rates;
+    return customerRates;
   };
 
   // Helper to populate items for a site
@@ -186,6 +201,16 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
       setApplyGst(Boolean(editQuotation.apply_gst));
       setTransportCharges(editQuotation.transportation_charges ? String(editQuotation.transportation_charges) : '');
       setSelectionCharges(editQuotation.selection_charges ? String(editQuotation.selection_charges) : '');
+      if (editQuotation.discount_value != null && Number(editQuotation.discount_value) > 0) {
+        setDiscountType(editQuotation.discount_type === 'amount' ? 'amount' : 'percent');
+        setDiscountValue(String(editQuotation.discount_value));
+      } else if (editQuotation.discount_amount != null && Number(editQuotation.discount_amount) > 0) {
+        setDiscountType('amount');
+        setDiscountValue(String(editQuotation.discount_amount));
+      } else {
+        setDiscountType('percent');
+        setDiscountValue('');
+      }
       setPreparedBy(editQuotation.prepared_by || currentUser?.name || 'Vrushank');
       setNotes(editQuotation.notes || '');
 
@@ -288,10 +313,18 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
   const itemsSubtotal = items.reduce((sum, it) => sum + (it.amount || 0), 0);
   const parsedTransport = parseFloat(transportCharges) || 0;
   const parsedSelection = parseFloat(selectionCharges) || 0;
-  const subtotal = itemsSubtotal + parsedTransport + parsedSelection;
-  const cgstAmount = applyGst ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
-  const sgstAmount = applyGst ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
-  const totalAmount = subtotal + cgstAmount + sgstAmount;
+  const grossSubtotal = itemsSubtotal + parsedTransport + parsedSelection;
+  const parsedDiscountVal = parseFloat(discountValue) || 0;
+  const discountAmount =
+    parsedDiscountVal > 0 && grossSubtotal > 0
+      ? discountType === 'percent'
+        ? Math.round(((grossSubtotal * parsedDiscountVal) / 100) * 100) / 100
+        : Math.min(grossSubtotal, parsedDiscountVal)
+      : 0;
+  const subtotal = Math.max(0, Math.round((grossSubtotal - discountAmount) * 100) / 100);
+  const cgstAmount = applyGst && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
+  const sgstAmount = applyGst && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
+  const totalAmount = Math.round((subtotal + cgstAmount + sgstAmount) * 100) / 100;
 
   const handleSave = (andShareWhatsApp = false, andDownloadPDF = false) => {
     const validItems = items.filter((it) => it.item_description.trim() && parseFloat(it.quantity) > 0);
@@ -315,6 +348,9 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
       subtotal_amount: subtotal,
       transportation_charges: parsedTransport,
       selection_charges: parsedSelection,
+      discount_type: discountAmount > 0 ? discountType : null,
+      discount_value: discountAmount > 0 ? parsedDiscountVal : null,
+      discount_amount: discountAmount > 0 ? discountAmount : null,
       apply_gst: applyGst,
       cgst_amount: cgstAmount,
       sgst_amount: sgstAmount,
@@ -620,6 +656,52 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
                 </div>
               </div>
 
+              {/* Discount Section */}
+              <div className="p-2 rounded-lg bg-amber-50/70 border border-amber-200/80 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[10px] font-bold text-amber-900 flex items-center gap-1">
+                    <Tag size={12} className="text-amber-600" />
+                    <span>Quotation Discount</span>
+                  </label>
+                  {discountAmount > 0 && (
+                    <span className="text-[10px] font-bold text-amber-800 font-mono bg-amber-100 px-1.5 py-0.5 rounded">
+                      - ₹{discountAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="flex items-center rounded-lg border border-surface-300 bg-white overflow-hidden text-[11px] shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setDiscountType('percent')}
+                      className={`px-2 py-1 font-bold cursor-pointer ${
+                        discountType === 'percent' ? 'bg-[#ea580c] text-white' : 'text-surface-600 hover:bg-surface-100'
+                      }`}
+                    >
+                      %
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDiscountType('amount')}
+                      className={`px-2 py-1 font-bold cursor-pointer ${
+                        discountType === 'amount' ? 'bg-[#ea580c] text-white' : 'text-surface-600 hover:bg-surface-100'
+                      }`}
+                    >
+                      ₹
+                    </button>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={discountValue}
+                    onChange={(e) => setDiscountValue(e.target.value)}
+                    placeholder={discountType === 'percent' ? 'e.g. 10%' : 'e.g. 1000'}
+                    className="input text-xs py-1 bg-white font-mono flex-1"
+                  />
+                </div>
+              </div>
+
               <div className="flex items-center gap-2 pt-1">
                 <input
                   type="checkbox"
@@ -655,6 +737,12 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
                 <div className="flex justify-between text-surface-600 text-[11px]">
                   <span>Loading / Unloading:</span>
                   <span className="font-mono text-surface-800">+₹{parsedSelection.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                </div>
+              )}
+              {discountAmount > 0 && (
+                <div className="flex justify-between text-amber-800 font-semibold text-[11px]">
+                  <span>Discount{discountType === 'percent' && parsedDiscountVal > 0 ? ` (${parsedDiscountVal}%)` : ''}:</span>
+                  <span className="font-mono">-₹{discountAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                 </div>
               )}
               <div className="flex justify-between text-surface-700 font-semibold pt-1 border-t border-surface-200">

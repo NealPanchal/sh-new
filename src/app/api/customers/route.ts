@@ -112,6 +112,19 @@ export async function POST(req: NextRequest) {
     const assignedCreatorName = (creator_name || prevRecord?.creator_name || operatorName).trim();
     const isArch = Boolean(is_architect || customer_type === 'architect');
 
+    const resolvedSites = Array.isArray(sites) && sites.length > 0
+      ? sites.map((s: any, idx: number) => ({
+          ...s,
+          id: s.id || `site_${custId}_${idx + 1}`,
+          customer_id: custId,
+          site_name: s.site_name || s.name || `Site ${idx + 1}`,
+          site_address: s.site_address || s.location || billing_address || 'Thane (W)',
+          is_active: s.is_active !== false,
+        }))
+      : existingIdx >= 0 && Array.isArray(customers[existingIdx].sites) && customers[existingIdx].sites!.length > 0
+      ? customers[existingIdx].sites
+      : undefined;
+
     const record: Customer = {
       id: custId,
       user_id: assignedCreator,
@@ -133,26 +146,18 @@ export async function POST(req: NextRequest) {
       credit_limit: Number(credit_limit) || 200000,
       credit_days: Number(credit_days) || 45,
       notes: notes ? notes.trim() : null,
-      sites: Array.isArray(sites) && sites.length > 0
-        ? sites.map((s, idx) => ({
-            ...s,
-            id: s.id || `site_${custId}_${idx + 1}`,
-            customer_id: custId,
-            site_name: s.site_name || s.name || `Site ${idx + 1}`,
-            site_address: s.site_address || s.location || billing_address || 'Thane (W)',
-            is_active: s.is_active !== false,
-          }))
-        : existingIdx >= 0 && Array.isArray(customers[existingIdx].sites) && customers[existingIdx].sites!.length > 0
-        ? customers[existingIdx].sites
-        : undefined,
+      sites: resolvedSites,
       material_rates: (() => {
         const prevRates = existingIdx >= 0 && Array.isArray(customers[existingIdx].material_rates)
           ? customers[existingIdx].material_rates!
           : [];
-        if (!Array.isArray(material_rates)) return deduplicateMaterialRates(prevRates, sites);
-        if (material_rates.length === 0) return deduplicateMaterialRates(prevRates, sites);
+        if (body.replace_material_rates === true && Array.isArray(material_rates)) {
+          return deduplicateMaterialRates(material_rates, resolvedSites);
+        }
+        if (!Array.isArray(material_rates)) return deduplicateMaterialRates(prevRates, resolvedSites);
+        if (material_rates.length === 0) return deduplicateMaterialRates(prevRates, resolvedSites);
 
-        return deduplicateMaterialRates([...prevRates, ...material_rates], sites);
+        return deduplicateMaterialRates([...prevRates, ...material_rates], resolvedSites);
       })(),
       is_active: true,
       created_at: existingIdx >= 0 ? customers[existingIdx].created_at : now,

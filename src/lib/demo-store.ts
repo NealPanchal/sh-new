@@ -17,7 +17,7 @@ import {
   QuotationItem,
   QuotationStatus,
 } from '@/types';
-import { generateId, getFinancialYear, generateChallanNumber, getTodayISO, deduplicateMaterialRates } from '@/lib/utils';
+import { generateId, getFinancialYear, generateChallanNumber, getTodayISO, deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
 import { getNextStaffPONumber } from '@/lib/po-sequence';
 import {
   saveChallanToFirebase,
@@ -172,6 +172,13 @@ export function initDemoStore() {
   }
 
   state = loadState();
+  if (Array.isArray(state.customers) && state.customers.length > 0) {
+    state.customers = state.customers.map((c) =>
+      c && Array.isArray(c.material_rates) && c.material_rates.length > 0
+        ? { ...c, material_rates: deduplicateMaterialRates(c.material_rates, c.sites) }
+        : c
+    );
+  }
 
   // Clean up any non-UUID entries (such as human challan numbers) from showhouse_deleted_challans in localStorage
   if (typeof window !== 'undefined') {
@@ -326,27 +333,31 @@ export function createCustomer(data: Partial<Customer>): Customer {
   return customer;
 }
 
-export function updateCustomer(id: string, data: Partial<Customer>): Customer | null {
+export function updateCustomer(id: string, data: Partial<Customer> & { replace_material_rates?: boolean }): Customer | null {
   const idx = state.customers.findIndex((c) => c.id === id);
   if (idx === -1) return null;
-  const sites = Array.isArray(data.sites)
-    ? data.sites.map((s, sIdx) => ({
+  const { replace_material_rates, ...restData } = data;
+  const sites = Array.isArray(restData.sites)
+    ? restData.sites.map((s, sIdx) => ({
         ...s,
         id: s.id || `site_${id}_${sIdx + 1}`,
         customer_id: id,
         site_name: s.site_name || (s as any).name || `Site ${sIdx + 1}`,
-        site_address: s.site_address || (s as any).location || data.delivery_address || state.customers[idx].delivery_address || 'Thane (W)',
+        site_address: s.site_address || (s as any).location || restData.delivery_address || state.customers[idx].delivery_address || 'Thane (W)',
       }))
-    : data.sites !== undefined
-    ? data.sites
+    : restData.sites !== undefined
+    ? restData.sites
     : state.customers[idx].sites;
 
   // When updating material rates, deduplicate canonical rates strictly
-  let material_rates = data.material_rates !== undefined ? deduplicateMaterialRates(data.material_rates, sites) : state.customers[idx].material_rates;
+  const material_rates =
+    restData.material_rates !== undefined
+      ? deduplicateMaterialRates(restData.material_rates, sites)
+      : state.customers[idx].material_rates;
 
   state.customers[idx] = {
     ...state.customers[idx],
-    ...data,
+    ...restData,
     sites,
     material_rates,
     updated_at: new Date().toISOString(),
@@ -355,7 +366,10 @@ export function updateCustomer(id: string, data: Partial<Customer>): Customer | 
   saveCustomerToFirebase(state.customers[idx]).catch((err) =>
     console.warn('Firebase updateCustomer sync:', err)
   );
-  serverPost('/api/customers', state.customers[idx]);
+  serverPost('/api/customers', {
+    ...state.customers[idx],
+    ...(replace_material_rates ? { replace_material_rates: true } : {}),
+  });
   return state.customers[idx];
 }
 
@@ -378,7 +392,10 @@ export function syncCustomersFromFirebase(remoteCustomers: Customer[]): void {
     if (!rc || !rc.id || rc.id === 'all_customers') return;
     const existing = map.get(rc.id);
     if (!existing) {
-      map.set(rc.id, rc);
+      map.set(rc.id, {
+        ...rc,
+        material_rates: Array.isArray(rc.material_rates) ? deduplicateMaterialRates(rc.material_rates, rc.sites) : rc.material_rates,
+      });
     } else {
       const tLocal = new Date(existing.updated_at || existing.created_at || 0).getTime();
       const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
@@ -933,6 +950,8 @@ export function createChallan(
       challanItems.map((ci) => ({
         item_description: ci.item_description,
         brand: ci.brand,
+        code: (ci as any).code || (ci as any).item_code || ci.product_id || null,
+        product_id: ci.product_id,
         colour_finish: ci.colour_finish,
         size: ci.size,
         unit: ci.unit,
@@ -1729,7 +1748,7 @@ export function peekNextQuotationNumber(targetDate?: Date | string): string {
 
 function autoSyncCustomerMaterialRates(
   customerId: string,
-  items: Array<{ item_description?: string; brand?: string | null; rate?: number; colour_finish?: string | null }>,
+  items: Array<{ item_description?: string; brand?: string | null; code?: string | null; item_code?: string | null; product_id?: string | null; rate?: number; colour_finish?: string | null }>,
   siteId?: string | null,
   siteName?: string | null
 ) {
@@ -1741,7 +1760,7 @@ function autoSyncCustomerMaterialRates(
 
   const rateMap = new Map<string, any>();
   const getRateKey = (mr: any) => {
-    const sKey = (mr.site_name || mr.site_id || '').trim().toLowerCase();
+    const sKey = normalizeSiteKey(mr.site_name || mr.site_id);
     const raw = (mr.particulars || mr.material || '').trim();
     const cleanParticulars = raw.replace(/^\s*\[\s*([^\]]+?)\s*\]\s*/, '').trim().toLowerCase();
     return `${sKey}::${cleanParticulars}`;
@@ -1760,7 +1779,6 @@ function autoSyncCustomerMaterialRates(
       }
 
       if (prev) {
-        // If one has a specific room and the other is 'General', prefer the specific room!
         const preferredRoom = (mr.room && mr.room !== 'General') ? mr.room : (prev.room && prev.room !== 'General') ? prev.room : room;
         rateMap.set(key, {
           ...prev,
@@ -1796,9 +1814,10 @@ function autoSyncCustomerMaterialRates(
     }
     const desc = rawDesc;
     const brand = (it.brand || '').trim();
+    const itemCode = (it.code || it.item_code || it.product_id || it.colour_finish || '').trim();
     const sId = siteId || null;
     const sName = siteName || null;
-    const sKey = (sName || sId || '').trim().toLowerCase();
+    const sKey = normalizeSiteKey(sName || sId);
     const mKey = desc.toLowerCase();
     const key = `${sKey}::${mKey}`;
 
@@ -1811,7 +1830,7 @@ function autoSyncCustomerMaterialRates(
         company_name: brand || prev.company_name || 'Showhouse',
         rate: rate,
         room: (prev.room && prev.room !== 'General') ? prev.room : (extractedRoom || prev.room || 'General'),
-        code: it.colour_finish || prev.code || '',
+        code: itemCode || prev.code || '',
         site_id: sId || prev.site_id,
         site_name: sName || prev.site_name,
       });
@@ -1823,14 +1842,14 @@ function autoSyncCustomerMaterialRates(
         material: desc,
         particulars: desc,
         room: extractedRoom || 'General',
-        code: it.colour_finish || '',
+        code: itemCode,
         company_name: brand || 'Showhouse',
         rate: rate,
       });
     }
   });
 
-  const updatedRates = Array.from(rateMap.values());
+  const updatedRates = deduplicateMaterialRates(Array.from(rateMap.values()), cust.sites);
   state.customers[custIdx] = {
     ...cust,
     material_rates: updatedRates,
@@ -1838,7 +1857,7 @@ function autoSyncCustomerMaterialRates(
   };
   saveState(state);
   saveCustomerToFirebase(state.customers[custIdx]).catch(() => {});
-  serverPost('/api/customers', state.customers[custIdx]);
+  serverPost('/api/customers', { ...state.customers[custIdx], replace_material_rates: true });
 }
 
 export function createQuotation(data: Partial<Quotation>, items: Partial<QuotationItem>[]): Quotation {
@@ -1849,11 +1868,15 @@ export function createQuotation(data: Partial<Quotation>, items: Partial<Quotati
   const cleanItems: QuotationItem[] = (items || []).map((it, idx) => {
     const qty = Number(it.quantity) || 0;
     const rate = Number(it.rate) || 0;
+    const codeVal = it.code || it.item_code || it.product_id || null;
     return {
       id: generateId(),
       quotation_id: qId,
       serial_number: idx + 1,
       item_description: it.item_description || '',
+      code: codeVal,
+      item_code: codeVal,
+      product_id: codeVal,
       brand: it.brand || null,
       colour_finish: it.colour_finish || null,
       size: it.size || null,
@@ -1868,11 +1891,29 @@ export function createQuotation(data: Partial<Quotation>, items: Partial<Quotati
   const selectionCharges = Number(data.selection_charges) || 0;
   const totalQty = cleanItems.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
   const itemsSubtotal = cleanItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
-  const subtotal = itemsSubtotal + transportCharges + selectionCharges;
+  const grossSubtotal = itemsSubtotal + transportCharges + selectionCharges;
+
+  const discountType: 'percent' | 'amount' = data.discount_type === 'amount' ? 'amount' : 'percent';
+  const rawDiscValue = Number(data.discount_value) || 0;
+  const rawDiscAmount = Number(data.discount_amount) || 0;
+  let discountAmount = 0;
+  let discountValue: number | null = null;
+  if (rawDiscValue > 0 && grossSubtotal > 0) {
+    discountValue = rawDiscValue;
+    discountAmount =
+      discountType === 'percent'
+        ? Math.round(((grossSubtotal * rawDiscValue) / 100) * 100) / 100
+        : Math.min(grossSubtotal, rawDiscValue);
+  } else if (rawDiscAmount > 0 && grossSubtotal > 0) {
+    discountAmount = Math.min(grossSubtotal, rawDiscAmount);
+    discountValue = discountType === 'amount' ? discountAmount : null;
+  }
+
+  const subtotal = Math.max(0, Math.round((grossSubtotal - discountAmount) * 100) / 100);
   const applyGst = Boolean(data.apply_gst);
-  const cgst = applyGst ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
-  const sgst = applyGst ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
-  const total = subtotal + cgst + sgst;
+  const cgst = applyGst && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
+  const sgst = applyGst && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
+  const total = Math.round((subtotal + cgst + sgst) * 100) / 100;
 
   const quotation: Quotation = {
     id: qId,
@@ -1891,6 +1932,9 @@ export function createQuotation(data: Partial<Quotation>, items: Partial<Quotati
     subtotal_amount: subtotal,
     transportation_charges: transportCharges,
     selection_charges: selectionCharges,
+    discount_type: discountAmount > 0 ? discountType : null,
+    discount_value: discountAmount > 0 ? discountValue : null,
+    discount_amount: discountAmount > 0 ? discountAmount : null,
     apply_gst: applyGst,
     cgst_amount: cgst,
     sgst_amount: sgst,
@@ -1961,11 +2005,15 @@ export function updateQuotation(id: string, data: Partial<Quotation>, items?: Pa
     cleanItems = items.map((it, i) => {
       const qty = Number(it.quantity) || 0;
       const rate = Number(it.rate) || 0;
+      const codeVal = it.code || it.item_code || it.product_id || null;
       return {
         id: it.id || generateId(),
         quotation_id: id,
         serial_number: i + 1,
         item_description: it.item_description || '',
+        code: codeVal,
+        item_code: codeVal,
+        product_id: codeVal,
         brand: it.brand || null,
         colour_finish: it.colour_finish || null,
         size: it.size || null,
@@ -1985,17 +2033,47 @@ export function updateQuotation(id: string, data: Partial<Quotation>, items?: Pa
   ) || 0;
   const totalQty = cleanItems.reduce((sum, it) => sum + (Number(it.quantity) || 0), 0);
   const itemsSubtotal = cleanItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
-  const subtotal = itemsSubtotal + transportCharges + selectionCharges;
+  const grossSubtotal = itemsSubtotal + transportCharges + selectionCharges;
+
+  const discountType: 'percent' | 'amount' =
+    data.discount_type !== undefined
+      ? (data.discount_type === 'amount' ? 'amount' : 'percent')
+      : (prev.discount_type === 'amount' ? 'amount' : 'percent');
+  const rawDiscValue =
+    data.discount_value !== undefined
+      ? (Number(data.discount_value) || 0)
+      : (Number(prev.discount_value) || 0);
+  const rawDiscAmount =
+    data.discount_amount !== undefined
+      ? (Number(data.discount_amount) || 0)
+      : (Number(prev.discount_amount) || 0);
+  let discountAmount = 0;
+  let discountValue: number | null = null;
+  if (rawDiscValue > 0 && grossSubtotal > 0) {
+    discountValue = rawDiscValue;
+    discountAmount =
+      discountType === 'percent'
+        ? Math.round(((grossSubtotal * rawDiscValue) / 100) * 100) / 100
+        : Math.min(grossSubtotal, rawDiscValue);
+  } else if (rawDiscAmount > 0 && grossSubtotal > 0 && data.discount_amount !== null) {
+    discountAmount = Math.min(grossSubtotal, rawDiscAmount);
+    discountValue = discountType === 'amount' ? discountAmount : null;
+  }
+
+  const subtotal = Math.max(0, Math.round((grossSubtotal - discountAmount) * 100) / 100);
   const applyGst = data.apply_gst !== undefined ? Boolean(data.apply_gst) : Boolean(prev.apply_gst);
-  const cgst = applyGst ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
-  const sgst = applyGst ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
-  const total = subtotal + cgst + sgst;
+  const cgst = applyGst && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
+  const sgst = applyGst && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
+  const total = Math.round((subtotal + cgst + sgst) * 100) / 100;
 
   state.quotations[idx] = {
     ...prev,
     ...data,
     transportation_charges: transportCharges,
     selection_charges: selectionCharges,
+    discount_type: discountAmount > 0 ? discountType : null,
+    discount_value: discountAmount > 0 ? discountValue : null,
+    discount_amount: discountAmount > 0 ? discountAmount : null,
     items: cleanItems,
     total_quantity: totalQty,
     subtotal_amount: subtotal,

@@ -532,9 +532,17 @@ export function resolveSiteInchargeDetails(
   };
 }
 
+export function normalizeSiteKey(s?: string | null): string {
+  return (s || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 /**
  * Deduplicates customer material rates so identical room + code / particulars for the same site
- * never produce double entries (e.g. 7 selections turning into 14).
+ * never produce double entries (e.g. 7 selections turning into 14), even when one copy is synced
+ * without code or under "General" room or with different site spacing/parentheses.
  */
 export function deduplicateMaterialRates<T extends {
   id?: string;
@@ -546,29 +554,65 @@ export function deduplicateMaterialRates<T extends {
   code?: string | null;
   company_name?: string | null;
   rate?: number | string | null;
-}>(rates: T[] | null | undefined, sites?: Array<{ id?: string; site_name?: string }> | null): T[] {
+}>(rates: T[] | null | undefined, sites?: Array<{ id?: string; site_name?: string; name?: string }> | null): T[] {
   if (!Array.isArray(rates) || rates.length === 0) return [];
 
-  const normSite = (s?: string | null) => (s || '').toLowerCase().replace(/\s+/g, ' ').replace(/\(\s+/g, '(').replace(/\s+\)/g, ')').trim();
-  const normCode = (s?: string | null) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const normCode = (s?: string | null) => {
+    const cleaned = (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!cleaned || cleaned === 'na' || cleaned === 'none' || cleaned === 'nil') return '';
+    return cleaned;
+  };
+  const normRoom = (s?: string | null) => (s || 'general').toLowerCase().replace(/\s+/g, ' ').trim() || 'general';
+  const normPart = (s?: string | null) => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 
-  const map = new Map<string, T>();
+  const result: T[] = [];
+  const siteRoomPartMap = new Map<string, number>();
+  const siteRoomCodeMap = new Map<string, number>();
+  const sitePartMap = new Map<string, number>();
+  const siteCodeMap = new Map<string, number>();
+
+  const indexEntry = (idx: number, siteKey: string, roomKey: string, partKey: string, codeKey: string) => {
+    if (partKey) {
+      siteRoomPartMap.set(`${siteKey}::${roomKey}::${partKey}`, idx);
+      if (!sitePartMap.has(`${siteKey}::${partKey}`) || roomKey !== 'general') {
+        sitePartMap.set(`${siteKey}::${partKey}`, idx);
+      }
+    }
+    if (codeKey) {
+      siteRoomCodeMap.set(`${siteKey}::${roomKey}::${codeKey}`, idx);
+      if (!siteCodeMap.has(`${siteKey}::${codeKey}`) || roomKey !== 'general') {
+        siteCodeMap.set(`${siteKey}::${codeKey}`, idx);
+      }
+    }
+  };
 
   rates.forEach((mr) => {
     if (!mr) return;
 
-    // Resolve canonical site key
-    let siteKey = normSite(mr.site_name || mr.site_id);
+    // Resolve canonical site
+    let canonicalSiteName = (mr.site_name || '').trim();
+    let canonicalSiteId = mr.site_id || null;
+    let siteKey = normalizeSiteKey(mr.site_name || mr.site_id);
     if (sites && sites.length > 0) {
       const matched =
         sites.find((s) => s.id && mr.site_id && s.id === mr.site_id) ||
-        sites.find((s) => s.site_name && normSite(s.site_name) === siteKey);
-      if (matched && matched.site_name) {
-        siteKey = normSite(matched.site_name);
+        sites.find((s) => {
+          const sName = s.site_name || s.name;
+          return sName && normalizeSiteKey(sName) === siteKey;
+        });
+      if (matched) {
+        const sName = matched.site_name || matched.name;
+        if (sName) {
+          canonicalSiteName = sName;
+          siteKey = normalizeSiteKey(sName);
+        }
+        if (matched.id) {
+          canonicalSiteId = matched.id;
+        }
       }
     }
 
-    // Room
+    // Room & clean particulars
     let room = (mr.room || '').trim();
     const rawPart = (mr.particulars || mr.material || '').trim();
     if (!room || room.toLowerCase() === 'general') {
@@ -577,48 +621,102 @@ export function deduplicateMaterialRates<T extends {
         room = bracketMatch[1].trim();
       }
     }
-    const roomKey = (room || 'general').toLowerCase().trim();
+    const roomKey = normRoom(room);
 
-    // Clean particulars (strip room bracket if any)
-    const cleanParticulars = rawPart.replace(/^\s*\[\s*([^\]]+?)\s*\]\s*/, '').trim();
-    const partKey = cleanParticulars.toLowerCase().replace(/\s+/g, ' ');
-
-    // Code
+    let cleanParticulars = rawPart.replace(/^\s*\[\s*([^\]]+?)\s*\]\s*/, '').trim();
     const codeKey = normCode(mr.code);
+    // Strip trailing " - <code_or_finish>" if it literally duplicates code at the end
+    if (codeKey && cleanParticulars) {
+      const dashIdx = cleanParticulars.lastIndexOf(' - ');
+      if (dashIdx > 0 && normCode(cleanParticulars.slice(dashIdx + 3)) === codeKey) {
+        cleanParticulars = cleanParticulars.slice(0, dashIdx).trim();
+      }
+    }
+    const partKey = normPart(cleanParticulars);
 
-    // Primary unique identity
-    const key = codeKey
-      ? `${siteKey}::${roomKey}::code:${codeKey}`
-      : `${siteKey}::${roomKey}::part:${partKey}`;
+    // Skip totally empty rows
+    if (!partKey && !codeKey && !(Number(mr.rate) > 0)) return;
 
-    const existing = map.get(key);
-    if (!existing) {
-      map.set(key, {
+    // Find matching entry across strict room match or General room cross-match
+    let matchIdx: number | undefined;
+    if (partKey) {
+      matchIdx = siteRoomPartMap.get(`${siteKey}::${roomKey}::${partKey}`);
+    }
+    if (matchIdx === undefined && codeKey) {
+      matchIdx = siteRoomCodeMap.get(`${siteKey}::${roomKey}::${codeKey}`);
+    }
+    if (matchIdx === undefined && roomKey === 'general') {
+      if (partKey) matchIdx = sitePartMap.get(`${siteKey}::${partKey}`);
+      if (matchIdx === undefined && codeKey) matchIdx = siteCodeMap.get(`${siteKey}::${codeKey}`);
+    }
+    if (matchIdx === undefined && roomKey !== 'general') {
+      // Check if an earlier 'General' item with identical particulars/code exists for the same site
+      const candidatePartIdx = partKey ? sitePartMap.get(`${siteKey}::${partKey}`) : undefined;
+      if (candidatePartIdx !== undefined && normRoom(result[candidatePartIdx].room) === 'general') {
+        matchIdx = candidatePartIdx;
+      } else if (codeKey) {
+        const candidateCodeIdx = siteCodeMap.get(`${siteKey}::${codeKey}`);
+        if (candidateCodeIdx !== undefined && normRoom(result[candidateCodeIdx].room) === 'general') {
+          matchIdx = candidateCodeIdx;
+        }
+      }
+    }
+
+    if (matchIdx === undefined) {
+      const entry: T = {
         ...mr,
+        site_id: canonicalSiteId ?? mr.site_id,
+        site_name: canonicalSiteName || mr.site_name,
         room: room || 'General',
         particulars: cleanParticulars || mr.particulars || mr.material || '',
         material: cleanParticulars || mr.material || mr.particulars || '',
-      });
+        code: (mr.code && mr.code !== '—' && mr.code !== '-') ? mr.code : '',
+      };
+      const newIdx = result.length;
+      result.push(entry);
+      indexEntry(newIdx, siteKey, roomKey, partKey, codeKey);
     } else {
-      // Merge keeping the non-empty particulars, company brand, and valid rate
-      const preferredRate = Number(mr.rate) || Number(existing.rate) || 0;
+      const existing = result[matchIdx];
+      const existingRoomKey = normRoom(existing.room);
+      const preferredRoom =
+        existing.room && existingRoomKey !== 'general'
+          ? existing.room
+          : room && roomKey !== 'general'
+          ? room
+          : existing.room || room || 'General';
+      const preferredCode =
+        (mr.code && mr.code !== '—' && mr.code !== '-' ? mr.code : '') ||
+        (existing.code && existing.code !== '—' && existing.code !== '-' ? existing.code : '') ||
+        '';
       const preferredCompany = mr.company_name || existing.company_name || '';
-      const preferredCode = mr.code || existing.code || '';
-      map.set(key, {
+      const preferredRate = Number(mr.rate) || Number(existing.rate) || 0;
+      const preferredPart = cleanParticulars || existing.particulars || existing.material || mr.particulars || '';
+
+      const merged: T = {
         ...existing,
         ...mr,
         id: existing.id || mr.id,
-        room: (existing.room && existing.room !== 'General') ? existing.room : (room || 'General'),
-        particulars: cleanParticulars || existing.particulars || mr.particulars || '',
-        material: cleanParticulars || existing.material || mr.material || '',
+        site_id: canonicalSiteId ?? existing.site_id ?? mr.site_id,
+        site_name: canonicalSiteName || existing.site_name || mr.site_name,
+        room: preferredRoom,
+        particulars: preferredPart,
+        material: preferredPart,
         company_name: preferredCompany,
         code: preferredCode,
         rate: preferredRate as any,
-      });
+      };
+      result[matchIdx] = merged;
+      indexEntry(
+        matchIdx,
+        siteKey,
+        normRoom(preferredRoom),
+        normPart(preferredPart),
+        normCode(preferredCode)
+      );
     }
   });
 
-  return Array.from(map.values());
+  return result;
 }
 
 

@@ -36,7 +36,7 @@ import {
   Play,
   Pause,
 } from 'lucide-react';
-import { formatPhone, cn } from '@/lib/utils';
+import { formatPhone, cn, deduplicateMaterialRates } from '@/lib/utils';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { CustomerFormModal } from '@/components/customers/customer-form-modal';
 import { getCurrentUser } from '@/lib/auth';
@@ -618,7 +618,7 @@ export default function CustomersPage() {
           displayCustomers.map((c) => {
             const isArch = isCustomerArchitect(c);
             const totalChallans = getCustomerChallans(c.id).length;
-            const ratesCount = Array.isArray(c.material_rates) ? c.material_rates.length : 0;
+            const ratesCount = Array.isArray(c.material_rates) ? deduplicateMaterialRates(c.material_rates, c.sites).length : 0;
 
             return (
               <div
@@ -774,7 +774,7 @@ export default function CustomersPage() {
                 displayCustomers.map((c) => {
                   const isArch = isCustomerArchitect(c);
                   const totalChallans = getCustomerChallans(c.id).length;
-                  const ratesCount = Array.isArray(c.material_rates) ? c.material_rates.length : 0;
+                  const ratesCount = Array.isArray(c.material_rates) ? deduplicateMaterialRates(c.material_rates, c.sites).length : 0;
 
                   return (
                     <tr

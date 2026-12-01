@@ -810,6 +810,10 @@ export function generateQuotationWhatsAppMessage(
   if (quotation.selection_charges && Number(quotation.selection_charges) > 0) {
     msg += `*Loading / Unloading Charges:* ₹${Number(quotation.selection_charges).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n`;
   }
+  if (quotation.discount_amount && Number(quotation.discount_amount) > 0) {
+    const discPct = quotation.discount_type === 'percent' && quotation.discount_value ? ` (${quotation.discount_value}%)` : '';
+    msg += `*Discount${discPct}:* -₹${Number(quotation.discount_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n`;
+  }
   msg += `*Subtotal:* ₹${Number(quotation.subtotal_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n`;
 
   if (quotation.apply_gst) {

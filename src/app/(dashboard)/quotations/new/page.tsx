@@ -24,7 +24,7 @@ import {
   ChevronDown,
   ArrowRight,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
 import { UNIT_OPTIONS } from '@/lib/validations';
 import { Customer, CustomerSite, Quotation, QuotationItem, UnitType } from '@/types';
 import { getCurrentUser } from '@/lib/auth';
@@ -92,10 +92,12 @@ function CreateQuotationContent() {
   const [selectedSiteName, setSelectedSiteName] = useState('');
   const [showSiteModal, setShowSiteModal] = useState(false);
 
-  // Charges & GST
+  // Charges, Discount & GST
   const [applyGst, setApplyGst] = useState(true);
   const [transportCharges, setTransportCharges] = useState('');
   const [loadingCharges, setLoadingCharges] = useState('');
+  const [discountType, setDiscountType] = useState<'percent' | 'amount'>('percent');
+  const [discountValue, setDiscountValue] = useState('');
   const [notes, setNotes] = useState('');
   const [preparedBy, setPreparedBy] = useState(currentUser?.name || 'Vrushank');
 
@@ -157,17 +159,19 @@ function CreateQuotationContent() {
           }
         }
 
-        // Auto-load material rates if available
-        if (cust.material_rates && cust.material_rates.length > 0) {
-          const siteFiltered = cust.material_rates.filter(
+        // Auto-load material rates if available (deduplicated)
+        const dedupedCustRates = deduplicateMaterialRates(cust.material_rates, cust.sites);
+        if (dedupedCustRates.length > 0) {
+          const initSiteKey = normalizeSiteKey(initialSiteName);
+          const siteFiltered = dedupedCustRates.filter(
             (mr) =>
-              !initialSiteName ||
-              initialSiteName === 'All Sites' ||
-              mr.site_name === initialSiteName ||
-              mr.site_id === initialSiteId ||
+              !initSiteKey ||
+              initSiteKey === 'all sites' ||
+              normalizeSiteKey(mr.site_name) === initSiteKey ||
+              (initialSiteId && mr.site_id === initialSiteId) ||
               !mr.site_name
           );
-          const source = siteFiltered.length > 0 ? siteFiltered : cust.material_rates;
+          const source = siteFiltered.length > 0 ? siteFiltered : dedupedCustRates;
           const fetched: FormItem[] = source.map((mr, idx) => {
             const roomPrefix = mr.room && mr.room !== 'General' ? `[ ${mr.room.toUpperCase()} ] ` : '';
             const desc = mr.particulars || mr.material || 'LAMINATE / FINISH';
@@ -285,34 +289,38 @@ function CreateQuotationContent() {
     showToast(`Loaded ${displayName} (${sName})`, 'info');
   };
 
-  // Helper to filter materials strictly for the selected site
-  const getMaterialsForSite = (siteName?: string | null, siteId?: string | null) => {
-    if (!matchedCustomer?.material_rates || matchedCustomer.material_rates.length === 0) return [];
+  // Helper to filter materials strictly for the selected site (deduplicated)
+  const dedupedCustomerRates = useMemo(() => {
+    return deduplicateMaterialRates(matchedCustomer?.material_rates, matchedCustomer?.sites);
+  }, [matchedCustomer?.material_rates, matchedCustomer?.sites]);
 
-    const targetName = (siteName || '').trim().toLowerCase();
+  const getMaterialsForSite = (siteName?: string | null, siteId?: string | null) => {
+    if (!dedupedCustomerRates || dedupedCustomerRates.length === 0) return [];
+
+    const targetKey = normalizeSiteKey(siteName);
     const targetId = (siteId || '').trim();
 
-    if (targetName && targetName !== 'all sites') {
-      const strictMatches = matchedCustomer.material_rates.filter((mr) => {
-        const mrSiteName = (mr.site_name || '').trim().toLowerCase();
+    if (targetKey && targetKey !== 'all sites') {
+      const strictMatches = dedupedCustomerRates.filter((mr) => {
+        const mrSiteKey = normalizeSiteKey(mr.site_name);
         const mrSiteId = (mr.site_id || '').trim();
-        return (mrSiteName && mrSiteName === targetName) || (targetId && mrSiteId && mrSiteId === targetId);
+        return (mrSiteKey && mrSiteKey === targetKey) || (targetId && mrSiteId && mrSiteId === targetId);
       });
 
       if (strictMatches.length > 0) {
         return strictMatches;
       }
 
-      const generalMatches = matchedCustomer.material_rates.filter((mr) => {
-        const mrSiteName = (mr.site_name || '').trim().toLowerCase();
-        return !mrSiteName || mrSiteName === 'all sites';
+      const generalMatches = dedupedCustomerRates.filter((mr) => {
+        const mrSiteKey = normalizeSiteKey(mr.site_name);
+        return !mrSiteKey || mrSiteKey === 'all sites';
       });
       if (generalMatches.length > 0) {
         return generalMatches;
       }
     }
 
-    return matchedCustomer.material_rates;
+    return dedupedCustomerRates;
   };
 
   const populateItemsForSite = (siteName?: string | null, siteId?: string | null, notify = false) => {
@@ -382,9 +390,17 @@ function CreateQuotationContent() {
   const subtotalAmount = items.reduce((sum, it) => sum + (it.amount || 0), 0);
   const parsedTransport = parseFloat(transportCharges) || 0;
   const parsedLoading = parseFloat(loadingCharges) || 0;
-  const taxableBase = subtotalAmount + parsedTransport + parsedLoading;
-  const cgstAmount = applyGst ? Math.round(taxableBase * 0.09 * 100) / 100 : 0;
-  const sgstAmount = applyGst ? Math.round(taxableBase * 0.09 * 100) / 100 : 0;
+  const grossSubtotal = subtotalAmount + parsedTransport + parsedLoading;
+  const parsedDiscountVal = parseFloat(discountValue) || 0;
+  const discountAmount =
+    parsedDiscountVal > 0 && grossSubtotal > 0
+      ? discountType === 'percent'
+        ? Math.round(((grossSubtotal * parsedDiscountVal) / 100) * 100) / 100
+        : Math.min(grossSubtotal, parsedDiscountVal)
+      : 0;
+  const taxableBase = Math.max(0, Math.round((grossSubtotal - discountAmount) * 100) / 100);
+  const cgstAmount = applyGst && taxableBase > 0 ? Math.round(taxableBase * 0.09 * 100) / 100 : 0;
+  const sgstAmount = applyGst && taxableBase > 0 ? Math.round(taxableBase * 0.09 * 100) / 100 : 0;
   const totalAmount = Math.round((taxableBase + cgstAmount + sgstAmount) * 100) / 100;
 
   // Validation
@@ -478,9 +494,12 @@ function CreateQuotationContent() {
         delivery_address: deliveryAddress.trim() || undefined,
         status: 'saved',
         total_quantity: totalQuantity,
-        subtotal_amount: subtotalAmount,
+        subtotal_amount: taxableBase,
         transportation_charges: parsedTransport,
         selection_charges: parsedLoading,
+        discount_type: discountAmount > 0 ? discountType : null,
+        discount_value: discountAmount > 0 ? parsedDiscountVal : null,
+        discount_amount: discountAmount > 0 ? discountAmount : null,
         apply_gst: applyGst,
         cgst_amount: cgstAmount,
         sgst_amount: sgstAmount,
@@ -1018,6 +1037,50 @@ function CreateQuotationContent() {
                 value={loadingCharges}
                 onChange={(e) => setLoadingCharges(e.target.value)}
               />
+            </div>
+
+            {/* Quotation Discount */}
+            <div className="p-2 rounded-lg bg-amber-50/70 border border-amber-200/80 space-y-1.5">
+              <div className="flex justify-between items-center text-xs gap-2">
+                <span className="font-bold text-amber-900">Discount:</span>
+                <div className="flex items-center gap-1">
+                  <div className="flex items-center rounded border border-surface-300 bg-white overflow-hidden text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setDiscountType('percent')}
+                      className={`px-2 py-0.5 font-bold cursor-pointer ${
+                        discountType === 'percent' ? 'bg-[#ea580c] text-white' : 'text-surface-600 hover:bg-surface-100'
+                      }`}
+                    >
+                      %
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDiscountType('amount')}
+                      className={`px-2 py-0.5 font-bold cursor-pointer ${
+                        discountType === 'amount' ? 'bg-[#ea580c] text-white' : 'text-surface-600 hover:bg-surface-100'
+                      }`}
+                    >
+                      ₹
+                    </button>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    className="input text-xs py-1 px-2 font-mono font-bold text-right w-20 border-surface-300 bg-white"
+                    placeholder="0"
+                    value={discountValue}
+                    onChange={(e) => setDiscountValue(e.target.value)}
+                  />
+                </div>
+              </div>
+              {discountAmount > 0 && (
+                <div className="flex justify-between text-[11px] font-bold text-amber-800">
+                  <span>Discount Applied{discountType === 'percent' && parsedDiscountVal > 0 ? ` (${parsedDiscountVal}%)` : ''}:</span>
+                  <span className="font-mono">-₹{discountAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                </div>
+              )}
             </div>
 
             {/* GST 18% Toggle */}

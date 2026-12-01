@@ -24,7 +24,7 @@ interface AppContextType {
   refreshCustomers: (search?: string) => void;
   getCustomer: (id: string) => Customer | undefined;
   createCustomer: (data: Partial<Customer>) => Customer;
-  updateCustomer: (id: string, data: Partial<Customer>) => Customer | null;
+  updateCustomer: (id: string, data: Partial<Customer> & { replace_material_rates?: boolean }) => Customer | null;
   deleteCustomer: (id: string) => boolean;
   getCustomerChallans: (customerId: string) => Challan[];
 
@@ -371,7 +371,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return c;
   }, []);
 
-  const updateCustomerFn = useCallback((id: string, data: Partial<Customer>) => {
+  const updateCustomerFn = useCallback((id: string, data: Partial<Customer> & { replace_material_rates?: boolean }) => {
     const c = store.updateCustomer(id, data);
     setCustomers(store.getCustomers());
     if (typeof window !== 'undefined' && c) {

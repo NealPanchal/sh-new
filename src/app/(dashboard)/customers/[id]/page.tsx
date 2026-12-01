@@ -24,7 +24,7 @@ import {
   ExternalLink,
   Eye,
 } from 'lucide-react';
-import { formatPhone, formatDateIndian, cn, deduplicateMaterialRates } from '@/lib/utils';
+import { formatPhone, formatDateIndian, cn, deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
 import { CustomerFormModal } from '@/components/customers/customer-form-modal';
 import { QuotationModal } from '@/components/quotations/quotation-modal';
 import { QuotationViewModal } from '@/components/quotations/quotation-view-modal';
@@ -115,11 +115,10 @@ export default function CustomerDetailPage() {
 
   const displayedRates: CustomerMaterialRate[] = useMemo(() => {
     if (activeSiteFilter === 'all') return materialRates;
-    const norm = (s?: string | null) => (s || '').toLowerCase().replace(/\s+/g, ' ').replace(/\(\s+/g, '(').replace(/\s+\)/g, ')').trim();
-    const filterNorm = norm(activeSiteFilter);
+    const filterNorm = normalizeSiteKey(activeSiteFilter);
     return materialRates.filter((r) => {
-      const siteNorm = norm(r.site_name || r.site_id);
-      return siteNorm === filterNorm || r.site_id === activeSiteFilter || (!r.site_name && activeSiteFilter === 'all');
+      const siteNorm = normalizeSiteKey(r.site_name || r.site_id);
+      return siteNorm === filterNorm || r.site_id === activeSiteFilter;
     });
   }, [materialRates, activeSiteFilter]);
 
@@ -180,6 +179,7 @@ export default function CustomerDetailPage() {
     const remaining = materialRates.filter((mr) => !selectedRateIds.has(mr.id));
     updateCustomer(customer.id, {
       material_rates: remaining,
+      replace_material_rates: true,
     });
     setSelectedRateIds(new Set());
     showToast(`Removed selected material rate(s)`, 'info');
@@ -800,11 +800,10 @@ export default function CustomerDetailPage() {
                   All Materials ({materialRates.length})
                 </button>
                 {customerSites.map((site) => {
-                  const norm = (s?: string | null) => (s || '').toLowerCase().replace(/\s+/g, ' ').replace(/\(\s+/g, '(').replace(/\s+\)/g, ')').trim();
-                  const targetSiteNorm = norm(site.site_name);
+                  const targetSiteNorm = normalizeSiteKey(site.site_name);
                   const siteCount = materialRates.filter((r) => {
-                    const rSiteNorm = norm(r.site_name || r.site_id);
-                    return rSiteNorm === targetSiteNorm || r.site_id === site.id;
+                    const rSiteNorm = normalizeSiteKey(r.site_name || r.site_id);
+                    return (targetSiteNorm && rSiteNorm === targetSiteNorm) || (site.id && r.site_id === site.id);
                   }).length;
                   return (
                     <button

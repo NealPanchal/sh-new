@@ -27,7 +27,7 @@ import {
   FileSpreadsheet,
   RotateCcw,
 } from 'lucide-react';
-import { getTodayISO, cn, formatCurrency, formatDate } from '@/lib/utils';
+import { getTodayISO, cn, formatCurrency, formatDate, deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
 import { UNIT_OPTIONS } from '@/lib/validations';
 import { ChallanItemFormData, UnitType, Customer, Product, CustomerSite, CustomerCreditStatus, Challan, Quotation, CustomerMaterialRate } from '@/types';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -326,17 +326,22 @@ function CreateChallanContent() {
     return list;
   }, [matchedCustomer?.sites, matchedCustomer?.delivery_address, availableSites, deliveryAddress, matchedCustomer?.id]);
 
-  const handleLoadCustomerAgreedMaterials = () => {
-    if (!matchedCustomer?.material_rates || matchedCustomer.material_rates.length === 0) return;
+  const customerAgreedRates = useMemo(() => {
+    return deduplicateMaterialRates(matchedCustomer?.material_rates, matchedCustomer?.sites);
+  }, [matchedCustomer?.material_rates, matchedCustomer?.sites]);
 
-    let targetRates = matchedCustomer.material_rates;
-    if (selectedSiteName && selectedSiteName !== 'All Sites') {
+  const handleLoadCustomerAgreedMaterials = () => {
+    if (customerAgreedRates.length === 0) return;
+
+    let targetRates = customerAgreedRates;
+    const selSiteKey = normalizeSiteKey(selectedSiteName);
+    if (selSiteKey && selSiteKey !== 'all sites') {
       const siteFiltered = targetRates.filter(
         (m) =>
-          m.site_name?.toLowerCase() === selectedSiteName.toLowerCase() ||
+          normalizeSiteKey(m.site_name) === selSiteKey ||
           (m.site_id && m.site_id === selectedSiteId) ||
           !m.site_name ||
-          m.site_name === 'All Sites'
+          normalizeSiteKey(m.site_name) === 'all sites'
       );
       if (siteFiltered.length > 0) {
         targetRates = siteFiltered;
@@ -372,7 +377,7 @@ function CreateChallanContent() {
     });
     setItems(newItems);
     showToast(
-      `Loaded ${newItems.length} agreed material(s) for ${selectedSiteName ? `${matchedCustomer.business_name} (${selectedSiteName})` : matchedCustomer.business_name} with pre-agreed rates. Enter quantities to proceed!`,
+      `Loaded ${newItems.length} agreed material(s) for ${selectedSiteName ? `${matchedCustomer?.business_name || customerName} (${selectedSiteName})` : (matchedCustomer?.business_name || customerName)} with pre-agreed rates. Enter quantities to proceed!`,
       'success'
     );
   };
@@ -1508,16 +1513,16 @@ function CreateChallanContent() {
           )}
 
           {/* Customer Agreed Materials Matrix Auto-Fetch Banner (4 Columns: Room, Code, Company, Rate) */}
-          {matchedCustomer?.material_rates && matchedCustomer.material_rates.length > 0 && (
+          {customerAgreedRates.length > 0 && (
             <div className="sm:col-span-12 p-3 bg-blue-50/90 border border-blue-200 rounded-xl space-y-2.5 text-xs">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex items-start gap-2">
                   <Layers size={16} className="text-blue-600 shrink-0 mt-0.5" />
                   <div>
                     <span className="font-bold text-blue-950 flex items-center gap-1.5">
-                      <span>Agreed Materials &amp; Locked Rates for {matchedCustomer.business_name}</span>
+                      <span>Agreed Materials &amp; Locked Rates for {matchedCustomer?.business_name}</span>
                       <span className="px-1.5 py-0.2 bg-blue-200 text-blue-800 rounded font-black text-[10px]">
-                        {matchedCustomer.material_rates.length} {matchedCustomer.material_rates.length === 1 ? 'Rate' : 'Rates'}
+                        {customerAgreedRates.length} {customerAgreedRates.length === 1 ? 'Rate' : 'Rates'}
                       </span>
                     </span>
                     <p className="text-[11px] text-blue-800 mt-0.5">
@@ -1532,7 +1537,7 @@ function CreateChallanContent() {
                     onClick={() => setShowAgreedRatesMatrix((prev) => !prev)}
                     className="py-1 px-2.5 rounded-lg border border-blue-300 bg-white hover:bg-blue-100 text-blue-800 text-[11px] font-bold transition-colors cursor-pointer"
                   >
-                    {showAgreedRatesMatrix ? 'Hide Table ▲' : `View ${matchedCustomer.material_rates.length} Rates ▼`}
+                    {showAgreedRatesMatrix ? 'Hide Table ▲' : `View ${customerAgreedRates.length} Rates ▼`}
                   </button>
 
                   <button
@@ -1566,7 +1571,7 @@ function CreateChallanContent() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-blue-100 font-medium">
-                      {matchedCustomer.material_rates.map((m, mIdx) => (
+                      {customerAgreedRates.map((m, mIdx) => (
                         <tr key={m.id || mIdx} className="hover:bg-blue-50/60 transition-colors">
                           <td className="px-3 py-1.5 font-bold text-surface-800">
                             {m.room || 'General'}
