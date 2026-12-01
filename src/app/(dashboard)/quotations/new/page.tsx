@@ -105,8 +105,13 @@ function CreateQuotationContent() {
   const [items, setItems] = useState<FormItem[]>([emptyItem()]);
   const [isSaving, setIsSaving] = useState(false);
 
+  const prefilledKeyRef = useRef<string | null>(null);
+  const quotationNumDateRef = useRef<string | null>(null);
+
   // Initialize Next Quotation Number
   useEffect(() => {
+    if (quotationNumDateRef.current === quotationDate) return;
+    quotationNumDateRef.current = quotationDate;
     try {
       const nextNum = peekNextQuotationNumber ? peekNextQuotationNumber(quotationDate) : 'QT/2026-27/001';
       setQuotationNumber(nextNum);
@@ -126,11 +131,14 @@ function CreateQuotationContent() {
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
-  // Pre-fill if customerId is passed in URL
+  // Pre-fill if customerId is passed in URL (only once per customerId + site)
   useEffect(() => {
     if (preselectedCustomerId) {
+      const prefillKey = `${preselectedCustomerId}:${preselectedSite || ''}`;
+      if (prefilledKeyRef.current === prefillKey) return;
       const cust = getCustomer(preselectedCustomerId);
       if (cust) {
+        prefilledKeyRef.current = prefillKey;
         setSelectedCustomerId(cust.id);
         setCustomerName(cust.business_name || cust.name || '');
         setCustomerPhone(cust.phone || '');
@@ -365,9 +373,16 @@ function CreateQuotationContent() {
 
   // Item row operations
   const handleItemChange = (index: number, field: keyof FormItem, value: any) => {
+    let cleanValue = value;
+    if (field === 'quantity' || field === 'rate') {
+      const str = String(value ?? '');
+      const sanitized = str.replace(/[^0-9.]/g, '');
+      const dotParts = sanitized.split('.');
+      cleanValue = dotParts.length > 2 ? `${dotParts[0]}.${dotParts.slice(1).join('')}` : sanitized;
+    }
     setItems((prev) => {
       const next = [...prev];
-      const cur = { ...next[index], [field]: value };
+      const cur = { ...next[index], [field]: cleanValue };
       const q = parseFloat(cur.quantity) || 0;
       const r = parseFloat(cur.rate) || 0;
       cur.amount = Math.round(q * r * 100) / 100;
@@ -926,23 +941,23 @@ function CreateQuotationContent() {
                     </td>
                     <td className="p-2">
                       <input
-                        type="number"
-                        min="0"
-                        step="any"
+                        type="text"
+                        inputMode="decimal"
                         className="input text-xs py-1.5 px-2 font-bold text-right border-surface-300 w-full"
                         placeholder="1"
                         value={it.quantity}
+                        onFocus={(e) => e.currentTarget.select()}
                         onChange={(e) => handleItemChange(idx, 'quantity', e.target.value)}
                       />
                     </td>
                     <td className="p-2">
                       <input
-                        type="number"
-                        min="0"
-                        step="any"
+                        type="text"
+                        inputMode="decimal"
                         className="input text-xs py-1.5 px-2 font-mono font-bold text-right border-surface-300 w-full"
                         placeholder="0.00"
                         value={it.rate}
+                        onFocus={(e) => e.currentTarget.select()}
                         onChange={(e) => handleItemChange(idx, 'rate', e.target.value)}
                       />
                     </td>

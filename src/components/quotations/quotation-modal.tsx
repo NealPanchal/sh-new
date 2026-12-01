@@ -191,7 +191,15 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
     }
   };
 
+  const initializedKeyRef = React.useRef<string | null>(null);
+
   useEffect(() => {
+    const initKey = editQuotation ? `edit:${editQuotation.id}` : `new:${customer.id}:${initialSiteName || ''}`;
+    if (initializedKeyRef.current === initKey) {
+      return;
+    }
+    initializedKeyRef.current = initKey;
+
     if (editQuotation) {
       setQuotationNumber(editQuotation.quotation_number);
       setQuotationDate(editQuotation.quotation_date);
@@ -271,9 +279,17 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
   };
 
   const handleItemChange = (index: number, field: keyof FormItem, value: any) => {
+    let cleanValue = value;
+    if (field === 'quantity' || field === 'rate') {
+      const str = String(value ?? '');
+      // Allow digits and at most one decimal point while typing
+      const sanitized = str.replace(/[^0-9.]/g, '');
+      const dotParts = sanitized.split('.');
+      cleanValue = dotParts.length > 2 ? `${dotParts[0]}.${dotParts.slice(1).join('')}` : sanitized;
+    }
     setItems((prev) => {
       const next = [...prev];
-      const cur = { ...next[index], [field]: value };
+      const cur = { ...next[index], [field]: cleanValue };
       const q = parseFloat(cur.quantity) || 0;
       const r = parseFloat(cur.rate) || 0;
       cur.amount = Math.round(q * r * 100) / 100;
@@ -572,10 +588,10 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
                     </td>
                     <td className="p-1.5">
                       <input
-                        type="number"
-                        min="0"
-                        step="any"
+                        type="text"
+                        inputMode="decimal"
                         value={it.quantity}
+                        onFocus={(e) => e.currentTarget.select()}
                         onChange={(e) => handleItemChange(idx, 'quantity', e.target.value)}
                         placeholder="1"
                         className="input text-xs py-1 px-2 text-center font-bold"
@@ -583,10 +599,10 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
                     </td>
                     <td className="p-1.5">
                       <input
-                        type="number"
-                        min="0"
-                        step="any"
+                        type="text"
+                        inputMode="decimal"
                         value={it.rate}
+                        onFocus={(e) => e.currentTarget.select()}
                         onChange={(e) => handleItemChange(idx, 'rate', e.target.value)}
                         placeholder="0"
                         className="input text-xs py-1 px-2 text-right font-mono"
