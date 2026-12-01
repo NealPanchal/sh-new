@@ -1618,6 +1618,7 @@ export function computeCustomerLedger(
     replacement_challan_id?: string;
     replacement_challan_number?: string;
     is_paid?: boolean;
+    is_advance?: boolean;
     paid_amount?: number;
     payment_status?: 'paid' | 'partial' | 'unpaid';
     created_at: string;
@@ -1634,7 +1635,7 @@ export function computeCustomerLedger(
     if (c.reference_number) challanLookup.set(c.reference_number.trim().toLowerCase(), c.id);
   });
 
-  // Pre-calculate payments by challan id & number for instant lookup
+  // Pre-calculate payments & challan advance payments by challan id & number for instant lookup
   const paymentsByChallan = new Map<string, number>();
   payments.forEach((p) => {
     if (p.challan_id) {
@@ -1643,6 +1644,17 @@ export function computeCustomerLedger(
     if (p.challan_number) {
       const lower = p.challan_number.trim().toLowerCase();
       paymentsByChallan.set(lower, (paymentsByChallan.get(lower) || 0) + (Number(p.amount) || 0));
+    }
+  });
+  challans.forEach((c) => {
+    if (c.is_deleted || c.status === 'cancelled' || c.status === 'void') return;
+    const adv = Number(c.advance_payment) || 0;
+    if (adv > 0) {
+      if (c.id) paymentsByChallan.set(c.id, (paymentsByChallan.get(c.id) || 0) + adv);
+      if (c.challan_number) {
+        const lower = c.challan_number.trim().toLowerCase();
+        paymentsByChallan.set(lower, (paymentsByChallan.get(lower) || 0) + adv);
+      }
     }
   });
 
@@ -1860,6 +1872,77 @@ export function computeCustomerLedger(
     }
   });
 
+  // 3B. Advance Payments recorded on Challans & Quotations -> CREDIT (Green Advance Payment)
+  const challanAdvanceByQuotationId = new Set<string>();
+  challans.forEach((c) => {
+    if (!isMatchCust(c.customer_id, c.customer_name)) return;
+    if (c.is_deleted || c.status === 'cancelled' || c.status === 'void') return;
+    if (options?.siteId && c.site_id && c.site_id !== options.siteId) return;
+    if (options?.siteName && c.site_name && c.site_name.toLowerCase() !== options.siteName.toLowerCase()) return;
+
+    const advAmt = Number(c.advance_payment) || 0;
+    if (advAmt > 0) {
+      if (c.source_quotation_id) {
+        challanAdvanceByQuotationId.add(c.source_quotation_id);
+      }
+      rawEntries.push({
+        date: c.challan_date || c.created_at,
+        particulars: `By Advance Payment (${c.challan_number})`,
+        reference: c.challan_number,
+        voucher_type: 'receipt',
+        source_type: 'payment',
+        payment_type: 'Advance Payment',
+        site_name: c.site_name || c.delivery_address || undefined,
+        debit: 0,
+        credit: advAmt,
+        challan_id: c.id,
+        is_paid: true,
+        is_advance: true,
+        paid_amount: advAmt,
+        payment_status: 'paid',
+        created_at: c.created_at || c.challan_date,
+      });
+    }
+  });
+
+  const quotationsList = getAllQuotations();
+  quotationsList.forEach((q) => {
+    if (!isMatchCust(q.customer_id, q.customer_name)) return;
+    if (options?.siteId && q.site_id && q.site_id !== options.siteId) return;
+    if (options?.siteName && q.site_name && q.site_name.toLowerCase() !== options.siteName.toLowerCase()) return;
+
+    const advAmt = Number(q.advance_payment) || 0;
+    if (advAmt <= 0) return;
+
+    // Avoid double-counting if quotation has already been converted to a challan carrying its advance
+    if (challanAdvanceByQuotationId.has(q.id)) return;
+    if (q.status === 'converted' && q.converted_challan_id) {
+      const convertedChallan = challans.find(
+        (c) => c.id === q.converted_challan_id && !c.is_deleted && c.status !== 'cancelled' && c.status !== 'void'
+      );
+      if (convertedChallan && (Number(convertedChallan.advance_payment) || 0) > 0) {
+        return;
+      }
+    }
+
+    rawEntries.push({
+      date: q.quotation_date || q.created_at,
+      particulars: `By Advance Payment (${q.quotation_number})`,
+      reference: q.quotation_number,
+      voucher_type: 'receipt',
+      source_type: 'payment',
+      payment_type: 'Advance Payment',
+      site_name: q.site_name || q.delivery_address || undefined,
+      debit: 0,
+      credit: advAmt,
+      is_paid: true,
+      is_advance: true,
+      paid_amount: advAmt,
+      payment_status: 'paid',
+      created_at: q.created_at || q.quotation_date,
+    });
+  });
+
   // 4. Goods Returns -> CREDIT
   goodsReturns.forEach((gr) => {
     if (!isMatchCust(gr.customer_id, gr.customer_name)) {
@@ -2017,6 +2100,7 @@ export function computeCustomerLedger(
       replacement_challan_id: item.replacement_challan_id,
       replacement_challan_number: item.replacement_challan_number,
       is_paid: item.is_paid,
+      is_advance: item.is_advance,
       paid_amount: item.paid_amount,
       payment_status: item.payment_status,
       last_updated: item.last_updated,

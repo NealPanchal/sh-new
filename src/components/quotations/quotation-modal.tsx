@@ -55,6 +55,9 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
       ? String(editQuotation.discount_amount)
       : ''
   );
+  const [advancePayment, setAdvancePayment] = useState(
+    editQuotation?.advance_payment ? String(editQuotation.advance_payment) : ''
+  );
   const [preparedBy, setPreparedBy] = useState(currentUser?.name || 'Vrushank');
   const [notes, setNotes] = useState('');
 
@@ -219,6 +222,7 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
         setDiscountType('percent');
         setDiscountValue('');
       }
+      setAdvancePayment(editQuotation.advance_payment ? String(editQuotation.advance_payment) : '');
       setPreparedBy(editQuotation.prepared_by || currentUser?.name || 'Vrushank');
       setNotes(editQuotation.notes || '');
 
@@ -341,6 +345,8 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
   const cgstAmount = applyGst && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
   const sgstAmount = applyGst && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
   const totalAmount = Math.round((subtotal + cgstAmount + sgstAmount) * 100) / 100;
+  const parsedAdvance = parseFloat(advancePayment) || 0;
+  const balanceDue = Math.max(0, Math.round((totalAmount - parsedAdvance) * 100) / 100);
 
   const handleSave = (andShareWhatsApp = false, andDownloadPDF = false) => {
     const validItems = items.filter((it) => it.item_description.trim() && parseFloat(it.quantity) > 0);
@@ -367,6 +373,7 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
       discount_type: discountAmount > 0 ? discountType : null,
       discount_value: discountAmount > 0 ? parsedDiscountVal : null,
       discount_amount: discountAmount > 0 ? discountAmount : null,
+      advance_payment: parsedAdvance > 0 ? parsedAdvance : null,
       apply_gst: applyGst,
       cgst_amount: cgstAmount,
       sgst_amount: sgstAmount,
@@ -718,6 +725,28 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
                 </div>
               </div>
 
+              {/* Advance Payment Section */}
+              <div className="p-2 rounded-lg bg-emerald-50/80 border border-emerald-200/90 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[10px] font-bold text-emerald-900">
+                    Advance Payment Received (₹)
+                  </label>
+                  {parsedAdvance > 0 && (
+                    <span className="text-[10px] font-bold text-emerald-800 font-mono bg-emerald-100 px-1.5 py-0.5 rounded">
+                      Credit: +₹{parsedAdvance.toLocaleString('en-IN')}
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={advancePayment}
+                  onChange={(e) => setAdvancePayment(e.target.value.replace(/[^0-9.]/g, ''))}
+                  placeholder="Enter advance amount received (optional)"
+                  className="input text-xs py-1 bg-white font-mono w-full"
+                />
+              </div>
+
               <div className="flex items-center gap-2 pt-1">
                 <input
                   type="checkbox"
@@ -785,6 +814,18 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
                   ₹{totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </span>
               </div>
+              {parsedAdvance > 0 && (
+                <>
+                  <div className="flex justify-between text-emerald-700 font-bold text-xs">
+                    <span>Advance Paid:</span>
+                    <span className="font-mono">-₹{parsedAdvance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                  </div>
+                  <div className="flex justify-between text-surface-900 font-bold text-xs pt-1 border-t border-dashed border-surface-300">
+                    <span>Balance Payable:</span>
+                    <span className="font-mono">₹{balanceDue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>

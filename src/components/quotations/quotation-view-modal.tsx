@@ -300,28 +300,6 @@ export function QuotationViewModal({ quotation, onClose, onEdit }: QuotationView
                   </div>
                 )}
 
-                {Number(quotation.discount_amount || 0) > 0 && (
-                  <div className="flex justify-between text-amber-800 font-semibold">
-                    <span>
-                      Discount{quotation.discount_type === 'percent' && quotation.discount_value ? ` (${quotation.discount_value}%)` : ''}:
-                    </span>
-                    <span className="font-mono">
-                      -₹{Number(quotation.discount_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                    </span>
-                  </div>
-                )}
-
-                {Number(quotation.discount_amount || 0) > 0 && (
-                  <div className="flex justify-between text-amber-800 font-semibold">
-                    <span>
-                      Discount{quotation.discount_type === 'percent' && quotation.discount_value ? ` (${quotation.discount_value}%)` : ''}:
-                    </span>
-                    <span className="font-mono">
-                      -₹{Number(quotation.discount_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                    </span>
-                  </div>
-                )}
-
                 {quotation.apply_gst && (
                   <div className="flex justify-between text-surface-600">
                     <span>GST (18% Total):</span>
@@ -337,6 +315,23 @@ export function QuotationViewModal({ quotation, onClose, onEdit }: QuotationView
                     ₹{Number(quotation.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                   </span>
                 </div>
+
+                {Number(quotation.advance_payment || 0) > 0 && (
+                  <div className="pt-1.5 border-t border-dashed border-surface-300 space-y-1">
+                    <div className="flex justify-between text-emerald-700 font-bold">
+                      <span>Advance Payment Received:</span>
+                      <span className="font-mono">
+                        -₹{Number(quotation.advance_payment).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    <div className="flex justify-between font-black text-surface-950">
+                      <span>Balance Payable:</span>
+                      <span className="font-mono">
+                        ₹{Math.max(0, Number(quotation.total_amount || 0) - Number(quotation.advance_payment || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })()}

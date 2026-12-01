@@ -98,6 +98,7 @@ function CreateQuotationContent() {
   const [loadingCharges, setLoadingCharges] = useState('');
   const [discountType, setDiscountType] = useState<'percent' | 'amount'>('percent');
   const [discountValue, setDiscountValue] = useState('');
+  const [advancePayment, setAdvancePayment] = useState('');
   const [notes, setNotes] = useState('');
   const [preparedBy, setPreparedBy] = useState(currentUser?.name || 'Vrushank');
 
@@ -515,6 +516,7 @@ function CreateQuotationContent() {
         discount_type: discountAmount > 0 ? discountType : null,
         discount_value: discountAmount > 0 ? parsedDiscountVal : null,
         discount_amount: discountAmount > 0 ? discountAmount : null,
+        advance_payment: (parseFloat(advancePayment) || 0) > 0 ? parseFloat(advancePayment) : null,
         apply_gst: applyGst,
         cgst_amount: cgstAmount,
         sgst_amount: sgstAmount,
@@ -1098,6 +1100,27 @@ function CreateQuotationContent() {
               )}
             </div>
 
+            {/* Advance Payment */}
+            <div className="p-2 rounded-lg bg-emerald-50/80 border border-emerald-200/90 space-y-1">
+              <div className="flex justify-between items-center text-xs gap-2">
+                <span className="font-bold text-emerald-900">Advance Payment (₹):</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="input text-xs py-1 px-2 font-mono font-bold text-right w-28 border-emerald-300 bg-white text-emerald-800"
+                  placeholder="0"
+                  value={advancePayment}
+                  onChange={(e) => setAdvancePayment(e.target.value.replace(/[^0-9.]/g, ''))}
+                />
+              </div>
+              {(parseFloat(advancePayment) || 0) > 0 && (
+                <div className="flex justify-between text-[11px] font-bold text-emerald-700">
+                  <span>Advance Paid (Ledger Credit):</span>
+                  <span className="font-mono">+₹{(parseFloat(advancePayment) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                </div>
+              )}
+            </div>
+
             {/* GST 18% Toggle */}
             <div className="pt-1 border-t border-surface-200 flex items-center justify-between">
               <label className="text-xs font-bold text-surface-800 flex items-center gap-1.5 cursor-pointer">
@@ -1135,6 +1158,21 @@ function CreateQuotationContent() {
                 ₹{totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
               </span>
             </div>
+
+            {(parseFloat(advancePayment) || 0) > 0 && (
+              <div className="space-y-1 pt-1 border-t border-dashed border-surface-300 text-xs">
+                <div className="flex justify-between text-emerald-700 font-bold">
+                  <span>Advance Paid:</span>
+                  <span className="font-mono">-₹{(parseFloat(advancePayment) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                </div>
+                <div className="flex justify-between text-surface-900 font-extrabold">
+                  <span>Balance Payable:</span>
+                  <span className="font-mono">
+                    ₹{Math.max(0, totalAmount - (parseFloat(advancePayment) || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Quick Action Footer inside Card */}
             <div className="pt-2">

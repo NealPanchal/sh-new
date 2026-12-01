@@ -908,6 +908,8 @@ export function createChallan(
     total_quantity: totalQuantity,
     discount_percent: overallDiscPct > 0 ? overallDiscPct : null,
     discount_amount: overallDiscAmt > 0 ? overallDiscAmt : null,
+    advance_payment: Number(data.advance_payment) > 0 ? Number(data.advance_payment) : null,
+    source_quotation_id: data.source_quotation_id || null,
     subtotal_amount: subtotal > 0 ? subtotal : null,
     transportation_charges: transport > 0 ? transport : null,
     loading_charges: loading > 0 ? loading : null,
@@ -1096,6 +1098,9 @@ export function updateChallan(
     data.total_quantity = totalQuantity;
     data.discount_percent = overallDiscPct > 0 ? overallDiscPct : null;
     data.discount_amount = overallDiscAmt > 0 ? overallDiscAmt : null;
+    if (data.advance_payment !== undefined) {
+      data.advance_payment = Number(data.advance_payment) > 0 ? Number(data.advance_payment) : null;
+    }
     data.subtotal_amount = subtotal > 0 ? subtotal : null;
     data.transportation_charges = transport > 0 ? transport : null;
     data.loading_charges = loading > 0 ? loading : null;
@@ -1935,6 +1940,7 @@ export function createQuotation(data: Partial<Quotation>, items: Partial<Quotati
     discount_type: discountAmount > 0 ? discountType : null,
     discount_value: discountAmount > 0 ? discountValue : null,
     discount_amount: discountAmount > 0 ? discountAmount : null,
+    advance_payment: Number(data.advance_payment) > 0 ? Number(data.advance_payment) : null,
     apply_gst: applyGst,
     cgst_amount: cgst,
     sgst_amount: sgst,
@@ -2074,6 +2080,10 @@ export function updateQuotation(id: string, data: Partial<Quotation>, items?: Pa
     discount_type: discountAmount > 0 ? discountType : null,
     discount_value: discountAmount > 0 ? discountValue : null,
     discount_amount: discountAmount > 0 ? discountAmount : null,
+    advance_payment:
+      data.advance_payment !== undefined
+        ? (Number(data.advance_payment) > 0 ? Number(data.advance_payment) : null)
+        : (Number(prev.advance_payment) > 0 ? Number(prev.advance_payment) : null),
     items: cleanItems,
     total_quantity: totalQty,
     subtotal_amount: subtotal,

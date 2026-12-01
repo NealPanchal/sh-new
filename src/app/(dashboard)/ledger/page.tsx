@@ -109,6 +109,13 @@ function renderPaymentTypeBadge(type?: string, isDebit?: boolean) {
       </span>
     );
   }
+  if (lower.includes('advance')) {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300">
+        Advance Payment
+      </span>
+    );
+  }
   if (lower === 'cash') {
     return (
       <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200">
@@ -217,7 +224,7 @@ function MasterPartyLedgerContent() {
   const searchParams = useSearchParams();
   const paramParty = searchParams.get('party') || searchParams.get('customerId') || searchParams.get('customer');
 
-  const { customers: contextCustomers, challans: contextChallans, deleteChallan, updateChallan, updateCustomer } = useApp();
+  const { customers: contextCustomers, challans: contextChallans, quotations: contextQuotations, deleteChallan, updateChallan, updateCustomer } = useApp();
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [activeTab, setActiveTab] = useState<'ledger' | 'sites' | 'credit' | 'tally'>('ledger');
 
@@ -468,6 +475,7 @@ function MasterPartyLedgerContent() {
   const customersRef = React.useRef(customers);
   const contextCustomersRef = React.useRef(contextCustomers);
   const contextChallansRef = React.useRef(contextChallans);
+  const contextQuotationsRef = React.useRef(contextQuotations);
 
   useEffect(() => {
     customersRef.current = customers;
@@ -480,6 +488,10 @@ function MasterPartyLedgerContent() {
   useEffect(() => {
     contextChallansRef.current = contextChallans;
   }, [contextChallans]);
+
+  useEffect(() => {
+    contextQuotationsRef.current = contextQuotations;
+  }, [contextQuotations]);
 
   // Fetch ledger data whenever selected customer, date filters, or triggers change
   const fetchLedger = async (silent: boolean = false) => {
@@ -769,6 +781,97 @@ function MasterPartyLedgerContent() {
           paid_amount: Number(c.paid_amount) || 0,
           payment_status: c.payment_status || 'unpaid',
           created_at: c.created_at || c.challan_date,
+        });
+      });
+
+      // Merge unsynced Advance Payments from client Challans & Quotations so they appear immediately in green Credit
+      const hasAdvanceForRef = (refNo?: string | null, chId?: string | null) => {
+        const refL = (refNo || '').trim().toLowerCase();
+        const cidL = (chId || '').trim().toLowerCase();
+        return mergedEntries.some((me: any) => {
+          const isAdv =
+            Boolean(me.is_advance) ||
+            (me.payment_type && /advance/i.test(me.payment_type)) ||
+            (me.particulars && /advance\s*payment/i.test(me.particulars));
+          if (!isAdv) return false;
+          if (cidL && me.challan_id && String(me.challan_id).toLowerCase() === cidL) return true;
+          if (refL && me.reference && String(me.reference).trim().toLowerCase() === refL) return true;
+          return false;
+        });
+      };
+
+      const challanAdvQuotationIds = new Set<string>();
+      currentContextChallans.forEach((c: any) => {
+        if (c.is_deleted || c.status === 'cancelled' || c.status === 'void') return;
+        const cId = (c.customer_id || '').toLowerCase();
+        const cName = (c.customer_name || '').toLowerCase();
+        const matchC =
+          (targetId && (cId === targetId || cName === targetId)) ||
+          (targetName && (cName === targetName || cName.includes(targetName) || targetName.includes(cName)));
+        if (!matchC) return;
+
+        const adv = Number(c.advance_payment) || 0;
+        if (adv <= 0) return;
+        if (c.source_quotation_id) challanAdvQuotationIds.add(c.source_quotation_id);
+        if (hasAdvanceForRef(c.challan_number, c.id)) return;
+
+        mergedEntries.push({
+          id: `adv_ch_${c.id}`,
+          date: toInputDateFormat(c.challan_date || c.created_at),
+          particulars: `By Advance Payment (${c.challan_number})`,
+          reference: c.challan_number || 'CH',
+          voucher_type: 'receipt',
+          source_type: 'payment',
+          payment_type: 'Advance Payment',
+          site_name: c.site_name || c.delivery_address || undefined,
+          debit: 0,
+          credit: adv,
+          running_balance: 0,
+          challan_id: c.id,
+          is_paid: true,
+          is_advance: true,
+          paid_amount: adv,
+          payment_status: 'paid',
+          created_at: c.created_at || c.challan_date,
+        });
+      });
+
+      (contextQuotationsRef.current || []).forEach((q: any) => {
+        const qId = (q.customer_id || '').toLowerCase();
+        const qName = (q.customer_name || '').toLowerCase();
+        const matchQ =
+          (targetId && (qId === targetId || qName === targetId)) ||
+          (targetName && (qName === targetName || qName.includes(targetName) || targetName.includes(qName)));
+        if (!matchQ) return;
+
+        const adv = Number(q.advance_payment) || 0;
+        if (adv <= 0) return;
+        if (challanAdvQuotationIds.has(q.id)) return;
+        if (q.status === 'converted' && q.converted_challan_id) {
+          const convC = currentContextChallans.find(
+            (c: any) => c.id === q.converted_challan_id && !c.is_deleted && c.status !== 'cancelled' && c.status !== 'void'
+          );
+          if (convC && (Number(convC.advance_payment) || 0) > 0) return;
+        }
+        if (hasAdvanceForRef(q.quotation_number, null)) return;
+
+        mergedEntries.push({
+          id: `adv_qt_${q.id}`,
+          date: toInputDateFormat(q.quotation_date || q.created_at),
+          particulars: `By Advance Payment (${q.quotation_number})`,
+          reference: q.quotation_number || 'QT',
+          voucher_type: 'receipt',
+          source_type: 'payment',
+          payment_type: 'Advance Payment',
+          site_name: q.site_name || q.delivery_address || undefined,
+          debit: 0,
+          credit: adv,
+          running_balance: 0,
+          is_paid: true,
+          is_advance: true,
+          paid_amount: adv,
+          payment_status: 'paid',
+          created_at: q.created_at || q.quotation_date,
         });
       });
 
@@ -3335,6 +3438,7 @@ function MasterPartyLedgerContent() {
                   <option value="Cheque">Cheque</option>
                   <option value="Sales GST">Sales GST</option>
                   <option value="Payment">Payment</option>
+                  <option value="Advance Payment">Advance Payment</option>
                   <option value="Goods Return">Goods Return</option>
                   <option value="Adjustment">Adjustment</option>
                 </select>
@@ -3606,17 +3710,29 @@ function MasterPartyLedgerContent() {
                       </tr>
 
                       {/* Period 2 Entries */}
-                      {period2Entries.map((e, idx) => (
-                        <tr key={e.id} className="hover:bg-surface-50/80 transition-colors">
+                      {period2Entries.map((e, idx) => {
+                        const isAdvancePayment =
+                          Boolean((e as any).is_advance) ||
+                          (e.payment_type && /advance/i.test(e.payment_type)) ||
+                          (e.particulars && /advance\s*payment/i.test(e.particulars));
+                        return (
+                        <tr key={e.id} className={cn("hover:bg-surface-50/80 transition-colors", isAdvancePayment && "bg-emerald-50/50 hover:bg-emerald-50/80")}>
                           <td className="py-2 px-3 text-center font-bold text-surface-500 border border-surface-200">
                             {period1Entries.length + 2 + idx}
                           </td>
                           <td className="py-2 px-3 text-center text-surface-600 whitespace-nowrap border border-surface-200">
                             {formatDateDisplay(e.date)}
                           </td>
-                          <td className="py-2 px-3 font-semibold text-surface-900 border border-surface-200">
+                          <td className={cn("py-2 px-3 font-semibold border border-surface-200", isAdvancePayment ? "text-emerald-700 font-bold" : "text-surface-900")}>
                             <div className="flex items-center justify-between gap-1.5">
-                              <span>{cleanTallyParticulars(e.particulars, (Number(e.debit) || 0) > 0)}</span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span>{cleanTallyParticulars(e.particulars, (Number(e.debit) || 0) > 0)}</span>
+                                {isAdvancePayment && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-2xs whitespace-nowrap">
+                                    ADVANCE PAYMENT
+                                  </span>
+                                )}
+                              </div>
                               {(e.last_updated || e.reason || (e.revision_history && e.revision_history.length > 0)) && (
                                 <button
                                   type="button"
@@ -3661,7 +3777,7 @@ function MasterPartyLedgerContent() {
                           <td className="py-2 px-3 text-right font-mono font-bold text-surface-900 border border-surface-200">
                             {formatAmountDisplay(e.debit)}
                           </td>
-                          <td className="py-2 px-3 text-right font-mono font-bold text-surface-900 border border-surface-200">
+                          <td className={cn("py-2 px-3 text-right font-mono font-bold border border-surface-200", isAdvancePayment ? "text-emerald-700 font-bold bg-emerald-50/70" : "text-surface-900")}>
                             {formatAmountDisplay(e.credit)}
                           </td>
                           <td className="py-2 px-3 text-center border border-surface-200 print:hidden">
@@ -3689,7 +3805,8 @@ function MasterPartyLedgerContent() {
                             )}
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
 
                       {/* Period 2 Subtotal Row */}
                       <tr className="bg-surface-50 font-bold text-surface-800">
@@ -3863,22 +3980,38 @@ function MasterPartyLedgerContent() {
                             e.source_type === 'goods_return' ||
                             (e.particulars && /goods return/i.test(e.particulars)) ||
                             (e.payment_type && /goods return/i.test(e.payment_type));
+                          const isAdvancePayment =
+                            Boolean((e as any).is_advance) ||
+                            (e.payment_type && /advance/i.test(e.payment_type)) ||
+                            (e.particulars && /advance\s*payment/i.test(e.particulars));
 
                           return (
-                          <tr key={e.id} className={cn("hover:bg-surface-50/80 transition-colors", isGoodsReturn && "bg-red-50/30 hover:bg-red-50/60")}>
+                          <tr
+                            key={e.id}
+                            className={cn(
+                              "hover:bg-surface-50/80 transition-colors",
+                              isGoodsReturn && "bg-red-50/30 hover:bg-red-50/60",
+                              !isGoodsReturn && isAdvancePayment && "bg-emerald-50/45 hover:bg-emerald-50/75"
+                            )}
+                          >
                             <td className="py-2 px-3 text-center font-bold text-surface-500 border border-surface-200">
                               {idx + 2}
                             </td>
                             <td className="py-2 px-3 text-center text-surface-600 whitespace-nowrap border border-surface-200">
                               {formatDateDisplay(e.date)}
                             </td>
-                            <td className={cn("py-2 px-3 font-semibold border border-surface-200", isGoodsReturn ? "text-red-600 font-bold" : "text-surface-900")}>
+                            <td className={cn("py-2 px-3 font-semibold border border-surface-200", isGoodsReturn ? "text-red-600 font-bold" : isAdvancePayment ? "text-emerald-700 font-bold" : "text-surface-900")}>
                               <div className="flex items-center justify-between gap-1.5">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span>{cleanTallyParticulars(e.particulars, (Number(e.debit) || 0) > 0)}</span>
                                   {isGoodsReturn && (
                                     <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-red-100 text-red-700 border border-red-300 shadow-2xs whitespace-nowrap">
                                       CREDIT NOTE
+                                    </span>
+                                  )}
+                                  {!isGoodsReturn && isAdvancePayment && (
+                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-2xs whitespace-nowrap">
+                                      ADVANCE PAYMENT
                                     </span>
                                   )}
                                   {isGoodsReturn && (e.replacement_challan_id || e.replacement_challan_number) && (
@@ -3957,7 +4090,7 @@ function MasterPartyLedgerContent() {
                             <td className="py-2 px-3 text-right font-mono font-bold text-surface-900 border border-surface-200">
                               {formatAmountDisplay(e.debit)}
                             </td>
-                            <td className={cn("py-2 px-3 text-right font-mono font-bold border border-surface-200", isGoodsReturn ? "text-red-600 font-bold bg-red-50/50" : "text-surface-900")}>
+                            <td className={cn("py-2 px-3 text-right font-mono font-bold border border-surface-200", isGoodsReturn ? "text-red-600 font-bold bg-red-50/50" : isAdvancePayment ? "text-emerald-700 font-bold bg-emerald-50/60" : "text-surface-900")}>
                               {isGoodsReturn && Number(e.credit) > 0 ? (
                                 <span className="text-red-600 font-bold">-{formatAmountDisplay(e.credit)}</span>
                               ) : (

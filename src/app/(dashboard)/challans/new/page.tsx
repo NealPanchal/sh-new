@@ -119,6 +119,7 @@ function CreateChallanContent() {
   // Overall Challan Discount State
   const [overallDiscountType, setOverallDiscountType] = useState<'percent' | 'amount'>('percent');
   const [overallDiscountValue, setOverallDiscountValue] = useState('');
+  const [advancePayment, setAdvancePayment] = useState('');
 
   // Additional Charges & GST
   const [transportCharges, setTransportCharges] = useState('');
@@ -643,10 +644,13 @@ function CreateChallanContent() {
         setLoadingCharges(String(loadingAmt));
       }
 
-      // Auto-fetch overall discounts
+      // Auto-fetch overall discounts & advance payment
       if (q.discount_value != null && Number(q.discount_value) > 0) {
         setOverallDiscountType(q.discount_type === 'amount' ? 'amount' : 'percent');
         setOverallDiscountValue(String(q.discount_value));
+      }
+      if (q.advance_payment != null && Number(q.advance_payment) > 0) {
+        setAdvancePayment(String(q.advance_payment));
       }
 
       // Auto-fetch GST & additional tax settings
@@ -1106,6 +1110,8 @@ function CreateChallanContent() {
           total_quantity: totalQuantity,
           discount_percent: overallDiscountType === 'percent' && Number(overallDiscountValue) > 0 ? Number(overallDiscountValue) : null,
           discount_amount: overallDiscountAmount > 0 ? overallDiscountAmount : null,
+          advance_payment: Number(advancePayment) > 0 ? Number(advancePayment) : null,
+          source_quotation_id: sourceQuotation?.id || null,
           subtotal_amount: taxableSubtotal > 0 ? taxableSubtotal : null,
           transportation_charges: transport > 0 ? transport : null,
           loading_charges: loading > 0 ? loading : null,
@@ -2082,6 +2088,32 @@ function CreateChallanContent() {
           </div>
         </div>
 
+        {/* Advance Payment Received (below Discount) */}
+        <div className="pt-2 border-t border-surface-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-emerald-50/50 p-2.5 rounded-lg border border-emerald-200/80">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 size={16} className="text-emerald-600" />
+            <div>
+              <span className="text-xs font-bold text-emerald-950 block">Advance Payment Received (₹)</span>
+              <span className="text-[10px] text-emerald-700">If customer paid advance, it automatically enters Ledger Credit in green</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              inputMode="decimal"
+              value={advancePayment}
+              onChange={(e) => setAdvancePayment(e.target.value.replace(/[^0-9.]/g, ''))}
+              placeholder="e.g. 5000"
+              className="input text-xs py-1.5 font-mono w-32 bg-white border-emerald-300 text-emerald-800 font-bold"
+            />
+            {(Number(advancePayment) || 0) > 0 && (
+              <span className="text-xs font-bold text-emerald-700 font-mono whitespace-nowrap bg-emerald-100/80 px-2 py-1 rounded">
+                + ₹{(Number(advancePayment) || 0).toLocaleString('en-IN')} Cr
+              </span>
+            )}
+          </div>
+        </div>
+
         {/* GST Toggle Option */}
         <div className="pt-2 border-t border-surface-100">
           <label className="flex items-start gap-2.5 cursor-pointer p-2 rounded-lg hover:bg-surface-50 transition-colors border border-surface-200">
@@ -2184,6 +2216,18 @@ function CreateChallanContent() {
                 </span>
                 <span className="text-primary-600">₹{totalAmount.toLocaleString('en-IN')}</span>
               </div>
+              {(Number(advancePayment) || 0) > 0 && (
+                <>
+                  <div className="flex justify-between text-emerald-700 font-bold">
+                    <span>Advance Payment Paid:</span>
+                    <span>- ₹{(Number(advancePayment) || 0).toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="flex justify-between font-extrabold text-surface-900 pt-1 border-t border-dashed border-surface-300">
+                    <span>Balance Payable:</span>
+                    <span>₹{Math.max(0, totalAmount - (Number(advancePayment) || 0)).toLocaleString('en-IN')}</span>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>

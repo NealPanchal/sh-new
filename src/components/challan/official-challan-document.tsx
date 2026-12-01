@@ -382,6 +382,19 @@ export function OfficialChallanDocument({
               <span>GRAND TOTAL</span>
               <span className="font-mono">{grandTotal.toLocaleString('en-IN')}</span>
             </div>
+
+            {Number(challan.advance_payment || 0) > 0 && (
+              <>
+                <div className="flex justify-between p-2 text-emerald-700 font-bold">
+                  <span>ADVANCE PAID</span>
+                  <span className="font-mono">-{Number(challan.advance_payment).toLocaleString('en-IN')}</span>
+                </div>
+                <div className="flex justify-between p-2 font-black text-black">
+                  <span>BALANCE DUE</span>
+                  <span className="font-mono">{Math.max(0, grandTotal - Number(challan.advance_payment || 0)).toLocaleString('en-IN')}</span>
+                </div>
+              </>
+            )}
           </div>
         )}
 

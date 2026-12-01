@@ -835,6 +835,12 @@ export function generateChallanPDF({
 
       renderTotalRow('GRAND TOTAL', formatAmountNum(grandTotal), true);
 
+      const advPaid = Number(challan.advance_payment || 0);
+      if (advPaid > 0) {
+        renderTotalRow('ADVANCE PAID', `-${formatAmountNum(advPaid)}`);
+        renderTotalRow('BALANCE DUE', formatAmountNum(Math.max(0, grandTotal - advPaid)));
+      }
+
       // Authorized Signatory Box below Grand Total (Right Column)
       const authHeaderY = Math.max(totalsY + (isA4 ? 4.5 : 4.0), boxY + (isA4 ? 33.0 : 28.0));
       doc.setFont('helvetica', 'bold');

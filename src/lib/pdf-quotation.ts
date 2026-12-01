@@ -546,6 +546,7 @@ export function exportQuotationToPDF(
   const transportCharges = Number(quotation.transportation_charges || 0);
   const selectionCharges = Number(quotation.selection_charges || 0);
   const discountAmount = Number(quotation.discount_amount || 0);
+  const advancePayment = Number(quotation.advance_payment || 0);
   const itemsSubtotal = (quotation.items || []).reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
   const grossSubtotal = itemsSubtotal + transportCharges + selectionCharges;
   const subtotalAmount =
@@ -557,6 +558,7 @@ export function exportQuotationToPDF(
   const applyAdditional9 = Boolean(quotation.apply_additional_9);
   const additional9Amount = quotation.additional_9_amount ?? (applyAdditional9 ? Math.round(subtotalAmount * 0.09) : 0);
   const grandTotal = Number(quotation.total_amount || (subtotalAmount + cgstAmount + sgstAmount + additional9Amount));
+  const balancePayable = Math.max(0, grandTotal - advancePayment);
 
   // Count how many summary rows will render so we adjust row height cleanly if > 5 rows
   const totalSummaryRows =
@@ -566,7 +568,8 @@ export function exportQuotationToPDF(
     (discountAmount > 0 ? 1 : 0) +
     (applyGst ? 3 : transportCharges > 0 || selectionCharges > 0 || discountAmount > 0 ? 1 : 0) +
     (applyGst && applyAdditional9 && additional9Amount > 0 ? 1 : 0) +
-    1; // GRAND TOTAL
+    1 + // GRAND TOTAL
+    (advancePayment > 0 ? 2 : 0);
 
   const compactRows = totalSummaryRows >= 7;
   const rightAmountColWidth = isA4 ? 26 : 21;
@@ -630,6 +633,10 @@ export function exportQuotationToPDF(
       renderTotalRow('SUB TOTAL', formatAmountNum(subtotalAmount));
     }
     renderTotalRow('GRAND TOTAL', formatAmountNum(grandTotal), true);
+  }
+  if (advancePayment > 0) {
+    renderTotalRow('ADVANCE PAID', `-${formatAmountNum(advancePayment)}`);
+    renderTotalRow('BALANCE PAYABLE', formatAmountNum(balancePayable));
   }
 
   // Authorized Signatory Box below Grand Total (Right Column)

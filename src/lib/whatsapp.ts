@@ -126,6 +126,12 @@ export function generateShareMessage(
       : 'Total Amount';
     message += `*${taxLabel}:* ₹${Number(totalAmt).toLocaleString('en-IN')}\n`;
   }
+  if (challan.advance_payment && Number(challan.advance_payment) > 0) {
+    message += `*Advance Paid:* ₹${Number(challan.advance_payment).toLocaleString('en-IN')}\n`;
+    if (totalAmt > 0) {
+      message += `*Balance Due:* ₹${Math.max(0, Number(totalAmt) - Number(challan.advance_payment)).toLocaleString('en-IN')}\n`;
+    }
+  }
 
   const creator = challan.created_by || challan.prepared_by;
   message += `\nThank you for choosing ${businessName} Decor Studio!\n${getShowhouseContact(creator)}`;
@@ -222,6 +228,12 @@ export function generatePIShareMessage(
       ? 'Grand Total (Inc. 9% Addl)'
       : 'Total Amount';
     message += `*${taxLabel}:* ₹${Number(totalAmt).toLocaleString('en-IN')}\n`;
+  }
+  if (challan.advance_payment && Number(challan.advance_payment) > 0) {
+    message += `*Advance Paid:* ₹${Number(challan.advance_payment).toLocaleString('en-IN')}\n`;
+    if (totalAmt > 0) {
+      message += `*Balance Due:* ₹${Math.max(0, Number(totalAmt) - Number(challan.advance_payment)).toLocaleString('en-IN')}\n`;
+    }
   }
 
   const creator = challan.created_by || challan.prepared_by;
@@ -824,6 +836,11 @@ export function generateQuotationWhatsAppMessage(
   }
 
   msg += `*GRAND TOTAL: ₹${Number(quotation.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}*\n`;
+  if (quotation.advance_payment && Number(quotation.advance_payment) > 0) {
+    const balDue = Math.max(0, Number(quotation.total_amount || 0) - Number(quotation.advance_payment));
+    msg += `*Advance Payment Paid:* ₹${Number(quotation.advance_payment).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n`;
+    msg += `*Balance Payable:* ₹${balDue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n`;
+  }
   msg += `────────────────────────────\n\n`;
 
   // Bank Info for Advance

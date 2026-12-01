@@ -30,6 +30,7 @@ export async function GET(req: NextRequest) {
       syncFromFirestoreIfCold('payments.json', []),
       syncFromFirestoreIfCold('customers.json', []),
       syncFromFirestoreIfCold('challans.json', []),
+      syncFromFirestoreIfCold('quotations.json', []),
       syncFromFirestoreIfCold('goods_returns.json', []),
     ]);
 

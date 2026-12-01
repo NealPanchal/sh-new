@@ -102,6 +102,8 @@ const challanSchema = z.object({
   discount_type: z.enum(['percent', 'amount']).nullish(),
   discount_value: z.coerce.number().nullish(),
   discount_amount: z.coerce.number().nullish(),
+  advance_payment: z.coerce.number().nullish(),
+  source_quotation_id: z.string().nullish(),
   total_amount: z.coerce.number().nullish(),
   subtotal_amount: z.coerce.number().nullish(),
   transportation_charges: z.coerce.number().nullish(),

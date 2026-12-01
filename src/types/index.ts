@@ -57,6 +57,7 @@ export interface Quotation {
   discount_type?: 'percent' | 'amount' | null;
   discount_value?: number | null;
   discount_amount?: number | null;
+  advance_payment?: number | null;
   apply_gst?: boolean;
   cgst_amount?: number;
   sgst_amount?: number;
@@ -350,6 +351,8 @@ export interface Challan {
   payment_status?: 'unpaid' | 'partial' | 'paid' | null;
   paid_amount?: number | null;
   paid_at?: string | null;
+  advance_payment?: number | null;
+  source_quotation_id?: string | null;
   transportation_charges?: number | null;
   loading_charges?: number | null;
   apply_gst?: boolean | null;
@@ -530,6 +533,7 @@ export interface CustomerLedgerEntry {
   source_type?: 'challan' | 'payment' | 'goods_return' | 'manual' | 'site_adjustment';
   is_verified?: boolean;
   is_paid?: boolean;
+  is_advance?: boolean;
   payment_status?: 'paid' | 'partial' | 'unpaid';
   paid_amount?: number;
   replacement_challan_id?: string;
@@ -667,6 +671,7 @@ export interface ChallanFormData {
   discount_type?: 'percent' | 'amount';
   discount_value?: number | string;
   discount_amount?: number | string;
+  advance_payment?: number | string;
   transportation_charges?: number | string;
   loading_charges?: number | string;
   apply_gst?: boolean;
