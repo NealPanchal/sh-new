@@ -11,6 +11,7 @@ import {
   deleteChallanFromFirestoreRest,
 } from '@/lib/server-firestore';
 import { safeReadDataFile, safeWriteDataFile, safeWriteDataFileAsync } from '@/lib/server-storage';
+import { sortChallansByNumber } from '@/lib/utils';
 import {
   recordAuditLog,
   hasActiveCreditException,
@@ -476,13 +477,10 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  list = list
-    .filter((c) => isValidChallanEntry(c) && (includeDeleted || !c.is_deleted))
-    .sort((a, b) => {
-      const da = new Date(b.challan_date || b.created_at || 0).getTime();
-      const db = new Date(a.challan_date || a.created_at || 0).getTime();
-      return da - db;
-    });
+  list = sortChallansByNumber(
+    list.filter((c) => isValidChallanEntry(c) && (includeDeleted || !c.is_deleted)),
+    'desc'
+  );
 
   // Filter by Customer ID or Name if requested (Party Challans Isolation)
   if (customerId || customerName) {

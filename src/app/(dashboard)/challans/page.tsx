@@ -32,7 +32,7 @@ import {
   FileSpreadsheet,
   Lock,
 } from 'lucide-react';
-import { formatDateIndian, formatINR, cn } from '@/lib/utils';
+import { formatDateIndian, formatINR, cn, sortChallansByNumber } from '@/lib/utils';
 import { Challan, ChallanStatus, ShareStatus } from '@/types';
 import { getCurrentUser, isEmployee } from '@/lib/auth';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -113,6 +113,7 @@ export default function ChallansPage() {
     toDate: '',
   });
   const [viewMode, setViewMode] = useState<'list' | 'company' | 'creator'>('list');
+  const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [cancelModalChallan, setCancelModalChallan] = useState<Challan | null>(null);
   const [deleteModalChallan, setDeleteModalChallan] = useState<Challan | null>(null);
@@ -237,12 +238,15 @@ export default function ChallansPage() {
         });
       }
       list = filterChallansByDate(list, dateFilter) || [];
-      return list.filter((c) => c && c.id && c.id !== 'all_challans' && !c.id.startsWith('all_') && (c.challan_number || c.customer_name));
+      return sortChallansByNumber(
+        list.filter((c) => c && c.id && c.id !== 'all_challans' && !c.id.startsWith('all_') && (c.challan_number || c.customer_name)),
+        sortOrder
+      );
     } catch (e) {
       console.error('Error filtering challans:', e);
       return [];
     }
-  }, [mounted, isLoading, getChallans, search, statusFilter, companyFilter, creatorFilter, dateFilter, dataVersion, liveChallans, isEmp, currentUser]);
+  }, [mounted, isLoading, getChallans, search, statusFilter, companyFilter, creatorFilter, dateFilter, sortOrder, dataVersion, liveChallans, isEmp, currentUser]);
 
   const counts = useMemo(() => {
     try {
@@ -626,6 +630,14 @@ export default function ChallansPage() {
 
           {/* View Mode Segregation Buttons */}
           <div className="flex items-center gap-1 p-0.5 bg-surface-100 rounded-lg self-start sm:self-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
+              className="px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer bg-white text-surface-700 hover:bg-surface-50 border border-surface-200 mr-1"
+              title="Toggle Challan Number Sequence Order"
+            >
+              <span>{sortOrder === 'desc' ? 'No: High → Low' : 'No: Low → High'}</span>
+            </button>
             <button
               onClick={() => setViewMode('list')}
               className={cn(

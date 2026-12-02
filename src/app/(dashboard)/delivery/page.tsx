@@ -243,7 +243,7 @@ export default function DeliveryManagementPage() {
         delivered_by: deliveredBy,
       });
 
-      showToast(`Challan ${challan.challan_number} marked as DELIVERED! Added to Party Ledger. 🚚`, 'success');
+      showToast(`Challan ${challan.challan_number} marked as DELIVERED! Approve after signed copy is received to post to Party Ledger. 🚚`, 'success');
 
       // 2. Open WhatsApp delivery notification
       if (targetPhone) {

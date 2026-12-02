@@ -719,4 +719,64 @@ export function deduplicateMaterialRates<T extends {
   return result;
 }
 
+/**
+ * Parse a Challan Number into numeric period & sequence keys for exact number-wise sorting.
+ * Handles monthly format (e.g. SH/12/080), FY format (e.g. SH/2026-27/0010), and custom formats.
+ */
+export function getChallanSortTuple(challan: {
+  challan_number?: string | null;
+  challan_date?: string | null;
+  created_at?: string | null;
+}): { year: number; month: number; seq: number; rawNum: string } {
+  const rawNum = (challan?.challan_number || '').trim();
+  const dateStr = challan?.challan_date || challan?.created_at || '';
+  const parsedDate = dateStr ? new Date(dateStr) : null;
+  const fallbackYear =
+    parsedDate && !isNaN(parsedDate.getTime()) ? parsedDate.getFullYear() : new Date().getFullYear();
+  const fallbackMonth =
+    parsedDate && !isNaN(parsedDate.getTime()) ? parsedDate.getMonth() + 1 : 0;
+
+  // Monthly pattern: SH/12/080 or PREFIX/MM/SEQ
+  const monthlyMatch = rawNum.match(/^(?:.*?\/)?(\d{2})\/(\d+)$/);
+  if (monthlyMatch) {
+    const month = parseInt(monthlyMatch[1], 10) || fallbackMonth;
+    const seq = parseInt(monthlyMatch[2], 10) || 0;
+    return { year: fallbackYear, month, seq, rawNum };
+  }
+
+  // Financial Year pattern: SH/2026-27/0010
+  const fyMatch = rawNum.match(/^(?:.*?\/)?(\d{4})-\d{2}\/(\d+)$/);
+  if (fyMatch) {
+    const fyYear = parseInt(fyMatch[1], 10) || fallbackYear;
+    const seq = parseInt(fyMatch[2], 10) || 0;
+    return { year: fyYear, month: fallbackMonth, seq, rawNum };
+  }
+
+  // Generic trailing number fallback
+  const numMatch = rawNum.match(/(\d+)\s*$/);
+  const seq = numMatch ? parseInt(numMatch[1], 10) || 0 : 0;
+  return { year: fallbackYear, month: fallbackMonth, seq, rawNum };
+}
+
+export function sortChallansByNumber<
+  T extends { challan_number?: string | null; challan_date?: string | null; created_at?: string | null }
+>(challans: T[], direction: 'desc' | 'asc' = 'desc'): T[] {
+  const mult = direction === 'asc' ? 1 : -1;
+  return [...challans].sort((a, b) => {
+    const tA = getChallanSortTuple(a);
+    const tB = getChallanSortTuple(b);
+
+    if (tA.year !== tB.year) return (tA.year - tB.year) * mult;
+    if (tA.month !== tB.month) return (tA.month - tB.month) * mult;
+    if (tA.seq !== tB.seq) return (tA.seq - tB.seq) * mult;
+
+    const cmp = tA.rawNum.localeCompare(tB.rawNum);
+    if (cmp !== 0) return cmp * mult;
+
+    const dA = new Date(a?.created_at || a?.challan_date || 0).getTime();
+    const dB = new Date(b?.created_at || b?.challan_date || 0).getTime();
+    return (dA - dB) * mult;
+  });
+}
+
 

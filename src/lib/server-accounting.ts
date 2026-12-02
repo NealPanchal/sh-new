@@ -72,6 +72,21 @@ interface FileCacheEntry<T> {
 }
 const memoryFileCache = new Map<string, FileCacheEntry<any>>();
 
+/**
+ * Strict Ledger Entry Gate:
+ * Only Challans whose Delivery Status is Approved by Admin enter Customer Sites / Ledger Sales Debits.
+ */
+export function isChallanApprovedForLedger(c: any): boolean {
+  if (!c || c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') {
+    return false;
+  }
+  return Boolean(
+    c.is_approved ||
+    c.status === 'approved' ||
+    c.delivery_status === 'approved'
+  );
+}
+
 function readJsonFile<T>(filename: string, fallback: T): T {
   return safeReadDataFile<T>(filename, fallback);
 }
@@ -321,12 +336,7 @@ export function getSitesByCustomerId(customerId: string, externalChallans?: Chal
     };
 
     const custChallans = challans.filter(
-      (c) =>
-        isMatchThisCust(c) &&
-        !c.is_deleted &&
-        c.status !== 'cancelled' &&
-        c.status !== 'void' &&
-        (c.status === 'approved' || Boolean((c as any).is_approved) || c.status === 'delivered' || (c as any).delivery_status === 'delivered' || Boolean((c as any).is_delivered))
+      (c) => isMatchThisCust(c) && isChallanApprovedForLedger(c)
     );
 
     const existingSiteNames = new Set(sites.map((s) => s.site_name.trim().toLowerCase()));
@@ -1841,12 +1851,7 @@ export function rebuildCustomerLedgerFromChallans(
 
   const allChallans = getAllChallans();
   const matchedChallans = allChallans.filter(
-    (c) =>
-      isMatchThisCust(c) &&
-      !c.is_deleted &&
-      c.status !== 'cancelled' &&
-      c.status !== 'void' &&
-      (c.status === 'approved' || Boolean((c as any).is_approved) || c.status === 'delivered' || (c as any).delivery_status === 'delivered' || Boolean((c as any).is_delivered))
+    (c) => isMatchThisCust(c) && isChallanApprovedForLedger(c)
   );
 
   // Auto-detect sites and save
@@ -2088,13 +2093,9 @@ export function computeCustomerLedger(
       return;
     }
 
-    // Delivery & Admin Approval Gate:
-    // Only challans approved by Admin (confirming delivered) enter the party ledger.
-    // Unapproved challans must be approved in Delivery Status by Admin before entering ledger.
-    const isApproved = Boolean((c as any).is_approved) || c.status === 'approved' || (c as any).delivery_status === 'approved';
-    const isDelivered = Boolean((c as any).is_delivered) || c.status === 'delivered' || (c as any).delivery_status === 'delivered';
-    const isApprovedAndDelivered = isApproved && (isDelivered || Boolean((c as any).approved_at));
-    if (!isApprovedAndDelivered) return;
+    // Delivery Approval Gate:
+    // Only challans approved in Delivery Status by Admin enter the party ledger as Sales Debit.
+    if (!isChallanApprovedForLedger(c)) return;
 
     if (options?.siteId && c.site_id && c.site_id !== options.siteId) return;
     if (options?.siteName && c.site_name && c.site_name.toLowerCase() !== options.siteName.toLowerCase()) return;

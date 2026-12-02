@@ -586,10 +586,12 @@ function MasterPartyLedgerContent() {
       const targetId = (selectedCustomerId || '').trim().toLowerCase();
       const targetName = (custName || '').trim().toLowerCase();
 
-      // Find all matching DELIVERED challans from local contextChallans
+      // Find all matching APPROVED challans from local contextChallans
       const matchingContextChallans = currentContextChallans.filter((c: any) => {
         if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return false;
-        // Delivery / Approval Gate: Only challans marked as approved or delivered enter the ledger
+        // Approval Gate: Only challans with Approved delivery status enter the ledger
+        const isApproved = Boolean(c.is_approved) || c.status === 'approved' || c.delivery_status === 'approved';
+        if (!isApproved) return false;
         const isApprovedOrDelivered = c.status === 'approved' || Boolean(c.is_approved) || c.status === 'delivered' || c.delivery_status === 'delivered' || Boolean(c.is_delivered);
         if (!isApprovedOrDelivered) return false;
 
@@ -744,12 +746,10 @@ function MasterPartyLedgerContent() {
         }
         if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return;
 
-        // Delivery & Admin Approval Gate:
-        // Only challans approved by Admin (confirming delivered) enter the party ledger.
+        // Delivery Approval Gate:
+        // Only challans approved in Delivery Status by Admin enter the party ledger.
         const isApproved = Boolean(c.is_approved) || c.status === 'approved' || c.delivery_status === 'approved';
-        const isDelivered = Boolean(c.is_delivered) || c.status === 'delivered' || c.delivery_status === 'delivered';
-        const isApprovedAndDelivered = isApproved && (isDelivered || Boolean((c as any).approved_at));
-        if (!isApprovedAndDelivered) return;
+        if (!isApproved) return;
 
         const amt = Number(c.total_amount) || 0;
         if (amt <= 0) return;
@@ -890,7 +890,7 @@ function MasterPartyLedgerContent() {
         });
       });
 
-      // Merge sites strictly from delivered challans
+      // Merge sites strictly from Admin-approved challans
       let mergedSites = [...(baseLedger.sites || [])];
       const existingSiteNames = new Set(
         mergedSites.map((s: any) => (s.site_name || '').trim().toLowerCase())
@@ -898,8 +898,8 @@ function MasterPartyLedgerContent() {
 
       matchingContextChallans.forEach((c: any) => {
         if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return;
-        const isApprovedOrDelivered = c.status === 'approved' || Boolean(c.is_approved) || c.status === 'delivered' || c.delivery_status === 'delivered' || Boolean(c.is_delivered);
-        if (!isApprovedOrDelivered) return;
+        const isApproved = Boolean(c.is_approved) || c.status === 'approved' || c.delivery_status === 'approved';
+        if (!isApproved) return;
 
         let siteName = (c.site_name || '').trim();
         if (!siteName && c.delivery_address && c.delivery_address.trim()) {
@@ -1001,11 +1001,9 @@ function MasterPartyLedgerContent() {
 
       // Immediate pre-population from in-memory contextChallans so UI is NEVER empty
       const localMatches = currentContextChallans.filter((c: any) => {
-        if (c.is_deleted || c.status === 'cancelled' || c.status === 'void') return false;
+        if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return false;
         const isApproved = Boolean(c.is_approved) || c.status === 'approved' || c.delivery_status === 'approved';
-        const isDelivered = Boolean(c.is_delivered) || c.status === 'delivered' || c.delivery_status === 'delivered';
-        const isApprovedAndDelivered = isApproved && (isDelivered || Boolean(c.approved_at));
-        if (!isApprovedAndDelivered) return false;
+        if (!isApproved) return false;
 
         const cId = (c.customer_id || '').toLowerCase();
         const cName = (c.customer_name || '').toLowerCase();
@@ -1038,11 +1036,9 @@ function MasterPartyLedgerContent() {
         const d = await res.json();
         const serverList = (d.challans || [])
           .filter((c: any) => {
-            if (c.is_deleted || c.status === 'cancelled' || c.status === 'void') return false;
+            if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return false;
             const isApproved = Boolean(c.is_approved) || c.status === 'approved' || c.delivery_status === 'approved';
-            const isDelivered = Boolean(c.is_delivered) || c.status === 'delivered' || c.delivery_status === 'delivered';
-            const isApprovedAndDelivered = isApproved && (isDelivered || Boolean(c.approved_at));
-            if (!isApprovedAndDelivered) return false;
+            if (!isApproved) return false;
 
             const cId = (c.customer_id || '').toLowerCase();
             const cName = (c.customer_name || '').toLowerCase();

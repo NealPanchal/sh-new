@@ -17,7 +17,7 @@ import {
   QuotationItem,
   QuotationStatus,
 } from '@/types';
-import { generateId, getFinancialYear, generateChallanNumber, getTodayISO, deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
+import { generateId, getFinancialYear, generateChallanNumber, getTodayISO, deduplicateMaterialRates, normalizeSiteKey, sortChallansByNumber } from '@/lib/utils';
 import { getNextStaffPONumber } from '@/lib/po-sequence';
 import {
   saveChallanToFirebase,
@@ -730,25 +730,20 @@ export function getChallans(filters?: {
     }
   }
 
-  // Ensure items are populated for every returned challan
+  // Ensure items are populated and sorted strictly in Challan Number sequence (highest sequence first)
   const safeItems = Array.isArray(state?.challanItems) ? state.challanItems : [];
-  return challans
-    .map((c) => {
-      if (!c.items || c.items.length === 0) {
-        const items = safeItems
-          .filter((i) => i && i.challan_id === c.id)
-          .sort((a, b) => (a.serial_number || 0) - (b.serial_number || 0));
-        if (items.length > 0) {
-          return { ...c, items };
-        }
+  const hydrated = challans.map((c) => {
+    if (!c.items || c.items.length === 0) {
+      const items = safeItems
+        .filter((i) => i && i.challan_id === c.id)
+        .sort((a, b) => (a.serial_number || 0) - (b.serial_number || 0));
+      if (items.length > 0) {
+        return { ...c, items };
       }
-      return c;
-    })
-    .sort(
-      (a, b) =>
-        new Date(b.created_at || b.challan_date || 0).getTime() -
-        new Date(a.created_at || a.challan_date || 0).getTime()
-    );
+    }
+    return c;
+  });
+  return sortChallansByNumber(hydrated, 'desc');
 }
 
 export function getChallan(id: string): Challan | undefined {
@@ -1283,11 +1278,7 @@ export function syncFromFirebase(firebaseChallans: Challan[]): void {
   const merged = Array.from(map.values()).filter(
     (c) => c && c.id && c.id !== 'all_challans' && !c.id.startsWith('all_') && (c.challan_number || c.customer_name)
   );
-  state.challans = merged.sort((a, b) => {
-    const da = new Date(b.challan_date || b.created_at || 0).getTime();
-    const db = new Date(a.challan_date || a.created_at || 0).getTime();
-    return da - db;
-  });
+  state.challans = sortChallansByNumber(merged, 'desc');
 
   const allItems: ChallanItem[] = [];
   state.challans.forEach((fc) => {
