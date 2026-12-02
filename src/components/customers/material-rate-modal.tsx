@@ -237,15 +237,17 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      const [apiRes] = await Promise.all([
-        fetch('/api/customers', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers,
-          body: JSON.stringify(payloadToSave),
-        }),
-        saveCustomerToFirebase(payloadToSave).catch(() => {}),
-      ]);
+      // Mirror to Firestore non-blocking so WebChannel stalls never freeze Save
+      saveCustomerToFirebase(payloadToSave).catch(() => {});
+
+      const apiRes = await fetch('/api/customers', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10000),
+        headers,
+        body: JSON.stringify(payloadToSave),
+      });
 
       if (!apiRes.ok) {
         const errJson = await apiRes.json().catch(() => ({}));

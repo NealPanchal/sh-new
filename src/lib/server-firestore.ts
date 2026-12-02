@@ -93,6 +93,16 @@ export function challanToFirestoreFields(challan: Record<string, any>): Record<s
   return fields;
 }
 
+const DEFAULT_FIRESTORE_TIMEOUT_MS = 3000;
+
+function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = DEFAULT_FIRESTORE_TIMEOUT_MS) {
+  return fetch(url, {
+    ...options,
+    cache: 'no-store',
+    signal: options.signal || AbortSignal.timeout(timeoutMs),
+  });
+}
+
 /**
  * Fetch a single challan from Cloud Firestore REST API by Document ID or Challan Number
  */
@@ -107,10 +117,9 @@ export async function fetchSingleChallanFromFirestore(id: string): Promise<Chall
 
   // 1. Try direct doc lookup in Firestore
   try {
-    const res = await fetch(`${BASE_FIRESTORE_URL}/challans/${encodeURIComponent(id)}`, {
+    const res = await fetchWithTimeout(`${BASE_FIRESTORE_URL}/challans/${encodeURIComponent(id)}`, {
       method: 'GET',
       headers: { 'Content-Type': 'application/json' },
-      cache: 'no-store',
     });
 
     if (res.ok) {
@@ -260,7 +269,7 @@ export async function saveChallanToFirestoreRest(challan: Challan): Promise<bool
     });
 
     const url = `${BASE_FIRESTORE_URL}/challans/${encodeURIComponent(challan.id)}`;
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fields }),
@@ -286,7 +295,7 @@ export async function deleteChallanFromFirestoreRest(id: string): Promise<boolea
 
   try {
     const url = `${BASE_FIRESTORE_URL}/challans/${encodeURIComponent(id)}`;
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
       method: 'DELETE',
     });
     return res.ok;
@@ -311,11 +320,10 @@ export async function saveDocToFirestoreRest(
       updated_at: data.updated_at || new Date().toISOString(),
     });
     const url = `${BASE_FIRESTORE_URL}/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}`;
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fields }),
-      cache: 'no-store',
     });
     return res.ok;
   } catch (err) {
@@ -334,10 +342,9 @@ export async function fetchDocFromFirestoreRest(
   if (!collection || !docId) return null;
   try {
     const url = `${BASE_FIRESTORE_URL}/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}`;
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
       method: 'GET',
       headers: { 'Content-Type': 'application/json' },
-      cache: 'no-store',
     });
     if (res.ok) {
       const doc = await res.json();

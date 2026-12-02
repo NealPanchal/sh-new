@@ -60,7 +60,7 @@ function serverPost(url: string, body: unknown) {
   }).catch(() => {});
 }
 
-/** Awaited customer persistence to Server API + Firestore for cross-device consistency */
+/** Awaited customer persistence to Server API + non-blocking Firestore mirror */
 export async function persistCustomerToServer(
   customer: Customer,
   replaceMaterialRates = false
@@ -71,19 +71,20 @@ export async function persistCustomerToServer(
     ...(replaceMaterialRates ? { replace_material_rates: true } : {}),
   };
 
+  // Fire Firestore mirror in background (never block Save button on WebChannel hang)
+  saveCustomerToFirebase(customer).catch((err) => {
+    console.warn('Firebase saveCustomer sync note:', err);
+  });
+
   try {
-    const [apiRes] = await Promise.all([
-      fetch('/api/customers', {
-        method: 'POST',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        headers: getAuthHeaders(),
-        body: JSON.stringify(payload),
-      }),
-      saveCustomerToFirebase(customer).catch((err) => {
-        console.warn('Firebase saveCustomer sync note:', err);
-      }),
-    ]);
+    const apiRes = await fetch('/api/customers', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10000),
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
 
     const data = await apiRes.json().catch(() => ({}));
     if (!apiRes.ok || !data.success) {
@@ -104,7 +105,34 @@ export async function persistCustomerToServer(
 
     return { success: true, customer };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Network error while saving customer' };
+    return {
+      success: false,
+      error: err?.name === 'TimeoutError' ? 'Save timed out. Please try again.' : err?.message || 'Network error while saving customer',
+    };
+  }
+}
+
+/** Awaited quotation persistence to Server API */
+export async function persistQuotationToServer(
+  quotation: Quotation
+): Promise<{ success: boolean; error?: string }> {
+  if (typeof window === 'undefined') return { success: true };
+  try {
+    const res = await fetch('/api/quotations', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10000),
+      headers: getAuthHeaders(),
+      body: JSON.stringify(quotation),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      return { success: false, error: data?.error || `Server returned ${res.status}` };
+    }
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed to sync quotation to server' };
   }
 }
 

@@ -49,13 +49,8 @@ export async function loginAdmin(username: string, password: string): Promise<Lo
     }
 
     if (typeof window !== 'undefined') {
-      try {
-        const prevRaw = localStorage.getItem(AUTH_STORAGE_KEY);
-        const prevUser = prevRaw ? JSON.parse(prevRaw)?.username : null;
-        if (prevUser && data.user?.username && prevUser !== data.user.username) {
-          localStorage.removeItem('showhouse_demo_data');
-        }
-      } catch {}
+      // Clear previous local cache on every fresh login so device always pulls clean server data for this user
+      localStorage.removeItem('showhouse_demo_data');
       if (data.token) {
         localStorage.setItem(AUTH_TOKEN_KEY, data.token);
       }

@@ -582,6 +582,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const token = getClientAuthToken();
         fetch('/api/quotations', {
           method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
           headers: {
             'Content-Type': 'application/json',
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -605,6 +607,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const token = getClientAuthToken();
         fetch('/api/quotations', {
           method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
           headers: {
             'Content-Type': 'application/json',
             ...(token ? { Authorization: `Bearer ${token}` } : {}),

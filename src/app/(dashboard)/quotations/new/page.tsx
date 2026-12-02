@@ -445,6 +445,7 @@ function CreateQuotationContent() {
             }]
           : [];
         const newCust = createCustomer({
+          skipServerSync: true,
           name: customerName.trim(),
           business_name: customerName.trim(),
           phone: customerPhone.trim() || undefined,
@@ -458,6 +459,8 @@ function CreateQuotationContent() {
         custId = newCust.id;
         targetCust = newCust;
         setSelectedCustomerId(newCust.id);
+        const { persistCustomerToServer } = await import('@/lib/demo-store');
+        await persistCustomerToServer(newCust).catch(() => {});
       } else if (targetCust) {
         const existingSites = Array.isArray(targetCust.sites) ? [...targetCust.sites] : [];
         let updatedSites = existingSites;
@@ -481,11 +484,16 @@ function CreateQuotationContent() {
             ];
           }
         }
-        updateCustomer(targetCust.id, {
+        const updatedCust = updateCustomer(targetCust.id, {
+          skipServerSync: true,
           phone: customerPhone.trim() || targetCust.phone,
           delivery_address: deliveryAddress.trim() || targetCust.delivery_address,
           sites: updatedSites,
         });
+        if (updatedCust) {
+          const { persistCustomerToServer } = await import('@/lib/demo-store');
+          await persistCustomerToServer(updatedCust).catch(() => {});
+        }
       }
 
       // 2. Build Quotation Payload
@@ -535,6 +543,8 @@ function CreateQuotationContent() {
       }));
 
       const saved = createQuotation(quotationData, quotationItems);
+      const { persistQuotationToServer } = await import('@/lib/demo-store');
+      await persistQuotationToServer(saved).catch(() => {});
       showToast(`Quotation ${saved.quotation_number} generated successfully!`, 'success');
 
       if (action === 'whatsapp') {

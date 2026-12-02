@@ -167,26 +167,17 @@ export function safeWriteDataFile<T = any>(filename: string, data: T): boolean {
     saveDocToSupabase(mapping.collection, mapping.docId, payload).catch(() => {});
 
     // Save individual documents in top-level collection so they are visible in Firebase Console
-    if (mapping.saveIndividualToCollection && Array.isArray(data)) {
-      data.forEach((item: any) => {
-        if (item && typeof item === 'object') {
-          const rawId = mapping.idField ? item[mapping.idField] : item.id || item.username;
-          if (rawId) {
-            const docId = String(rawId).trim().toLowerCase();
-            saveDocToFirestoreRest(mapping.saveIndividualToCollection!, docId, item).catch(() => {});
-          }
-        }
-      });
-    }
+    // Save collection items locally without N+1 network fanout
+    return writtenSuccessfully || true;
   }
 
   return writtenSuccessfully || true;
 }
 
 /**
- * Universal async data writer for Serverless / Cloud environments
- * Guarantees that Cloud Firestore REST writes are AWAITED before returning,
- * preventing Vercel Lambda freeze from dropping pending network writes.
+ * Universal async data writer for Serverless / Cloud environments.
+ * Writes Supabase PostgreSQL first (fast & authoritative), then syncs the bundle doc
+ * to Firestore REST with a short bounded timeout (never doing N+1 100+ doc fanouts on save).
  */
 export async function safeWriteDataFileAsync<T = any>(filename: string, data: T): Promise<boolean> {
   if (!filename) return false;
@@ -219,7 +210,7 @@ export async function safeWriteDataFileAsync<T = any>(filename: string, data: T)
     // Expected on Vercel / AWS Lambda where /var/task is read-only (EROFS)
   }
 
-  // 4. Awaited sync to Google Cloud Firestore REST API
+  // 4. Primary cloud persistence: Supabase PostgreSQL FIRST (fast, ~80ms, no rate limit)
   const mapping = FIRESTORE_SYNC_MAP[filename];
   if (mapping) {
     const payload = mapping.wrapAs
@@ -229,31 +220,20 @@ export async function safeWriteDataFileAsync<T = any>(filename: string, data: T)
       : { value: data };
 
     try {
-      await saveDocToFirestoreRest(mapping.collection, mapping.docId, payload);
-    } catch (syncErr) {
-      console.warn(`[server-storage] Firestore REST sync warning for ${filename}:`, syncErr);
-    }
-
-    // Awaited sync to Supabase PostgreSQL (Unlimited Free storage)
-    try {
-      await saveDocToSupabase(mapping.collection, mapping.docId, payload);
+      const supaOk = await saveDocToSupabase(mapping.collection, mapping.docId, payload);
+      if (supaOk) writtenSuccessfully = true;
     } catch (supaErr) {
       console.warn(`[server-storage] Supabase sync note for ${filename}:`, supaErr);
     }
 
-    // Save individual documents in top-level collection so they are visible in Firebase Console
-    if (mapping.saveIndividualToCollection && Array.isArray(data)) {
-      const individualPromises = data.map((item: any) => {
-        if (item && typeof item === 'object') {
-          const rawId = mapping.idField ? item[mapping.idField] : item.id || item.username;
-          if (rawId) {
-            const docId = String(rawId).trim().toLowerCase();
-            return saveDocToFirestoreRest(mapping.saveIndividualToCollection!, docId, item);
-          }
-        }
-        return Promise.resolve();
-      });
-      await Promise.allSettled(individualPromises);
+    // Secondary cloud mirror: Firestore REST bundle doc (strictly bounded timeout, never blocks save)
+    try {
+      await Promise.race([
+        saveDocToFirestoreRest(mapping.collection, mapping.docId, payload),
+        new Promise((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    } catch (syncErr) {
+      console.warn(`[server-storage] Firestore REST sync warning for ${filename}:`, syncErr);
     }
   }
 

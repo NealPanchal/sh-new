@@ -22,6 +22,8 @@ const DATA_DIR = path.join(process.cwd(), 'data');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const DATA_FILE = path.join(DATA_DIR, 'challans.json');
 
+export const dynamic = 'force-dynamic';
+
 // Ensure database & backup directories exist
 function ensureDirs() {
   if (!fs.existsSync(DATA_DIR)) {
@@ -516,18 +518,27 @@ export async function GET(req: NextRequest) {
 
   // Strict Data Leakage Protection: Employees can ONLY view challans they created
   if (session?.role === 'employee') {
-    const uName = (session.name || '').toLowerCase();
-    const uUser = (session.username || '').toLowerCase();
+    const uName = (session.name || '').toLowerCase().trim();
+    const uUser = (session.username || '').toLowerCase().trim();
     list = list.filter((c) => {
-      const prep = (c.prepared_by || '').toLowerCase();
-      const cr = (c.created_by || '').toLowerCase();
-      const uid = ((c as any).user_id || '').toLowerCase();
+      const prep = (c.prepared_by || '').toLowerCase().trim();
+      const cr = (c.created_by || '').toLowerCase().trim();
+      const uid = ((c as any).user_id || '').toLowerCase().trim();
       return (uName && (prep.includes(uName) || cr.includes(uName) || uid.includes(uName))) ||
              (uUser && (prep === uUser || cr === uUser || uid === uUser));
     });
   }
 
-  return NextResponse.json({ success: true, challans: list });
+  return NextResponse.json(
+    { success: true, challans: list },
+    {
+      headers: {
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        Pragma: 'no-cache',
+        Expires: '0',
+      },
+    }
+  );
 }
 
 /**
@@ -779,6 +790,20 @@ export async function POST(req: NextRequest) {
 
     const finalRecord = {
       ...validChallan,
+      user_id:
+        operatorRole === 'employee'
+          ? operatorUsername
+          : validChallan.user_id && validChallan.user_id !== 'adminsh'
+          ? validChallan.user_id
+          : operatorUsername,
+      created_by:
+        (validChallan.created_by && validChallan.created_by.trim()) ||
+        (idx >= 0 ? challans[idx].created_by : null) ||
+        (operatorRole === 'employee' ? operatorUsername : operatorName),
+      prepared_by:
+        (validChallan.prepared_by && validChallan.prepared_by.trim()) ||
+        (idx >= 0 ? challans[idx].prepared_by : null) ||
+        operatorName,
       challan_number: assignedChallanNumber,
       pi_number: assignedPINumber,
       customer_id: validChallan.customer_id || '',

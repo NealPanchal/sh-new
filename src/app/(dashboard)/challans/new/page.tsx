@@ -1037,7 +1037,8 @@ function CreateChallanContent() {
                 (s.site_name && s.site_name.toLowerCase() === selectedSiteName.toLowerCase())
             );
             if (!siteExists) {
-              updateCustomer(existing.id, {
+              const updatedCust = updateCustomer(existing.id, {
+                skipServerSync: true,
                 sites: [
                   ...existingSites,
                   {
@@ -1053,6 +1054,10 @@ function CreateChallanContent() {
                   },
                 ],
               });
+              if (updatedCust) {
+                const { persistCustomerToServer } = await import('@/lib/demo-store');
+                await persistCustomerToServer(updatedCust).catch(() => {});
+              }
             }
           }
         } else {
@@ -1074,6 +1079,7 @@ function CreateChallanContent() {
                   ]
                 : [];
             const newCust = createCustomer({
+              skipServerSync: true,
               business_name: customerName.trim(),
               contact_person: siteIncharge.trim() || customerName.trim(),
               phone: customerPhone.trim(),
@@ -1085,6 +1091,8 @@ function CreateChallanContent() {
               user_id: currentUser?.username || 'admin',
             });
             finalCustomerId = newCust.id;
+            const { persistCustomerToServer } = await import('@/lib/demo-store');
+            await persistCustomerToServer(newCust).catch(() => {});
           } catch {
             // Non-blocking fallback
           }
@@ -1099,7 +1107,8 @@ function CreateChallanContent() {
               (s.site_name && normalizeSiteKey(s.site_name) === normalizeSiteKey(selectedSiteName))
           );
           if (!siteExists) {
-            updateCustomer(cust.id, {
+            const updatedCust = updateCustomer(cust.id, {
+              skipServerSync: true,
               sites: deduplicateCustomerSites([
                 ...existingSites,
                 {
@@ -1115,6 +1124,10 @@ function CreateChallanContent() {
                 },
               ]),
             });
+            if (updatedCust) {
+              const { persistCustomerToServer } = await import('@/lib/demo-store');
+              await persistCustomerToServer(updatedCust).catch(() => {});
+            }
           }
         }
       }

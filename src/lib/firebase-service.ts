@@ -78,6 +78,13 @@ export async function fetchNextGlobalChallanNumbers(date?: string): Promise<{
   return null;
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
+
 /**
  * Save / Update a challan in Firebase Firestore & Server Database
  * Returns the server-resolved challan (with guaranteed unique challan_number & pi_number).
@@ -102,7 +109,8 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
       const res = await fetch('/api/challans', {
         method: 'POST',
         credentials: 'same-origin',
-        keepalive: true,
+        cache: 'no-store',
+        signal: AbortSignal.timeout(12000),
         headers,
         body: JSON.stringify({ challan: data }),
       });
@@ -120,7 +128,7 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
     }
   }
 
-  // 2. Sync the authoritative challan (with unique resolved number) to Cloud Firestore
+  // 2. Sync the authoritative challan (with unique resolved number) to Cloud Firestore (strict 2s timeout so Save never hangs)
   try {
     const docRef = doc(firestore, COLLECTIONS.CHALLANS, finalChallan.id);
     const cleanFinal = sanitizeForFirestore({
@@ -128,7 +136,7 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
       id: finalChallan.id,
       updated_at: finalChallan.updated_at || new Date().toISOString(),
     });
-    await setDoc(docRef, cleanFinal, { merge: true });
+    await withTimeout(setDoc(docRef, cleanFinal, { merge: true }), 2000, undefined);
   } catch (err: any) {
     console.warn('Firebase saveChallan warning:', err?.message || err);
   }
@@ -161,7 +169,7 @@ export async function deleteChallanFromFirebase(id: string): Promise<void> {
   // 2. Sync to Cloud Firestore: delete strictly this single document by doc ID
   try {
     const docRef = doc(firestore, COLLECTIONS.CHALLANS, id);
-    await deleteDoc(docRef);
+    await withTimeout(deleteDoc(docRef), 2000, undefined);
   } catch (err: any) {
     console.warn('Firebase deleteChallan warning:', err?.message || err);
   }
@@ -177,7 +185,7 @@ export async function saveCustomerToFirebase(customer: Customer): Promise<void> 
       ...customer,
       updated_at: new Date().toISOString(),
     });
-    await setDoc(docRef, data, { merge: true });
+    await withTimeout(setDoc(docRef, data, { merge: true }), 2000, undefined);
   } catch (err) {
     console.warn('Firebase saveCustomer failed:', err);
   }
@@ -189,7 +197,7 @@ export async function saveCustomerToFirebase(customer: Customer): Promise<void> 
 export async function deleteCustomerFromFirebase(id: string): Promise<void> {
   try {
     const docRef = doc(firestore, COLLECTIONS.CUSTOMERS, id);
-    await deleteDoc(docRef);
+    await withTimeout(deleteDoc(docRef), 2000, undefined);
   } catch (err) {
     console.warn('Firebase deleteCustomer failed:', err);
   }
@@ -205,7 +213,7 @@ export async function saveProductToFirebase(product: Product): Promise<void> {
       ...product,
       updated_at: new Date().toISOString(),
     });
-    await setDoc(docRef, data, { merge: true });
+    await withTimeout(setDoc(docRef, data, { merge: true }), 2000, undefined);
   } catch (err) {
     console.warn('Firebase saveProduct failed:', err);
   }
@@ -217,7 +225,7 @@ export async function saveProductToFirebase(product: Product): Promise<void> {
 export async function deleteProductFromFirebase(id: string): Promise<void> {
   try {
     const docRef = doc(firestore, COLLECTIONS.PRODUCTS, id);
-    await deleteDoc(docRef);
+    await withTimeout(deleteDoc(docRef), 2000, undefined);
   } catch (err) {
     console.warn('Firebase deleteProduct failed:', err);
   }
@@ -249,7 +257,7 @@ export async function saveProfileToFirebase(profile: BusinessProfile): Promise<v
   // 2. Sync to Cloud Firestore
   try {
     const docRef = doc(firestore, COLLECTIONS.SETTINGS, 'business_profile');
-    await setDoc(docRef, data, { merge: true });
+    await withTimeout(setDoc(docRef, data, { merge: true }), 2000, undefined);
   } catch (err) {
     console.warn('Firebase saveProfile failed:', err);
   }
@@ -343,9 +351,10 @@ export function subscribeToProfile(onUpdate: (profile: BusinessProfile) => void)
 export async function fetchChallansFromFirebase(): Promise<Challan[]> {
   try {
     const colRef = collection(firestore, COLLECTIONS.CHALLANS);
-    const snap = await getDocs(colRef);
+    const snap = await withTimeout(getDocs(colRef), 4000, null as any);
+    if (!snap) return [];
     const list: Challan[] = [];
-    snap.forEach((d) => {
+    snap.forEach((d: any) => {
       if (d.id === 'all_challans' || d.id.startsWith('all_')) return;
       const data = d.data() as Challan;
       if (!data.challan_number && !data.customer_name) return;
@@ -395,9 +404,10 @@ export async function fetchSingleChallanFromFirebase(id: string): Promise<Challa
 export async function fetchCustomersFromFirebase(): Promise<Customer[]> {
   try {
     const colRef = collection(firestore, COLLECTIONS.CUSTOMERS);
-    const snap = await getDocs(colRef);
+    const snap = await withTimeout(getDocs(colRef), 4000, null as any);
+    if (!snap) return [];
     const list: Customer[] = [];
-    snap.forEach((d) => {
+    snap.forEach((d: any) => {
       if (d.id === 'all_customers' || d.id.startsWith('all_')) return;
       const data = d.data() as Customer;
       if (!data.name && !data.business_name && !data.contact_person) return;
@@ -420,9 +430,10 @@ export async function fetchCustomersFromServer(): Promise<Customer[]> {
     const headers: Record<string, string> = {};
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    const res = await fetch('/api/customers', {
+    const res = await fetch(`/api/customers?_t=${Date.now()}`, {
       cache: 'no-store',
       credentials: 'same-origin',
+      signal: AbortSignal.timeout(10000),
       headers,
     });
     if (res.ok) {
@@ -447,9 +458,10 @@ export async function fetchQuotationsFromServer(): Promise<any[]> {
     const headers: Record<string, string> = {};
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    const res = await fetch('/api/quotations', {
+    const res = await fetch(`/api/quotations?_t=${Date.now()}`, {
       cache: 'no-store',
       credentials: 'same-origin',
+      signal: AbortSignal.timeout(10000),
       headers,
     });
     if (res.ok) {
@@ -564,9 +576,10 @@ export async function fetchChallansFromServer(): Promise<Challan[]> {
     const headers: Record<string, string> = {};
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    const res = await fetch('/api/challans', {
+    const res = await fetch(`/api/challans?_t=${Date.now()}`, {
       cache: 'no-store',
       credentials: 'same-origin',
+      signal: AbortSignal.timeout(10000),
       headers,
     });
     if (res.ok) {
@@ -634,9 +647,10 @@ export function subscribeToChallans(onUpdate: (challans: Challan[]) => void): ()
         const headers: Record<string, string> = {};
         if (token) headers['Authorization'] = `Bearer ${token}`;
 
-        const res = await fetch('/api/challans', {
+        const res = await fetch(`/api/challans?_t=${Date.now()}`, {
           cache: 'no-store',
           credentials: 'same-origin',
+          signal: AbortSignal.timeout(8000),
           headers,
         });
         if (res.ok) {
