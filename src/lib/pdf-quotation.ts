@@ -566,7 +566,7 @@ export function exportQuotationToPDF(
     (transportCharges > 0 ? 1 : 0) +
     (selectionCharges > 0 ? 1 : 0) +
     (discountAmount > 0 ? 1 : 0) +
-    (applyGst ? 3 : transportCharges > 0 || selectionCharges > 0 || discountAmount > 0 ? 1 : 0) +
+    (applyGst ? 3 : applyAdditional9 ? 2 : transportCharges > 0 || selectionCharges > 0 || discountAmount > 0 ? 1 : 0) +
     (applyGst && applyAdditional9 && additional9Amount > 0 ? 1 : 0) +
     1 + // GRAND TOTAL
     (advancePayment > 0 ? 2 : 0);
@@ -618,14 +618,16 @@ export function exportQuotationToPDF(
     }
   }
 
-  // Render totals: If GST is applied, show Sub Total, CGST, SGST, Grand Total.
+  // Render totals: If 18% GST or 9% GST is applied, show Sub Total, GST rows, Grand Total.
   // If NO GST, show Sub Total (if charges or discount exist) + Grand Total
-  if (applyGst) {
+  if (applyGst || applyAdditional9) {
     renderTotalRow('SUB TOTAL', formatAmountNum(subtotalAmount));
-    renderTotalRow('CGST 9%', formatAmountNum(cgstAmount));
-    renderTotalRow('SGST 9%', formatAmountNum(sgstAmount));
+    if (applyGst) {
+      renderTotalRow('CGST 9%', formatAmountNum(cgstAmount));
+      renderTotalRow('SGST 9%', formatAmountNum(sgstAmount));
+    }
     if (applyAdditional9 && additional9Amount > 0) {
-      renderTotalRow('ADDITIONAL 9%', formatAmountNum(additional9Amount));
+      renderTotalRow(applyGst ? 'ADDITIONAL 9% GST' : 'GST 9%', formatAmountNum(additional9Amount));
     }
     renderTotalRow('GRAND TOTAL', formatAmountNum(grandTotal), true);
   } else {

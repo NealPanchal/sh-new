@@ -552,7 +552,7 @@ export default function ChallanDetailPage() {
     // Trigger WhatsApp Delivery Notification
     await shareDeliveryConfirmationViaWhatsApp({
       challan: { ...challan, status: 'delivered', customer_phone: targetPhone },
-      profile,
+      profile: profile || ({ business_name: 'Showhouse Decor Studio' } as any),
       phoneOverride: targetPhone,
       onToast: showToast,
     });

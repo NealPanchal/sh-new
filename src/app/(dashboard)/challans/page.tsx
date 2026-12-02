@@ -369,18 +369,22 @@ export default function ChallansPage() {
 
   const handleMarkDeliveredFromList = async (challan: Challan, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!profile) return;
+    const effectiveProfile = profile || ({ business_name: 'Showhouse Decor Studio' } as any);
     const targetPhone = resolveCustomerPhone(challan, customers, allChallans);
     await updateChallanStatus(challan.id, 'delivered');
     showToast(`Challan ${challan.challan_number} marked as DELIVERED! 🚚`, 'success');
 
     if (targetPhone) {
-      await shareDeliveryConfirmationViaWhatsApp({
+      const sent = await shareDeliveryConfirmationViaWhatsApp({
         challan: { ...challan, status: 'delivered', customer_phone: targetPhone },
-        profile,
+        profile: effectiveProfile,
         phoneOverride: targetPhone,
         onToast: showToast,
       });
+      if (!sent) {
+        setPhonePromptChallan(challan);
+        setTempPhone(targetPhone);
+      }
     } else {
       setPhonePromptChallan(challan);
       setTempPhone('');

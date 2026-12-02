@@ -313,10 +313,10 @@ export function generateBillShareMessage(
  */
 export function generateDeliveryConfirmationMessage(
   challan: Challan,
-  profile: BusinessProfile,
+  profile?: BusinessProfile | null,
   viewUrl?: string
 ): string {
-  const businessName = profile.business_name || 'Showhouse';
+  const businessName = profile?.business_name || 'Showhouse';
   const deliveryDate = challan.delivered_at
     ? formatDateIndian(challan.delivered_at)
     : formatDateIndian(new Date().toISOString());
@@ -416,16 +416,19 @@ export function resolveCustomerPhone(
   return '';
 }
 
+export function getWhatsAppUrl(phone: string, message: string): string | null {
+  const waNumber = getWhatsAppNumber(phone);
+  if (!waNumber) return null;
+  return `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`;
+}
+
 /**
  * Open WhatsApp with the customer's phone and pre-filled message
  * Works seamlessly on Mobile (native WhatsApp app via wa.me) and Desktop (WhatsApp Web / App)
  */
 export function openWhatsApp(phone: string, message: string): boolean {
-  const waNumber = getWhatsAppNumber(phone);
-  if (!waNumber) return false;
-  const encodedMessage = encodeURIComponent(message);
-  // Universal WhatsApp deep-link recognized by all devices
-  const url = `https://wa.me/${waNumber}?text=${encodedMessage}`;
+  const url = getWhatsAppUrl(phone, message);
+  if (!url) return false;
 
   if (typeof window !== 'undefined') {
     const isMobile =
@@ -633,36 +636,82 @@ export async function copyShareMessage(
 }
 
 /**
+ * Build WhatsApp deep-link URL & message payload for delivery confirmation
+ */
+export function getDeliveryConfirmationWhatsAppData(options: {
+  challan: Challan;
+  profile?: BusinessProfile | null;
+  phoneOverride?: string;
+}): { phone: string; waNumber: string; url: string | null; message: string } {
+  const { challan, profile } = options;
+  const targetPhone = (options.phoneOverride || challan.customer_phone || '').trim();
+  const waNumber = getWhatsAppNumber(targetPhone);
+  const message = generateDeliveryConfirmationMessage(challan, profile);
+  const url = waNumber ? `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}` : null;
+  return { phone: targetPhone, waNumber, url, message };
+}
+
+/**
  * Send WhatsApp Delivery Confirmation directly to customer
  */
 export async function shareDeliveryConfirmationViaWhatsApp(options: {
   challan: Challan;
-  profile: BusinessProfile;
+  profile?: BusinessProfile | null;
   phoneOverride?: string;
+  skipFallbackRedirect?: boolean;
+  onPopupBlocked?: (data: { phone: string; url: string; message: string }) => void;
   onToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }): Promise<boolean> {
   const { challan, profile } = options;
-  const targetPhone = (options.phoneOverride || challan.customer_phone || '').trim();
+  const { phone: targetPhone, waNumber, url, message } = getDeliveryConfirmationWhatsAppData({
+    challan,
+    profile,
+    phoneOverride: options.phoneOverride,
+  });
 
-  if (!targetPhone) {
-    options.onToast?.('Customer phone number not available for delivery notification', 'error');
+  if (!targetPhone || !waNumber || !url) {
+    options.onToast?.('Valid customer WhatsApp number (10+ digits) is required for delivery notification', 'error');
     return false;
   }
 
-  const message = generateDeliveryConfirmationMessage(challan, profile);
-
-  // Auto-download PDF for desktop drag-drop
+  // Copy message to clipboard silently as an immediate backup
   try {
-    downloadChallanPDF({
-      challan,
-      items: challan.items || [],
-      profile,
-    });
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(message).catch(() => {});
+    }
   } catch {}
 
-  openWhatsApp(targetPhone, message);
-  options.onToast?.(`WhatsApp opened with Delivery Confirmation for ${challan.customer_name}!`, 'success');
-  return true;
+  if (typeof window !== 'undefined') {
+    const isMobile =
+      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    if (isMobile) {
+      // Do NOT trigger PDF download right before wa.me redirect on mobile — it aborts navigation on iOS/Android PWA
+      window.location.href = url;
+      options.onToast?.(`Opening WhatsApp Delivery Confirmation for ${challan.customer_name}!`, 'success');
+      return true;
+    }
+
+    // Desktop: open WhatsApp in new tab first
+    const win = window.open(url, '_blank', 'noopener,noreferrer');
+    if (!win || win.closed || typeof win.closed === 'undefined') {
+      if (options.onPopupBlocked) {
+        options.onPopupBlocked({ phone: targetPhone, url, message });
+      } else if (!options.skipFallbackRedirect) {
+        window.location.href = url;
+      }
+      return true;
+    }
+
+    try {
+      win.focus();
+    } catch {}
+    options.onToast?.(`WhatsApp opened with Delivery Confirmation for ${challan.customer_name}!`, 'success');
+    return true;
+  }
+
+  return false;
 }
 
 /**
@@ -833,6 +882,10 @@ export function generateQuotationWhatsAppMessage(
     const sgst = quotation.sgst_amount ?? Math.round(quotation.subtotal_amount * 0.09 * 100) / 100;
     msg += `*CGST (9%):* ₹${Number(cgst).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n`;
     msg += `*SGST (9%):* ₹${Number(sgst).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n`;
+  }
+  if (quotation.apply_additional_9) {
+    const add9 = quotation.additional_9_amount ?? Math.round(quotation.subtotal_amount * 0.09 * 100) / 100;
+    msg += `*${quotation.apply_gst ? 'Additional GST (9%)' : 'GST (9%)'}:* ₹${Number(add9).toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n`;
   }
 
   msg += `*GRAND TOTAL: ₹${Number(quotation.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}*\n`;

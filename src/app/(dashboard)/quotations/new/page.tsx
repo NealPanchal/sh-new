@@ -96,6 +96,7 @@ function CreateQuotationContent() {
 
   // Charges, Discount & GST
   const [applyGst, setApplyGst] = useState(true);
+  const [applyAdditional9, setApplyAdditional9] = useState(false);
   const [transportCharges, setTransportCharges] = useState('');
   const [loadingCharges, setLoadingCharges] = useState('');
   const [discountType, setDiscountType] = useState<'percent' | 'amount'>('percent');
@@ -404,7 +405,8 @@ function CreateQuotationContent() {
   const taxableBase = Math.max(0, Math.round((grossSubtotal - discountAmount) * 100) / 100);
   const cgstAmount = applyGst && taxableBase > 0 ? Math.round(taxableBase * 0.09 * 100) / 100 : 0;
   const sgstAmount = applyGst && taxableBase > 0 ? Math.round(taxableBase * 0.09 * 100) / 100 : 0;
-  const totalAmount = Math.round((taxableBase + cgstAmount + sgstAmount) * 100) / 100;
+  const additional9Amount = applyAdditional9 && taxableBase > 0 ? Math.round(taxableBase * 0.09 * 100) / 100 : 0;
+  const totalAmount = Math.round((taxableBase + cgstAmount + sgstAmount + additional9Amount) * 100) / 100;
 
   // Validation
   const validateForm = (): boolean => {
@@ -449,6 +451,9 @@ function CreateQuotationContent() {
           delivery_address: deliveryAddress.trim() || undefined,
           billing_address: deliveryAddress.trim() || undefined,
           sites: initialSites,
+          created_by: currentUser?.username || preparedBy.trim() || 'admin',
+          creator_name: currentUser?.name || preparedBy.trim() || 'Admin SH',
+          user_id: currentUser?.username || 'admin',
         });
         custId = newCust.id;
         targetCust = newCust;
@@ -509,6 +514,8 @@ function CreateQuotationContent() {
         apply_gst: applyGst,
         cgst_amount: cgstAmount,
         sgst_amount: sgstAmount,
+        apply_additional_9: applyAdditional9,
+        additional_9_amount: additional9Amount,
         total_amount: totalAmount,
         notes: notes.trim() || null,
         prepared_by: preparedBy.trim() || 'Vrushank',
@@ -1143,8 +1150,8 @@ function CreateQuotationContent() {
               )}
             </div>
 
-            {/* GST 18% Toggle */}
-            <div className="pt-1 border-t border-surface-200 flex items-center justify-between">
+            {/* GST 18% & 9% Toggles */}
+            <div className="pt-1 border-t border-surface-200 space-y-2">
               <label className="text-xs font-bold text-surface-800 flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1154,22 +1161,47 @@ function CreateQuotationContent() {
                 />
                 <span>Apply 18% GST (9% CGST + 9% SGST)</span>
               </label>
+
+              <label className="text-xs font-bold text-surface-800 flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={applyAdditional9}
+                  onChange={(e) => setApplyAdditional9(e.target.checked)}
+                  className="rounded border-surface-300 text-amber-600 focus:ring-amber-500"
+                />
+                <span>Apply 9% GST</span>
+                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                  9%
+                </span>
+              </label>
             </div>
 
-            {applyGst && (
+            {(applyGst || applyAdditional9) && (
               <div className="text-xs text-surface-600 space-y-1 pl-4">
-                <div className="flex justify-between">
-                  <span>CGST (9%):</span>
-                  <span className="font-mono font-bold text-surface-800">
-                    ₹{cgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span>SGST (9%):</span>
-                  <span className="font-mono font-bold text-surface-800">
-                    ₹{sgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                  </span>
-                </div>
+                {applyGst && (
+                  <>
+                    <div className="flex justify-between">
+                      <span>CGST (9%):</span>
+                      <span className="font-mono font-bold text-surface-800">
+                        ₹{cgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>SGST (9%):</span>
+                      <span className="font-mono font-bold text-surface-800">
+                        ₹{sgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  </>
+                )}
+                {applyAdditional9 && (
+                  <div className="flex justify-between text-amber-800">
+                    <span>{applyGst ? 'Additional GST (9%):' : 'GST (9%):'}</span>
+                    <span className="font-mono font-bold">
+                      ₹{additional9Amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 

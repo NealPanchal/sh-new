@@ -309,6 +309,15 @@ export function QuotationViewModal({ quotation, onClose, onEdit }: QuotationView
                   </div>
                 )}
 
+                {quotation.apply_additional_9 && (
+                  <div className="flex justify-between text-surface-600">
+                    <span>{quotation.apply_gst ? 'Additional GST (9%):' : 'GST (9%):'}</span>
+                    <span className="font-mono text-amber-700 font-bold">
+                      +₹{Number(quotation.additional_9_amount ?? Math.round(Number(quotation.subtotal_amount || 0) * 0.09 * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                )}
+
                 <div className="pt-2 border-t border-surface-200 flex justify-between items-center font-black text-xs sm:text-sm text-surface-950">
                   <span>Total Estimated Amount:</span>
                   <span className="font-mono text-[#ea580c] text-sm sm:text-base">

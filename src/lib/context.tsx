@@ -23,7 +23,7 @@ interface AppContextType {
   // Customers
   refreshCustomers: (search?: string) => void;
   getCustomer: (id: string) => Customer | undefined;
-  createCustomer: (data: Partial<Customer>) => Customer;
+  createCustomer: (data: Partial<Customer> & { skipServerSync?: boolean }) => Customer;
   updateCustomer: (id: string, data: Partial<Customer> & { replace_material_rates?: boolean; skipServerSync?: boolean }) => Customer | null;
   deleteCustomer: (id: string) => boolean;
   getCustomerChallans: (customerId: string) => Challan[];
@@ -134,9 +134,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         fetchCustomersFromFirebase().catch(() => []),
         fetchCustomersFromServer().catch(() => []),
       ]);
-      const mergedCusts = [...remoteCustFb, ...remoteCustServer];
-      if (mergedCusts.length > 0) {
-        store.syncCustomersFromFirebase(mergedCusts);
+      // Apply Firestore first, then authoritative Server API (Supabase) so server always wins on equal timestamps
+      if (remoteCustFb.length > 0) {
+        store.syncCustomersFromFirebase(remoteCustFb);
+      }
+      if (remoteCustServer.length > 0) {
+        store.syncCustomersFromFirebase(remoteCustServer);
+      }
+      if (remoteCustFb.length > 0 || remoteCustServer.length > 0) {
         setCustomers(store.getCustomers());
         setDataVersion((v) => v + 1);
       }
@@ -263,9 +268,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setChallans([...store.getChallans()]);
       }
 
-      const combinedCusts = [...fbCust, ...serverCust];
-      if (combinedCusts.length > 0) {
-        store.syncCustomersFromFirebase(combinedCusts);
+      if (fbCust.length > 0) {
+        store.syncCustomersFromFirebase(fbCust);
+      }
+      if (serverCust.length > 0) {
+        store.syncCustomersFromFirebase(serverCust);
+      }
+      if (fbCust.length > 0 || serverCust.length > 0) {
         setCustomers(store.getCustomers());
       }
 
@@ -357,9 +366,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setProducts(store.getProducts(search));
   }, []);
 
-  const createCustomerFn = useCallback((data: Partial<Customer>) => {
+  const createCustomerFn = useCallback((data: Partial<Customer> & { skipServerSync?: boolean }) => {
     const user = getCurrentUser();
-    const preparedData: Partial<Customer> = {
+    const preparedData: Partial<Customer> & { skipServerSync?: boolean } = {
       ...data,
       created_by: data.created_by || user?.username || 'admin',
       creator_name: data.creator_name || user?.name || user?.username || 'Admin SH',

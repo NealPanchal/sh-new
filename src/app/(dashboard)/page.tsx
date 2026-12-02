@@ -231,11 +231,16 @@ export default function DashboardPage() {
       .reduce((sum, c) => sum + (Number(c.total_amount) || 0), 0);
   }, [accessibleChallans]);
 
-  const employeeTodaySales = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
-    return accessibleChallans
-      .filter((c) => (c.challan_date || c.created_at || '').startsWith(today) && c.status !== 'cancelled' && c.status !== 'void')
-      .reduce((sum, c) => sum + (Number(c.total_amount) || 0), 0);
+  const { todaySales, todaySalesCount } = useMemo(() => {
+    const now = new Date();
+    const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
+    const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
+    const today = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}-${String(istNow.getDate()).padStart(2, '0')}`;
+    const todayChallans = accessibleChallans.filter(
+      (c) => (c.challan_date || c.created_at || '').startsWith(today) && c.status !== 'cancelled' && c.status !== 'void'
+    );
+    const amount = todayChallans.reduce((sum, c) => sum + (Number(c.total_amount) || 0), 0);
+    return { todaySales: amount, todaySalesCount: todayChallans.length };
   }, [accessibleChallans]);
 
   const handlePrint = (challan: Challan, e: React.MouseEvent) => {
@@ -349,19 +354,17 @@ export default function DashboardPage() {
         <Link
           href="/challans?filter=today"
           className="card p-3 sm:p-4 bg-white border border-surface-200 shadow-xs hover:border-emerald-400 transition-colors block"
-          title="View today's challans"
+          title="View today's challans & sales"
         >
           <div className="text-[10px] sm:text-xs font-semibold text-surface-500 uppercase tracking-wider truncate">
-            {isEmp ? "Today's Sales" : "Today"}
+            Today&apos;s Sales
           </div>
           <div className="text-lg sm:text-2xl font-black text-emerald-600 mt-1 truncate">
-            {isEmp ? formatCurrency(employeeTodaySales) : stats.challansToday}
+            {formatCurrency(todaySales)}
           </div>
-          {isEmp && (
-            <div className="text-[10px] text-surface-500 font-medium mt-0.5">
-              {stats.challansToday} challan{stats.challansToday === 1 ? '' : 's'}
-            </div>
-          )}
+          <div className="text-[10px] text-surface-500 font-medium mt-0.5">
+            {todaySalesCount} challan{todaySalesCount === 1 ? '' : 's'} today
+          </div>
         </Link>
 
         <Link
@@ -464,7 +467,7 @@ export default function DashboardPage() {
                 </span>
               </div>
               <p className="text-xl sm:text-2xl font-black text-zinc-900 mt-1.5">
-                {formatCurrency(employeeTodaySales)}
+                {formatCurrency(todaySales)}
               </p>
               <span className="text-[10px] text-zinc-500">Dispatches recorded today</span>
             </div>
@@ -496,7 +499,18 @@ export default function DashboardPage() {
             </Link>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
+            <Link
+              href="/challans?filter=today"
+              className="bg-emerald-50/70 p-3 rounded-xl border border-emerald-200 hover:bg-emerald-50 transition-colors block"
+            >
+              <span className="text-[10px] text-emerald-800 font-bold uppercase block">Today&apos;s Sales</span>
+              <p className="text-lg font-black text-emerald-700 mt-1">{formatCurrency(todaySales)}</p>
+              <span className="text-[10px] text-emerald-700 font-medium">
+                {todaySalesCount} challan{todaySalesCount === 1 ? '' : 's'} today
+              </span>
+            </Link>
+
             <div className="bg-surface-50 p-3 rounded-xl border border-surface-200">
               <span className="text-[10px] text-zinc-500 font-semibold uppercase block">Billed This Month</span>
               <p className="text-lg font-black text-zinc-900 mt-1">{formatCurrency(monthBilledAmount)}</p>

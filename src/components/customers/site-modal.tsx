@@ -34,8 +34,10 @@ export function SiteModal({ customer, editSite, onClose, onSaved }: SiteModalPro
   const [phone, setPhone] = useState(
     editSite?.phone || (editSite as any)?.incharge_phone || ''
   );
+  const [saving, setSaving] = useState(false);
 
   const handleSave = async () => {
+    if (saving) return;
     if (!siteName.trim()) {
       showToast('Please enter a site name or label (e.g. Site 2)', 'error');
       return;
@@ -45,58 +47,74 @@ export function SiteModal({ customer, editSite, onClose, onSaved }: SiteModalPro
       return;
     }
 
-    const siteId = editSite?.id || `site_${customer.id}_${Date.now()}`;
-    const newSite: CustomerSite = {
-      id: siteId,
-      customer_id: customer.id,
-      site_name: siteName.trim(),
-      name: siteName.trim(),
-      site_address: siteAddress.trim(),
-      location: siteAddress.trim(),
-      contact_person: contactPerson.trim() || undefined,
-      site_incharge: contactPerson.trim() || undefined,
-      phone: phone.trim() || undefined,
-      created_at: editSite?.created_at || new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      is_active: true,
-    } as CustomerSite;
-
-    let updatedSites: CustomerSite[] = [];
-    if (editSite) {
-      updatedSites = deduplicateCustomerSites(
-        existingSites.map((s) => (s.id === editSite.id ? newSite : s))
-      );
-    } else {
-      updatedSites = deduplicateCustomerSites([...existingSites, newSite]);
-    }
-
-    updateCustomer(customer.id, {
-      sites: updatedSites,
-    });
-
-    // Sync to server /api/sites with authentication header
+    setSaving(true);
     try {
-      const token = getClientAuthToken();
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      await fetch('/api/sites', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers,
-        body: JSON.stringify({
-          id: newSite.id,
-          customer_id: customer.id,
-          site_name: siteName.trim(),
-          site_address: siteAddress.trim(),
-          contact_person: contactPerson.trim() || undefined,
-          phone: phone.trim() || undefined,
-        }),
-      });
-    } catch {}
+      const siteId = editSite?.id || `site_${customer.id}_${Date.now()}`;
+      const newSite: CustomerSite = {
+        id: siteId,
+        customer_id: customer.id,
+        site_name: siteName.trim(),
+        name: siteName.trim(),
+        site_address: siteAddress.trim(),
+        location: siteAddress.trim(),
+        contact_person: contactPerson.trim() || undefined,
+        site_incharge: contactPerson.trim() || undefined,
+        phone: phone.trim() || undefined,
+        created_at: editSite?.created_at || new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        is_active: true,
+      } as CustomerSite;
 
-    showToast(`Site "${siteName}" saved successfully!`, 'success');
-    if (onSaved) onSaved(newSite);
-    onClose();
+      let updatedSites: CustomerSite[] = [];
+      if (editSite) {
+        updatedSites = deduplicateCustomerSites(
+          existingSites.map((s) => (s.id === editSite.id ? newSite : s))
+        );
+      } else {
+        updatedSites = deduplicateCustomerSites([...existingSites, newSite]);
+      }
+
+      const updatedCust = updateCustomer(customer.id, {
+        sites: updatedSites,
+        skipServerSync: true,
+      });
+
+      if (updatedCust) {
+        const { persistCustomerToServer } = await import('@/lib/demo-store');
+        const syncRes = await persistCustomerToServer(updatedCust);
+        if (!syncRes.success) {
+          throw new Error(syncRes.error || 'Failed to save site to server');
+        }
+      }
+
+      // Also sync individual site record to /api/sites with authentication header
+      try {
+        const token = getClientAuthToken();
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        await fetch('/api/sites', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify({
+            id: newSite.id,
+            customer_id: customer.id,
+            site_name: siteName.trim(),
+            site_address: siteAddress.trim(),
+            contact_person: contactPerson.trim() || undefined,
+            phone: phone.trim() || undefined,
+          }),
+        });
+      } catch {}
+
+      showToast(`Site "${siteName}" saved successfully!`, 'success');
+      if (onSaved) onSaved(newSite);
+      onClose();
+    } catch (err: any) {
+      showToast(err?.message || 'Error saving site. Please try again.', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (

@@ -49,6 +49,13 @@ export async function loginAdmin(username: string, password: string): Promise<Lo
     }
 
     if (typeof window !== 'undefined') {
+      try {
+        const prevRaw = localStorage.getItem(AUTH_STORAGE_KEY);
+        const prevUser = prevRaw ? JSON.parse(prevRaw)?.username : null;
+        if (prevUser && data.user?.username && prevUser !== data.user.username) {
+          localStorage.removeItem('showhouse_demo_data');
+        }
+      } catch {}
       if (data.token) {
         localStorage.setItem(AUTH_TOKEN_KEY, data.token);
       }
@@ -202,6 +209,7 @@ export async function logoutAdmin(): Promise<void> {
   if (typeof window !== 'undefined') {
     localStorage.removeItem(AUTH_STORAGE_KEY);
     localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem('showhouse_demo_data');
     try {
       sessionStorage.removeItem('sh_stealth_unlocked');
     } catch { }
@@ -216,6 +224,7 @@ export function clearAdminSession(): void {
   if (typeof window !== 'undefined') {
     localStorage.removeItem(AUTH_STORAGE_KEY);
     localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem('showhouse_demo_data');
     try {
       sessionStorage.removeItem('sh_stealth_unlocked');
     } catch { }

@@ -39,6 +39,7 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
   const [selectedSiteName, setSelectedSiteName] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [applyGst, setApplyGst] = useState(true);
+  const [applyAdditional9, setApplyAdditional9] = useState(false);
   const [transportCharges, setTransportCharges] = useState(
     editQuotation?.transportation_charges ? String(editQuotation.transportation_charges) : ''
   );
@@ -210,6 +211,7 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
       setSelectedSiteName(editQuotation.site_name || '');
       setDeliveryAddress(editQuotation.delivery_address || '');
       setApplyGst(Boolean(editQuotation.apply_gst));
+      setApplyAdditional9(Boolean(editQuotation.apply_additional_9));
       setTransportCharges(editQuotation.transportation_charges ? String(editQuotation.transportation_charges) : '');
       setSelectionCharges(editQuotation.selection_charges ? String(editQuotation.selection_charges) : '');
       if (editQuotation.discount_value != null && Number(editQuotation.discount_value) > 0) {
@@ -344,7 +346,8 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
   const subtotal = Math.max(0, Math.round((grossSubtotal - discountAmount) * 100) / 100);
   const cgstAmount = applyGst && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
   const sgstAmount = applyGst && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
-  const totalAmount = Math.round((subtotal + cgstAmount + sgstAmount) * 100) / 100;
+  const additional9Amount = applyAdditional9 && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
+  const totalAmount = Math.round((subtotal + cgstAmount + sgstAmount + additional9Amount) * 100) / 100;
   const parsedAdvance = parseFloat(advancePayment) || 0;
   const balanceDue = Math.max(0, Math.round((totalAmount - parsedAdvance) * 100) / 100);
 
@@ -377,6 +380,8 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
       apply_gst: applyGst,
       cgst_amount: cgstAmount,
       sgst_amount: sgstAmount,
+      apply_additional_9: applyAdditional9,
+      additional_9_amount: additional9Amount,
       total_amount: totalAmount,
       notes: notes.trim() || null,
       prepared_by: preparedBy.trim() || 'Vrushank',
@@ -747,17 +752,35 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
                 />
               </div>
 
-              <div className="flex items-center gap-2 pt-1">
-                <input
-                  type="checkbox"
-                  id="applyGstToggle"
-                  checked={applyGst}
-                  onChange={(e) => setApplyGst(e.target.checked)}
-                  className="rounded border-surface-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                />
-                <label htmlFor="applyGstToggle" className="text-xs font-semibold text-surface-800 cursor-pointer select-none">
-                  Apply 18% GST (CGST 9% + SGST 9%)
-                </label>
+              <div className="space-y-1.5 pt-1">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    id="applyGstToggle"
+                    checked={applyGst}
+                    onChange={(e) => setApplyGst(e.target.checked)}
+                    className="rounded border-surface-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                  />
+                  <label htmlFor="applyGstToggle" className="text-xs font-semibold text-surface-800 cursor-pointer select-none">
+                    Apply 18% GST (CGST 9% + SGST 9%)
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    id="applyAdditional9Toggle"
+                    checked={applyAdditional9}
+                    onChange={(e) => setApplyAdditional9(e.target.checked)}
+                    className="rounded border-surface-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                  />
+                  <label htmlFor="applyAdditional9Toggle" className="text-xs font-semibold text-surface-800 cursor-pointer select-none flex items-center gap-1.5">
+                    <span>Apply 9% GST</span>
+                    <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800">
+                      9%
+                    </span>
+                  </label>
+                </div>
               </div>
             </div>
 
@@ -807,6 +830,12 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
                     <span className="font-mono">₹{sgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                   </div>
                 </>
+              )}
+              {applyAdditional9 && (
+                <div className="flex justify-between text-amber-800 text-[11px]">
+                  <span>{applyGst ? 'Additional GST (9%):' : 'GST (9%):'}</span>
+                  <span className="font-mono font-semibold">₹{additional9Amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                </div>
               )}
               <div className="flex justify-between text-sm font-bold text-blue-900 pt-2 border-t border-surface-200">
                 <span>Estimated Total:</span>

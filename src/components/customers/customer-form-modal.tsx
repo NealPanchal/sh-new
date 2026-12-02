@@ -8,6 +8,7 @@ import { customerSchema, CustomerFormValues } from '@/lib/validations';
 import { X, Plus, Trash2, User, Building2, Compass, CreditCard } from 'lucide-react';
 import { getCurrentUser } from '@/lib/auth';
 import { cn, deduplicateCustomerSites } from '@/lib/utils';
+import { Customer } from '@/types';
 
 interface CustomerFormModalProps {
   editId: string | null;
@@ -89,7 +90,7 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
     }
   }, [editId, getCustomer, reset]);
 
-  const onSubmit = (data: CustomerFormValues) => {
+  const onSubmit = async (data: CustomerFormValues) => {
     let validSites = deduplicateCustomerSites(
       customerSites
         .filter((s) => (s.site_name && s.site_name.trim()) || (s.site_address && s.site_address.trim()))
@@ -159,11 +160,25 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
       user_id: existingCust?.user_id || existingCust?.created_by || user?.username || 'admin',
     };
 
+    let savedCust: Customer | null = null;
     if (editId) {
-      updateCustomer(editId, payload);
+      savedCust = updateCustomer(editId, { ...payload, skipServerSync: true });
+    } else {
+      savedCust = createCustomer({ ...payload, skipServerSync: true });
+    }
+
+    if (savedCust) {
+      const { persistCustomerToServer } = await import('@/lib/demo-store');
+      const syncRes = await persistCustomerToServer(savedCust);
+      if (!syncRes.success) {
+        showToast(syncRes.error || 'Saved locally, but server sync failed. Please check connection.', 'error');
+        return;
+      }
+    }
+
+    if (editId) {
       showToast(isArch ? 'Architect profile updated successfully!' : 'Customer updated successfully!', 'success');
     } else {
-      createCustomer(payload);
       showToast(isArch ? 'Architect added to Directory successfully!' : 'Customer created successfully!', 'success');
     }
     onClose();

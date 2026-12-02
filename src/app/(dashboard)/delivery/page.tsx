@@ -68,6 +68,12 @@ export default function DeliveryManagementPage() {
   // Phone Prompt Modal for Challans without a saved phone number
   const [phonePromptChallan, setPhonePromptChallan] = useState<Challan | null>(null);
   const [promptPhoneNumber, setPromptPhoneNumber] = useState('');
+  const [deliveryWhatsAppModal, setDeliveryWhatsAppModal] = useState<{
+    challan: Challan;
+    phone: string;
+    url: string;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -241,34 +247,44 @@ export default function DeliveryManagementPage() {
         is_delivered: true,
         delivered_at: deliveredAt,
         delivered_by: deliveredBy,
+        ...(targetPhone && !challan.customer_phone ? { customer_phone: targetPhone } : {}),
       });
 
       showToast(`Challan ${challan.challan_number} marked as DELIVERED! Approve after signed copy is received to post to Party Ledger. 🚚`, 'success');
 
-      // 2. Open WhatsApp delivery notification
+      // 2. Open WhatsApp delivery notification (never silently skipped if profile is still hydrating)
+      const effectiveProfile = profile || ({ business_name: 'Showhouse Decor Studio' } as any);
+      const deliveredChallanSnapshot: Challan = {
+        ...challan,
+        status: 'delivered',
+        customer_phone: targetPhone || challan.customer_phone,
+        delivered_at: deliveredAt,
+        delivered_by: deliveredBy,
+      };
+
       if (targetPhone) {
-        if (profile) {
-          await shareDeliveryConfirmationViaWhatsApp({
-            challan: {
-              ...challan,
-              status: 'delivered',
-              customer_phone: targetPhone,
-              delivered_at: deliveredAt,
-              delivered_by: deliveredBy,
-            },
-            profile,
-            phoneOverride: targetPhone,
-            onToast: showToast,
-          });
+        const sent = await shareDeliveryConfirmationViaWhatsApp({
+          challan: deliveredChallanSnapshot,
+          profile: effectiveProfile,
+          phoneOverride: targetPhone,
+          skipFallbackRedirect: true,
+          onPopupBlocked: ({ phone, url, message }) => {
+            setDeliveryWhatsAppModal({
+              challan: deliveredChallanSnapshot,
+              phone,
+              url,
+              message,
+            });
+          },
+          onToast: showToast,
+        });
+        if (!sent) {
+          setPhonePromptChallan(deliveredChallanSnapshot);
+          setPromptPhoneNumber(targetPhone);
         }
       } else {
         // Open modal to prompt staff for WhatsApp number
-        setPhonePromptChallan({
-          ...challan,
-          status: 'delivered',
-          delivered_at: deliveredAt,
-          delivered_by: deliveredBy,
-        });
+        setPhonePromptChallan(deliveredChallanSnapshot);
         setPromptPhoneNumber('');
       }
     } catch (err: any) {
@@ -354,7 +370,7 @@ export default function DeliveryManagementPage() {
 
   // Handler: Re-send WhatsApp Confirmation
   const handleResendWhatsApp = async (challan: Challan) => {
-    if (!profile) return;
+    const effectiveProfile = profile || ({ business_name: 'Showhouse Decor Studio' } as any);
     const targetPhone = resolveCustomerPhone(challan, customers, challans);
     if (!targetPhone) {
       setPhonePromptChallan(challan);
@@ -362,33 +378,49 @@ export default function DeliveryManagementPage() {
       return;
     }
 
-    await shareDeliveryConfirmationViaWhatsApp({
+    const sent = await shareDeliveryConfirmationViaWhatsApp({
       challan,
-      profile,
+      profile: effectiveProfile,
       phoneOverride: targetPhone,
+      skipFallbackRedirect: true,
+      onPopupBlocked: ({ phone, url, message }) => {
+        setDeliveryWhatsAppModal({ challan, phone, url, message });
+      },
       onToast: showToast,
     });
+    if (!sent) {
+      setPhonePromptChallan(challan);
+      setPromptPhoneNumber(targetPhone);
+    }
   };
 
   // Handler: Submit phone from prompt modal
   const handlePhonePromptSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!phonePromptChallan || !promptPhoneNumber.trim() || !profile) return;
+    if (!phonePromptChallan || !promptPhoneNumber.trim()) return;
     const phone = promptPhoneNumber.trim();
+    const effectiveProfile = profile || ({ business_name: 'Showhouse Decor Studio' } as any);
+    const targetChallan = { ...phonePromptChallan, customer_phone: phone };
 
-    // Save phone to challan in store
-    await updateChallan(phonePromptChallan.id, { customer_phone: phone });
-
-    // Open WhatsApp
-    await shareDeliveryConfirmationViaWhatsApp({
-      challan: { ...phonePromptChallan, customer_phone: phone },
-      profile,
+    // Open WhatsApp immediately within user gesture submit handler
+    const sent = await shareDeliveryConfirmationViaWhatsApp({
+      challan: targetChallan,
+      profile: effectiveProfile,
       phoneOverride: phone,
+      skipFallbackRedirect: true,
+      onPopupBlocked: ({ phone: p, url, message }) => {
+        setDeliveryWhatsAppModal({ challan: targetChallan, phone: p, url, message });
+      },
       onToast: showToast,
     });
 
-    setPhonePromptChallan(null);
-    setPromptPhoneNumber('');
+    if (sent) {
+      setPhonePromptChallan(null);
+      setPromptPhoneNumber('');
+    }
+
+    // Save phone to challan in store in background
+    updateChallan(phonePromptChallan.id, { customer_phone: phone }).catch(() => {});
   };
 
   // Handler: Undo Delivered Status (Admin only)
@@ -1166,6 +1198,83 @@ export default function DeliveryManagementPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* MODAL: 1-TAP WHATSAPP DELIVERY CONFIRMATION (POPUP-SAFE)     */}
+      {/* ============================================================ */}
+      {deliveryWhatsAppModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-surface-200 p-5 space-y-4 animate-in fade-in zoom-in-95">
+            <div className="flex items-center justify-between pb-3 border-b border-surface-100">
+              <div className="flex items-center gap-2">
+                <div className="p-2 bg-emerald-100 text-emerald-700 rounded-xl">
+                  <Send size={18} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-sm text-surface-900">
+                    Send Delivery WhatsApp Message
+                  </h3>
+                  <p className="text-[11px] text-surface-500">
+                    {deliveryWhatsAppModal.challan.challan_number} • {deliveryWhatsAppModal.phone}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeliveryWhatsAppModal(null)}
+                className="text-surface-400 hover:text-surface-600 p-1 rounded-lg"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs text-surface-600">
+                Challan marked as <b>Delivered</b>. Tap below to open WhatsApp directly with the pre-filled delivery message for <b>{deliveryWhatsAppModal.challan.customer_name}</b>:
+              </p>
+              <pre className="text-[11px] leading-relaxed bg-surface-50 border border-surface-200 rounded-xl p-3 max-h-44 overflow-y-auto whitespace-pre-wrap font-sans text-surface-800">
+                {deliveryWhatsAppModal.message}
+              </pre>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-surface-100">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(deliveryWhatsAppModal.message);
+                    showToast('Delivery message copied to clipboard!', 'success');
+                  } catch {
+                    showToast('Could not copy message', 'error');
+                  }
+                }}
+                className="btn-secondary py-1.5 px-3 text-xs font-semibold"
+              >
+                Copy Message
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeliveryWhatsAppModal(null)}
+                  className="btn-secondary py-1.5 px-3 text-xs font-semibold"
+                >
+                  Close
+                </button>
+                <a
+                  href={deliveryWhatsAppModal.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setTimeout(() => setDeliveryWhatsAppModal(null), 300)}
+                  className="btn-primary py-1.5 px-4 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5"
+                >
+                  <ExternalLink size={13} />
+                  <span>Open WhatsApp</span>
+                </a>
+              </div>
+            </div>
           </div>
         </div>
       )}

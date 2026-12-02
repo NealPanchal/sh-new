@@ -48,16 +48,64 @@ function getAuthHeaders(): Record<string, string> {
   return headers;
 }
 
-/** Fire-and-forget server API POST */
+/** Non-blocking server API POST (without 64KB keepalive truncation) */
 function serverPost(url: string, body: unknown) {
   if (typeof window === 'undefined') return;
   fetch(url, {
     method: 'POST',
     credentials: 'same-origin',
-    keepalive: true,
+    cache: 'no-store',
     headers: getAuthHeaders(),
     body: JSON.stringify(body),
   }).catch(() => {});
+}
+
+/** Awaited customer persistence to Server API + Firestore for cross-device consistency */
+export async function persistCustomerToServer(
+  customer: Customer,
+  replaceMaterialRates = false
+): Promise<{ success: boolean; customer?: Customer; error?: string }> {
+  if (typeof window === 'undefined') return { success: true, customer };
+  const payload = {
+    ...customer,
+    ...(replaceMaterialRates ? { replace_material_rates: true } : {}),
+  };
+
+  try {
+    const [apiRes] = await Promise.all([
+      fetch('/api/customers', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload),
+      }),
+      saveCustomerToFirebase(customer).catch((err) => {
+        console.warn('Firebase saveCustomer sync note:', err);
+      }),
+    ]);
+
+    const data = await apiRes.json().catch(() => ({}));
+    if (!apiRes.ok || !data.success) {
+      return {
+        success: false,
+        error: data?.error || `Server returned ${apiRes.status}`,
+      };
+    }
+
+    if (data.customer && data.customer.id) {
+      const idx = state.customers.findIndex((c) => c.id === data.customer.id);
+      if (idx !== -1) {
+        state.customers[idx] = data.customer;
+        saveState(state);
+      }
+      return { success: true, customer: data.customer };
+    }
+
+    return { success: true, customer };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Network error while saving customer' };
+  }
 }
 
 const STORAGE_KEY = 'showhouse_demo_data';
@@ -296,21 +344,27 @@ export function getCustomer(id: string): Customer | undefined {
   return state.customers.find((c) => c.id === id);
 }
 
-export function createCustomer(data: Partial<Customer>): Customer {
+export function createCustomer(
+  data: Partial<Customer> & { skipServerSync?: boolean }
+): Customer {
   const now = new Date().toISOString();
-  const newId = data.id || generateId();
-  const sites = Array.isArray(data.sites)
-    ? data.sites.map((s, idx) => ({
+  const { skipServerSync, ...restData } = data;
+  const newId = restData.id || generateId();
+  const sites = Array.isArray(restData.sites)
+    ? restData.sites.map((s, idx) => ({
         ...s,
         id: s.id || `site_${newId}_${idx + 1}`,
         customer_id: newId,
         site_name: s.site_name || (s as any).name || `Site ${idx + 1}`,
-        site_address: s.site_address || (s as any).location || data.delivery_address || 'Thane (W)',
+        site_address: s.site_address || (s as any).location || restData.delivery_address || 'Thane (W)',
       }))
     : undefined;
 
+  const ownerId = restData.created_by || restData.user_id || 'admin';
   const customer: Customer = {
-    user_id: 'demo-user',
+    user_id: ownerId,
+    created_by: ownerId,
+    creator_name: restData.creator_name || ownerId,
     business_name: '',
     contact_person: null,
     phone: '',
@@ -321,16 +375,18 @@ export function createCustomer(data: Partial<Customer>): Customer {
     is_active: true,
     created_at: now,
     updated_at: now,
-    ...data,
+    ...restData,
     id: newId,
     sites,
   } as Customer;
   state.customers.push(customer);
   saveState(state);
-  saveCustomerToFirebase(customer).catch((err) =>
-    console.warn('Firebase saveCustomer sync:', err)
-  );
-  serverPost('/api/customers', customer);
+  if (!skipServerSync) {
+    saveCustomerToFirebase(customer).catch((err) =>
+      console.warn('Firebase saveCustomer sync:', err)
+    );
+    serverPost('/api/customers', customer);
+  }
   return customer;
 }
 
@@ -1870,8 +1926,7 @@ function autoSyncCustomerMaterialRates(
     updated_at: new Date().toISOString(),
   };
   saveState(state);
-  saveCustomerToFirebase(state.customers[custIdx]).catch(() => {});
-  serverPost('/api/customers', { ...state.customers[custIdx], replace_material_rates: true });
+  persistCustomerToServer(state.customers[custIdx], true).catch(() => {});
 }
 
 export function createQuotation(data: Partial<Quotation>, items: Partial<QuotationItem>[]): Quotation {
@@ -1925,9 +1980,11 @@ export function createQuotation(data: Partial<Quotation>, items: Partial<Quotati
 
   const subtotal = Math.max(0, Math.round((grossSubtotal - discountAmount) * 100) / 100);
   const applyGst = Boolean(data.apply_gst);
+  const applyAdditional9 = Boolean(data.apply_additional_9);
   const cgst = applyGst && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
   const sgst = applyGst && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
-  const total = Math.round((subtotal + cgst + sgst) * 100) / 100;
+  const additional9 = applyAdditional9 && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
+  const total = Math.round((subtotal + cgst + sgst + additional9) * 100) / 100;
 
   const quotation: Quotation = {
     id: qId,
@@ -1953,6 +2010,8 @@ export function createQuotation(data: Partial<Quotation>, items: Partial<Quotati
     apply_gst: applyGst,
     cgst_amount: cgst,
     sgst_amount: sgst,
+    apply_additional_9: applyAdditional9,
+    additional_9_amount: additional9,
     total_amount: total,
     notes: data.notes || null,
     terms_conditions: data.terms_conditions || null,
@@ -2077,9 +2136,14 @@ export function updateQuotation(id: string, data: Partial<Quotation>, items?: Pa
 
   const subtotal = Math.max(0, Math.round((grossSubtotal - discountAmount) * 100) / 100);
   const applyGst = data.apply_gst !== undefined ? Boolean(data.apply_gst) : Boolean(prev.apply_gst);
+  const applyAdditional9 =
+    data.apply_additional_9 !== undefined
+      ? Boolean(data.apply_additional_9)
+      : Boolean(prev.apply_additional_9);
   const cgst = applyGst && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
   const sgst = applyGst && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
-  const total = Math.round((subtotal + cgst + sgst) * 100) / 100;
+  const additional9 = applyAdditional9 && subtotal > 0 ? Math.round(subtotal * 0.09 * 100) / 100 : 0;
+  const total = Math.round((subtotal + cgst + sgst + additional9) * 100) / 100;
 
   state.quotations[idx] = {
     ...prev,
@@ -2099,6 +2163,8 @@ export function updateQuotation(id: string, data: Partial<Quotation>, items?: Pa
     apply_gst: applyGst,
     cgst_amount: cgst,
     sgst_amount: sgst,
+    apply_additional_9: applyAdditional9,
+    additional_9_amount: additional9,
     total_amount: total,
     updated_at: new Date().toISOString(),
   };

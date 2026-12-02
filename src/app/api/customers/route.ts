@@ -5,6 +5,8 @@ import { syncFromFirestoreIfCold } from '@/lib/server-storage';
 import { Customer } from '@/types';
 import { deduplicateMaterialRates, deduplicateCustomerSites } from '@/lib/utils';
 
+export const dynamic = 'force-dynamic';
+
 // Per-instance async mutex to prevent concurrent customer saves from dropping selections
 let customerWriteQueue: Promise<any> = Promise.resolve();
 function withCustomerWriteLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -31,18 +33,20 @@ export async function GET(req: NextRequest) {
     const uName = (session.name || '').toLowerCase().trim();
     const uUser = (session.username || '').toLowerCase().trim();
     list = list.filter((c) => {
-      const cr = (c.created_by || '').toLowerCase();
-      const crN = (c.creator_name || '').toLowerCase();
-      const uId = (c.user_id || '').toLowerCase();
+      const cr = (c.created_by || '').toLowerCase().trim();
+      const crN = (c.creator_name || '').toLowerCase().trim();
+      const uId = (c.user_id || '').toLowerCase().trim();
+      const assId = ((c as any).assigned_staff_id || '').toLowerCase().trim();
+      const assName = ((c as any).assigned_staff_name || '').toLowerCase().trim();
       return (
-        (uUser && (cr === uUser || uId === uUser)) ||
-        (uName && (cr.includes(uName) || crN.includes(uName) || uId.includes(uName)))
+        (uUser && (cr === uUser || uId === uUser || assId === uUser)) ||
+        (uName && (cr.includes(uName) || crN.includes(uName) || uId.includes(uName) || assName.includes(uName)))
       );
     });
   } else if (creator && creator !== 'all') {
     list = list.filter((c) => {
-      const cr = (c.created_by || '').toLowerCase();
-      const crN = (c.creator_name || '').toLowerCase();
+      const cr = (c.created_by || '').toLowerCase().trim();
+      const crN = (c.creator_name || '').toLowerCase().trim();
       return cr === creator || crN === creator || crN.includes(creator);
     });
   }
@@ -68,7 +72,16 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  return NextResponse.json({ success: true, customers: list });
+  return NextResponse.json(
+    { success: true, customers: list },
+    {
+      headers: {
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        Pragma: 'no-cache',
+        Expires: '0',
+      },
+    }
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -122,8 +135,22 @@ export async function POST(req: NextRequest) {
     const existingIdx = customers.findIndex((c) => c.id === custId);
     const prevRecord = existingIdx >= 0 ? customers[existingIdx] : null;
 
-    const assignedCreator = (created_by || prevRecord?.created_by || operatorUsername).trim();
-    const assignedCreatorName = (creator_name || prevRecord?.creator_name || operatorName).trim();
+    const assignedCreator = (
+      (created_by && created_by !== 'admin' && created_by !== 'demo-user' ? created_by : null) ||
+      (prevRecord?.created_by && prevRecord.created_by !== 'admin' && prevRecord.created_by !== 'demo-user' ? prevRecord.created_by : null) ||
+      (session?.role === 'employee' ? operatorUsername : null) ||
+      created_by ||
+      prevRecord?.created_by ||
+      operatorUsername
+    ).trim();
+    const assignedCreatorName = (
+      (creator_name && creator_name !== 'Admin SH' ? creator_name : null) ||
+      (prevRecord?.creator_name && prevRecord.creator_name !== 'Admin SH' ? prevRecord.creator_name : null) ||
+      (session?.role === 'employee' ? operatorName : null) ||
+      creator_name ||
+      prevRecord?.creator_name ||
+      operatorName
+    ).trim();
     const isArch = Boolean(is_architect || customer_type === 'architect');
 
     const resolvedSites = Array.isArray(sites) && sites.length > 0
