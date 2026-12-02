@@ -416,6 +416,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const deleteChallanFn = useCallback(async (id: string) => {
+    const user = getCurrentUser();
+    if (!user || user.role !== 'admin') {
+      return false;
+    }
     const res = store.deleteChallan(id);
     setChallans([...store.getChallans()]);
     setDataVersion((v) => v + 1);
@@ -436,13 +440,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
 
     const res = store.createChallan(preparedData, items);
-    setChallans([...store.getChallans()]);
-    setDataVersion((v) => v + 1);
+    let finalRes: Challan = res;
     try {
       const { saveChallanToFirebase } = await import('@/lib/firebase-service');
-      await saveChallanToFirebase(res);
+      const serverResolved = await saveChallanToFirebase(res);
+      if (serverResolved && serverResolved.id) {
+        finalRes = serverResolved;
+        if (
+          serverResolved.challan_number !== res.challan_number ||
+          serverResolved.pi_number !== res.pi_number
+        ) {
+          store.updateChallan(res.id, {
+            challan_number: serverResolved.challan_number,
+            pi_number: serverResolved.pi_number,
+            updated_at: serverResolved.updated_at,
+          });
+        }
+      }
     } catch {}
-    return res;
+    setChallans([...store.getChallans()]);
+    setDataVersion((v) => v + 1);
+    return finalRes;
   }, []);
 
   const updateChallanFn = useCallback(async (id: string, data: Partial<Challan>, items?: Partial<ChallanItem>[]) => {

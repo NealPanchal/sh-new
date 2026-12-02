@@ -47,16 +47,50 @@ function sanitizeForFirestore<T extends Record<string, any>>(obj: T): T {
 }
 
 /**
- * Save / Update a challan in Firebase Firestore & Server Database
+ * Fetch global next unique Challan & PI numbers from Server API (across all 10 staff members)
  */
-export async function saveChallanToFirebase(challan: Challan): Promise<void> {
+export async function fetchNextGlobalChallanNumbers(date?: string): Promise<{
+  challanNumber?: string;
+  piNumber?: string;
+} | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const token = getClientAuthToken();
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const qs = new URLSearchParams({ next_number: 'true' });
+    if (date) qs.set('date', date);
+    const res = await fetch(`/api/challans?${qs.toString()}`, {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers,
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (json.success) {
+        return {
+          challanNumber: json.next_challan_number,
+          piNumber: json.next_pi_number,
+        };
+      }
+    }
+  } catch {}
+  return null;
+}
+
+/**
+ * Save / Update a challan in Firebase Firestore & Server Database
+ * Returns the server-resolved challan (with guaranteed unique challan_number & pi_number).
+ */
+export async function saveChallanToFirebase(challan: Challan): Promise<Challan> {
+  let finalChallan: Challan = challan;
   const data = sanitizeForFirestore({
     ...challan,
     id: challan.id,
     updated_at: new Date().toISOString(),
   });
 
-  // 1. Dual sync to Next.js server Database API (data/challans.json)
+  // 1. Authoritative Server DB save first so concurrent staff never get duplicate numbers
   if (typeof window !== 'undefined') {
     try {
       const token = getClientAuthToken();
@@ -72,7 +106,12 @@ export async function saveChallanToFirebase(challan: Challan): Promise<void> {
         headers,
         body: JSON.stringify({ challan: data }),
       });
-      if (!res.ok) {
+      if (res.ok) {
+        const resJson = await res.json().catch(() => null);
+        if (resJson?.success && resJson?.challan) {
+          finalChallan = resJson.challan as Challan;
+        }
+      } else {
         const errJson = await res.json().catch(() => ({}));
         console.error('Server DB save error:', res.status, errJson);
       }
@@ -81,13 +120,20 @@ export async function saveChallanToFirebase(challan: Challan): Promise<void> {
     }
   }
 
-  // 2. Sync to Cloud Firestore
+  // 2. Sync the authoritative challan (with unique resolved number) to Cloud Firestore
   try {
-    const docRef = doc(firestore, COLLECTIONS.CHALLANS, challan.id);
-    await setDoc(docRef, data, { merge: true });
+    const docRef = doc(firestore, COLLECTIONS.CHALLANS, finalChallan.id);
+    const cleanFinal = sanitizeForFirestore({
+      ...finalChallan,
+      id: finalChallan.id,
+      updated_at: finalChallan.updated_at || new Date().toISOString(),
+    });
+    await setDoc(docRef, cleanFinal, { merge: true });
   } catch (err: any) {
     console.warn('Firebase saveChallan warning:', err?.message || err);
   }
+
+  return finalChallan;
 }
 
 /**

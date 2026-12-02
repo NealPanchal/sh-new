@@ -9,6 +9,9 @@ import {
   addManualLedgerEntry,
   deleteManualLedgerEntry,
   deleteLedgerEntry,
+  deleteLedgerEntryAsync,
+  clearCustomerLedgerAsync,
+  clearAllLedgersAsync,
   recordAuditLog,
   ManualLedgerEntry,
 } from '@/lib/server-accounting';
@@ -32,6 +35,8 @@ export async function GET(req: NextRequest) {
       syncFromFirestoreIfCold('challans.json', []),
       syncFromFirestoreIfCold('quotations.json', []),
       syncFromFirestoreIfCold('goods_returns.json', []),
+      syncFromFirestoreIfCold('site_adjustments.json', []),
+      syncFromFirestoreIfCold('customer_sites.json', []),
     ]);
 
     const session = getAuthenticatedSession(req);
@@ -464,6 +469,17 @@ export async function DELETE(req: NextRequest) {
   }
 
   try {
+    await Promise.all([
+      syncFromFirestoreIfCold('manual_ledger_entries.json', []),
+      syncFromFirestoreIfCold('payments.json', []),
+      syncFromFirestoreIfCold('customers.json', []),
+      syncFromFirestoreIfCold('challans.json', []),
+      syncFromFirestoreIfCold('quotations.json', []),
+      syncFromFirestoreIfCold('goods_returns.json', []),
+      syncFromFirestoreIfCold('site_adjustments.json', []),
+      syncFromFirestoreIfCold('customer_sites.json', []),
+    ]);
+
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id') || searchParams.get('entryId');
     const sourceType = searchParams.get('sourceType');
@@ -471,6 +487,7 @@ export async function DELETE(req: NextRequest) {
     const paymentId = searchParams.get('paymentId');
     const returnId = searchParams.get('returnId');
     const manualId = searchParams.get('manualId');
+    const reference = searchParams.get('reference');
 
     // Also parse JSON body if sent via body
     let bodyData: any = {};
@@ -479,12 +496,25 @@ export async function DELETE(req: NextRequest) {
     }
 
     const customerId = searchParams.get('customer_id') || bodyData.customer_id;
-    const isClearAll = searchParams.get('clear_all') === 'true' || searchParams.get('all') === 'true' || bodyData.clear_all === true || bodyData.action === 'clear_all';
+    const isClearAllParties =
+      searchParams.get('clear_all_parties') === 'true' ||
+      bodyData.clear_all_parties === true ||
+      bodyData.action === 'clear_all_parties';
+    const isClearAll =
+      searchParams.get('clear_all') === 'true' ||
+      searchParams.get('all') === 'true' ||
+      bodyData.clear_all === true ||
+      bodyData.action === 'clear_all';
 
-    // Wipe / Delete entire ledger for customer
+    // Reset ALL customers ledgers to 0.00
+    if (isClearAllParties || (isClearAll && (!customerId || customerId === 'all'))) {
+      const clearAllRes = await clearAllLedgersAsync(operatorName);
+      return NextResponse.json({ ...clearAllRes });
+    }
+
+    // Wipe / Delete entire ledger for a single customer
     if (isClearAll && customerId) {
-      const { clearCustomerLedger } = await import('@/lib/server-accounting');
-      const clearRes = clearCustomerLedger(customerId, operatorName);
+      const clearRes = await clearCustomerLedgerAsync(customerId, operatorName);
       return NextResponse.json({ ...clearRes });
     }
 
@@ -494,16 +524,16 @@ export async function DELETE(req: NextRequest) {
     const targetPaymentId = paymentId || bodyData.paymentId;
     const targetReturnId = returnId || bodyData.returnId;
     const targetManualId = manualId || bodyData.manualId;
+    const targetReference = reference || bodyData.reference;
 
-    if (!targetId && !targetChallanId && !targetPaymentId && !targetReturnId && !targetManualId) {
+    if (!targetId && !targetChallanId && !targetPaymentId && !targetReturnId && !targetManualId && !targetReference) {
       return NextResponse.json(
-        { success: false, error: 'Entry identifier (id, challanId, paymentId, or manualId) is required' },
+        { success: false, error: 'Entry identifier (id, challanId, paymentId, manualId, or reference) is required' },
         { status: 400 }
       );
     }
 
-    const userLabel = operatorName;
-    const res = deleteLedgerEntry(
+    const res = await deleteLedgerEntryAsync(
       {
         entryId: targetId,
         sourceType: targetSourceType,
@@ -511,8 +541,9 @@ export async function DELETE(req: NextRequest) {
         paymentId: targetPaymentId,
         returnId: targetReturnId,
         manualId: targetManualId,
+        reference: targetReference,
       },
-      userLabel
+      operatorName
     );
 
     const delTarget = targetManualId || targetId;

@@ -13,7 +13,9 @@
 import fs from 'fs';
 import path from 'path';
 import { cleanTallyParticulars } from './utils';
-import { safeReadDataFile, safeWriteDataFile } from './server-storage';
+import { safeReadDataFile, safeWriteDataFile, safeWriteDataFileAsync } from './server-storage';
+import { deleteDocFromFirestoreRest } from './server-firestore';
+import { deleteDocFromSupabase } from './server-supabase';
 import {
   Customer,
   CustomerSite,
@@ -883,12 +885,20 @@ export function updateManualLedgerEntry(
   return entries[idx];
 }
 
-export function deleteManualLedgerEntry(id: string): boolean {
+export function deleteManualLedgerEntry(id: string, reference?: string): boolean {
   const entries = getManualLedgerEntries();
-  const idx = entries.findIndex((e) => e.id === id);
-  if (idx < 0) return false;
-  entries.splice(idx, 1);
-  saveManualLedgerEntries(entries);
+  const target = (id || '').trim().toLowerCase();
+  const refTarget = (reference || '').trim().toLowerCase();
+  const remaining = entries.filter((e) => {
+    const eId = (e.id || '').trim().toLowerCase();
+    const eCh = (e.challan_id || '').trim().toLowerCase();
+    const eVch = (e.voucher_no || '').trim().toLowerCase();
+    if (target && (eId === target || eCh === target || `entry_ch_${eCh}` === target)) return false;
+    if (refTarget && eVch && eVch === refTarget) return false;
+    return true;
+  });
+  if (remaining.length === entries.length) return false;
+  saveManualLedgerEntries(remaining);
   return true;
 }
 
@@ -910,12 +920,20 @@ export function addPayment(payment: PaymentRecord): PaymentRecord {
   return payment;
 }
 
-export function deletePayment(id: string): boolean {
+export function deletePayment(id: string, reference?: string): boolean {
   const payments = getPayments();
-  const idx = payments.findIndex((p) => p.id === id);
-  if (idx < 0) return false;
-  payments.splice(idx, 1);
-  savePayments(payments);
+  const target = (id || '').trim().toLowerCase();
+  const refTarget = (reference || '').trim().toLowerCase();
+  const remaining = payments.filter((p) => {
+    const pId = (p.id || '').trim().toLowerCase();
+    const pRec = (p.receipt_number || '').trim().toLowerCase();
+    const pRef = (p.reference_no || '').trim().toLowerCase();
+    if (target && pId === target) return false;
+    if (refTarget && ((pRec && pRec === refTarget) || (pRef && pRef === refTarget))) return false;
+    return true;
+  });
+  if (remaining.length === payments.length) return false;
+  savePayments(remaining);
   return true;
 }
 
@@ -1024,12 +1042,19 @@ export function addSiteAdjustment(adj: SiteAdjustment): SiteAdjustment {
   return adj;
 }
 
-export function deleteSiteAdjustment(id: string): boolean {
+export function deleteSiteAdjustment(id: string, reference?: string): boolean {
   const list = getSiteAdjustments();
-  const idx = list.findIndex((a) => a.id === id);
-  if (idx < 0) return false;
-  list.splice(idx, 1);
-  saveSiteAdjustments(list);
+  const target = (id || '').trim().toLowerCase();
+  const refTarget = (reference || '').trim().toLowerCase();
+  const remaining = list.filter((a) => {
+    const aId = (a.id || '').trim().toLowerCase();
+    const aNum = (a.adjustment_number || '').trim().toLowerCase();
+    if (target && (aId === target || aNum === target)) return false;
+    if (refTarget && aNum && aNum === refTarget) return false;
+    return true;
+  });
+  if (remaining.length === list.length) return false;
+  saveSiteAdjustments(remaining);
   return true;
 }
 
@@ -1160,19 +1185,34 @@ export function deleteChallanRecord(challanId: string, user: string): boolean {
   const challans = getAllChallans();
   const lower = challanId.trim().toLowerCase();
   const stripped = lower.replace(/^entry_ch_/, '');
-  const idx = challans.findIndex(
-    (c) =>
-      c.id === challanId ||
-      c.id.toLowerCase() === lower ||
-      c.id.toLowerCase() === stripped ||
-      (c.challan_number && c.challan_number.trim().toLowerCase() === lower) ||
-      (c.challan_number && c.challan_number.trim().toLowerCase() === stripped)
-  );
-  if (idx < 0) return false;
+  const now = new Date().toISOString();
+  let matchedAny = false;
 
-  challans[idx].is_deleted = true;
-  challans[idx].status = 'void';
-  challans[idx].updated_at = new Date().toISOString();
+  challans.forEach((c, i) => {
+    const cId = (c.id || '').trim().toLowerCase();
+    const cNum = (c.challan_number || '').trim().toLowerCase();
+    const cRef = (c.reference_number || '').trim().toLowerCase();
+    if (
+      c.id === challanId ||
+      cId === lower ||
+      cId === stripped ||
+      (cNum && (cNum === lower || cNum === stripped)) ||
+      (cRef && (cRef === lower || cRef === stripped))
+    ) {
+      challans[i] = {
+        ...c,
+        is_deleted: true,
+        is_cleared: true,
+        cleared_at: now,
+        status: 'void',
+        updated_at: now,
+      };
+      matchedAny = true;
+    }
+  });
+
+  if (!matchedAny) return false;
+
   saveAllChallans(challans);
   return true;
 }
@@ -1185,15 +1225,43 @@ export function deleteLedgerEntry(
     paymentId?: string;
     returnId?: string;
     manualId?: string;
+    reference?: string;
   },
   user: string
 ): { success: boolean; deletedType?: string } {
-  const { entryId, sourceType, challanId, paymentId, returnId, manualId } = options;
+  const { entryId, sourceType, challanId, paymentId, returnId, manualId, reference } = options;
+
+  // Handle Advance Payment credit entry tied to a Challan or Quotation
+  if (entryId && entryId.startsWith('adv_ch_')) {
+    const chId = entryId.replace(/^adv_ch_/, '').trim();
+    const challans = getAllChallans();
+    const idx = challans.findIndex((c) => c.id === chId || c.challan_number === chId);
+    if (idx >= 0) {
+      challans[idx] = { ...challans[idx], advance_payment: 0, updated_at: new Date().toISOString() };
+      saveAllChallans(challans);
+      return { success: true, deletedType: 'advance_payment' };
+    }
+  }
+  if (entryId && entryId.startsWith('adv_qt_')) {
+    const qtId = entryId.replace(/^adv_qt_/, '').trim();
+    const quotes = getAllQuotations();
+    const idx = quotes.findIndex((q) => q.id === qtId || q.quotation_number === qtId);
+    if (idx >= 0) {
+      quotes[idx] = { ...quotes[idx], advance_payment: 0, updated_at: new Date().toISOString() };
+      saveQuotations(quotes);
+      return { success: true, deletedType: 'advance_payment' };
+    }
+  }
+
+  // Extract synthetic reference if entryId looks like "led_0_SH/11/001"
+  const syntheticRef =
+    reference ||
+    (entryId && /^led_\d+_(.+)$/.test(entryId) ? entryId.replace(/^led_\d+_/, '').trim() : undefined);
 
   // 1. Manual Ledger Entry
   if (sourceType === 'manual' || manualId || (entryId && entryId.startsWith('mle_'))) {
     const idToDelete = manualId || entryId!;
-    const ok = deleteManualLedgerEntry(idToDelete);
+    const ok = deleteManualLedgerEntry(idToDelete, syntheticRef);
     if (ok) {
       recordAuditLog({
         entity_type: 'site_adjustment',
@@ -1210,7 +1278,7 @@ export function deleteLedgerEntry(
   // 2. Payment Entry
   if (sourceType === 'payment' || paymentId) {
     const idToDelete = paymentId || entryId!;
-    const ok = deletePayment(idToDelete);
+    const ok = deletePayment(idToDelete, syntheticRef);
     if (ok) {
       recordAuditLog({
         entity_type: 'payment',
@@ -1241,9 +1309,10 @@ export function deleteLedgerEntry(
     }
   }
 
-  // 4. Challan Entry
-  if (sourceType === 'challan' || challanId) {
-    const idToDelete = challanId || entryId!;
+  // 4. Challan Entry (also remove any linked manual override so it doesn't ghost back)
+  if (sourceType === 'challan' || challanId || (entryId && entryId.startsWith('entry_ch_'))) {
+    const idToDelete = challanId || entryId!.replace(/^entry_ch_/, '');
+    deleteManualLedgerEntry(idToDelete, syntheticRef);
     const ok = deleteChallanRecord(idToDelete, user);
     if (ok) {
       recordAuditLog({
@@ -1261,7 +1330,7 @@ export function deleteLedgerEntry(
   // 5. Site Adjustment Entry
   if (sourceType === 'site_adjustment') {
     const idToDelete = entryId!;
-    const ok = deleteSiteAdjustment(idToDelete);
+    const ok = deleteSiteAdjustment(idToDelete, syntheticRef);
     if (ok) {
       recordAuditLog({
         entity_type: 'site_adjustment',
@@ -1276,15 +1345,75 @@ export function deleteLedgerEntry(
   }
 
   // Fallback search across all entities if not explicitly tagged
-  if (entryId) {
-    if (deleteManualLedgerEntry(entryId)) return { success: true, deletedType: 'manual' };
-    if (deletePayment(entryId)) return { success: true, deletedType: 'payment' };
-    if (deleteGoodsReturn(entryId)) return { success: true, deletedType: 'goods_return' };
-    if (deleteSiteAdjustment(entryId)) return { success: true, deletedType: 'site_adjustment' };
-    if (deleteChallanRecord(entryId, user)) return { success: true, deletedType: 'challan' };
+  if (entryId || syntheticRef) {
+    const target = entryId || syntheticRef || '';
+    if (deleteManualLedgerEntry(target, syntheticRef)) return { success: true, deletedType: 'manual' };
+    if (deletePayment(target, syntheticRef)) return { success: true, deletedType: 'payment' };
+    if (deleteGoodsReturn(target)) return { success: true, deletedType: 'goods_return' };
+    if (deleteSiteAdjustment(target, syntheticRef)) return { success: true, deletedType: 'site_adjustment' };
+    if (deleteChallanRecord(target, user)) return { success: true, deletedType: 'challan' };
   }
 
   return { success: false };
+}
+
+export async function deleteLedgerEntryAsync(
+  options: {
+    entryId?: string;
+    sourceType?: string;
+    challanId?: string;
+    paymentId?: string;
+    returnId?: string;
+    manualId?: string;
+    reference?: string;
+  },
+  user: string
+): Promise<{ success: boolean; deletedType?: string }> {
+  const res = deleteLedgerEntry(options, user);
+  if (!res.success) return res;
+
+  const { entryId, challanId, paymentId, returnId, manualId } = options;
+  const saves: Promise<any>[] = [];
+
+  if (res.deletedType === 'manual') {
+    saves.push(safeWriteDataFileAsync('manual_ledger_entries.json', getManualLedgerEntries()));
+    const delId = String(manualId || entryId || '').trim().toLowerCase();
+    if (delId) {
+      saves.push(deleteDocFromFirestoreRest('manual_ledger_entries', delId).catch(() => false));
+      saves.push(deleteDocFromSupabase('manual_ledger_entries', delId).catch(() => false));
+    }
+  } else if (res.deletedType === 'payment') {
+    saves.push(safeWriteDataFileAsync('payments.json', getPayments()));
+    const delId = String(paymentId || entryId || '').trim().toLowerCase();
+    if (delId) {
+      saves.push(deleteDocFromFirestoreRest('payments', delId).catch(() => false));
+      saves.push(deleteDocFromSupabase('payments', delId).catch(() => false));
+    }
+  } else if (res.deletedType === 'goods_return') {
+    saves.push(safeWriteDataFileAsync('goods_returns.json', getGoodsReturns()));
+    saves.push(safeWriteDataFileAsync('manual_ledger_entries.json', getManualLedgerEntries()));
+    const delId = String(returnId || entryId || '').trim().toLowerCase();
+    if (delId) {
+      saves.push(deleteDocFromFirestoreRest('goods_returns', delId).catch(() => false));
+      saves.push(deleteDocFromSupabase('goods_returns', delId).catch(() => false));
+    }
+  } else if (res.deletedType === 'site_adjustment') {
+    saves.push(safeWriteDataFileAsync('site_adjustments.json', getSiteAdjustments()));
+  } else if (res.deletedType === 'advance_payment') {
+    saves.push(safeWriteDataFileAsync('challans.json', getAllChallans()));
+    saves.push(safeWriteDataFileAsync('quotations.json', getAllQuotations()));
+  } else if (res.deletedType === 'challan') {
+    saves.push(safeWriteDataFileAsync('challans.json', getAllChallans()));
+    saves.push(safeWriteDataFileAsync('manual_ledger_entries.json', getManualLedgerEntries()));
+    const rawChId = challanId || (entryId ? entryId.replace(/^entry_ch_/, '') : '');
+    if (rawChId) {
+      saves.push(deleteDocFromFirestoreRest('challans', rawChId).catch(() => false));
+      saves.push(deleteDocFromSupabase('challans', rawChId).catch(() => false));
+    }
+  }
+
+  await Promise.all(saves);
+  return res;
 }
 
 const RETENTION_MS = 45 * 24 * 60 * 60 * 1000; // 45 days
@@ -1395,11 +1524,11 @@ export function clearCustomerLedger(
   const retentionExpiresAt = new Date(Date.now() + RETENTION_MS).toISOString();
   let clearedCount = 0;
 
-  // 1. Mark manual ledger entries as cleared with 45-day retention (DO NOT delete immediately)
+  // 1. Mark manual ledger entries as cleared with 45-day retention
   const allManual = getManualLedgerEntries();
   let manualChanged = false;
   allManual.forEach((m) => {
-    if (isMatchThisCust(m.customer_id) && !m.cleared_at) {
+    if (isMatchThisCust(m.customer_id, m.customer_name) && !m.cleared_at) {
       m.cleared_at = nowIso;
       m.retention_expires_at = retentionExpiresAt;
       m.is_cleared = true;
@@ -1411,7 +1540,7 @@ export function clearCustomerLedger(
     saveManualLedgerEntries(allManual);
   }
 
-  // 2. Mark payments as cleared with 45-day retention (DO NOT delete immediately)
+  // 2. Mark payments as cleared
   const allPayments = getPayments();
   let paymentsChanged = false;
   allPayments.forEach((p: PaymentRecord) => {
@@ -1427,7 +1556,7 @@ export function clearCustomerLedger(
     savePayments(allPayments);
   }
 
-  // 3. Mark customer challans as cleared with 45-day retention (DO NOT delete immediately)
+  // 3. Mark customer challans as cleared (excluded from ledger calculations)
   const allChallans = getAllChallans();
   let challanChanged = false;
   allChallans.forEach((c) => {
@@ -1444,6 +1573,91 @@ export function clearCustomerLedger(
     saveAllChallans(allChallans);
   }
 
+  // 4. Mark customer quotations as cleared so advance payments do not reappear in ledger
+  const allQuotations = getAllQuotations();
+  let quotesChanged = false;
+  allQuotations.forEach((q: any) => {
+    if (isMatchThisCust(q.customer_id, q.customer_name) && !q.cleared_at && !q.is_deleted) {
+      q.cleared_at = nowIso;
+      q.retention_expires_at = retentionExpiresAt;
+      q.is_cleared = true;
+      quotesChanged = true;
+      clearedCount++;
+    }
+  });
+  if (quotesChanged) {
+    saveQuotations(allQuotations);
+  }
+
+  // 5. Mark goods returns & site adjustments as cleared
+  const allReturns = getGoodsReturns();
+  let returnsChanged = false;
+  allReturns.forEach((gr: any) => {
+    if (isMatchThisCust(gr.customer_id, gr.customer_name) && !gr.cleared_at) {
+      gr.cleared_at = nowIso;
+      gr.retention_expires_at = retentionExpiresAt;
+      gr.is_cleared = true;
+      returnsChanged = true;
+      clearedCount++;
+    }
+  });
+  if (returnsChanged) {
+    saveGoodsReturns(allReturns);
+  }
+
+  const allAdjustments = getSiteAdjustments();
+  let adjChanged = false;
+  allAdjustments.forEach((adj: any) => {
+    if (isMatchThisCust(adj.customer_id, adj.customer_name) && !adj.cleared_at) {
+      adj.cleared_at = nowIso;
+      adj.retention_expires_at = retentionExpiresAt;
+      adj.is_cleared = true;
+      adjChanged = true;
+      clearedCount++;
+    }
+  });
+  if (adjChanged) {
+    saveSiteAdjustments(allAdjustments);
+  }
+
+  // 6. Reset customer opening balance & site balances to zero
+  let customersChanged = false;
+  allCusts.forEach((c) => {
+    if (isMatchThisCust(c.id, c.name || c.business_name)) {
+      if ((Number(c.opening_balance) || 0) !== 0) {
+        c.opening_balance = 0;
+        c.updated_at = nowIso;
+        customersChanged = true;
+      }
+    }
+  });
+  if (customersChanged) {
+    saveCustomers(allCusts);
+  }
+
+  const allSites = getCustomerSites();
+  let sitesChanged = false;
+  allSites.forEach((s) => {
+    if (isMatchThisCust(s.customer_id, undefined)) {
+      if (
+        (Number(s.opening_balance) || 0) !== 0 ||
+        (Number(s.credit_adjustment) || 0) !== 0 ||
+        (Number(s.debit_adjustment) || 0) !== 0 ||
+        (Number(s.current_balance) || 0) !== 0
+      ) {
+        s.opening_balance = 0;
+        s.credit_adjustment = 0;
+        s.debit_adjustment = 0;
+        s.current_balance = 0;
+        s.updated_at = nowIso;
+        sitesChanged = true;
+      }
+    }
+  });
+  if (sitesChanged) {
+    saveCustomerSites(allSites);
+  }
+
   recordAuditLog({
     entity_type: 'site_adjustment',
     entity_id: customerId,
@@ -1452,6 +1666,141 @@ export function clearCustomerLedger(
     action: 'CLEAR_CUSTOMER_LEDGER_45_DAY_RETENTION',
     reason: `Cleared ledger for customer: ${customerId}. Retained for 45 days until ${retentionExpiresAt}`,
   });
+
+  return { success: true, clearedCount, retentionExpiresAt };
+}
+
+export async function clearCustomerLedgerAsync(
+  customerId: string,
+  user: string
+): Promise<{ success: boolean; clearedCount: number; retentionExpiresAt: string }> {
+  const res = clearCustomerLedger(customerId, user);
+  await Promise.all([
+    safeWriteDataFileAsync('manual_ledger_entries.json', getManualLedgerEntries()),
+    safeWriteDataFileAsync('payments.json', getPayments()),
+    safeWriteDataFileAsync('challans.json', getAllChallans()),
+    safeWriteDataFileAsync('quotations.json', getAllQuotations()),
+    safeWriteDataFileAsync('goods_returns.json', getGoodsReturns()),
+    safeWriteDataFileAsync('site_adjustments.json', getSiteAdjustments()),
+    safeWriteDataFileAsync('customers.json', getAllCustomers()),
+    safeWriteDataFileAsync('customer_sites.json', getCustomerSites()),
+  ]);
+  return res;
+}
+
+/**
+ * Reset ALL customer ledgers across the entire system to ₹0.00 (Make it zero-zero)
+ */
+export async function clearAllLedgersAsync(
+  user: string
+): Promise<{ success: boolean; clearedCount: number; retentionExpiresAt: string }> {
+  const nowIso = new Date().toISOString();
+  const retentionExpiresAt = new Date(Date.now() + RETENTION_MS).toISOString();
+  let clearedCount = 0;
+
+  const allManual = getManualLedgerEntries();
+  allManual.forEach((m) => {
+    if (!m.cleared_at) {
+      m.cleared_at = nowIso;
+      m.retention_expires_at = retentionExpiresAt;
+      m.is_cleared = true;
+      clearedCount++;
+    }
+  });
+  saveManualLedgerEntries(allManual);
+
+  const allPayments = getPayments();
+  allPayments.forEach((p: PaymentRecord) => {
+    if (!p.cleared_at) {
+      p.cleared_at = nowIso;
+      p.retention_expires_at = retentionExpiresAt;
+      p.is_cleared = true;
+      clearedCount++;
+    }
+  });
+  savePayments(allPayments);
+
+  const allChallans = getAllChallans();
+  allChallans.forEach((c) => {
+    if (!c.cleared_at && !c.is_deleted) {
+      c.cleared_at = nowIso;
+      c.retention_expires_at = retentionExpiresAt;
+      c.is_cleared = true;
+      c.updated_at = nowIso;
+      clearedCount++;
+    }
+  });
+  saveAllChallans(allChallans);
+
+  const allQuotations = getAllQuotations();
+  allQuotations.forEach((q: any) => {
+    if (!q.cleared_at && !q.is_deleted) {
+      q.cleared_at = nowIso;
+      q.retention_expires_at = retentionExpiresAt;
+      q.is_cleared = true;
+      clearedCount++;
+    }
+  });
+  saveQuotations(allQuotations);
+
+  const allReturns = getGoodsReturns();
+  allReturns.forEach((gr: any) => {
+    if (!gr.cleared_at) {
+      gr.cleared_at = nowIso;
+      gr.retention_expires_at = retentionExpiresAt;
+      gr.is_cleared = true;
+      clearedCount++;
+    }
+  });
+  saveGoodsReturns(allReturns);
+
+  const allAdjustments = getSiteAdjustments();
+  allAdjustments.forEach((adj: any) => {
+    if (!adj.cleared_at) {
+      adj.cleared_at = nowIso;
+      adj.retention_expires_at = retentionExpiresAt;
+      adj.is_cleared = true;
+      clearedCount++;
+    }
+  });
+  saveSiteAdjustments(allAdjustments);
+
+  const allCusts = getAllCustomers();
+  allCusts.forEach((c) => {
+    c.opening_balance = 0;
+    c.updated_at = nowIso;
+  });
+  saveCustomers(allCusts);
+
+  const allSites = getCustomerSites();
+  allSites.forEach((s) => {
+    s.opening_balance = 0;
+    s.credit_adjustment = 0;
+    s.debit_adjustment = 0;
+    s.current_balance = 0;
+    s.updated_at = nowIso;
+  });
+  saveCustomerSites(allSites);
+
+  recordAuditLog({
+    entity_type: 'site_adjustment',
+    entity_id: 'ALL_PARTIES',
+    user_id: user,
+    user_name: user,
+    action: 'CLEAR_ALL_LEDGERS_ZERO_RESET',
+    reason: `Cleared all customer ledgers and reset all balances to ₹0.00 (${clearedCount} records settled)`,
+  });
+
+  await Promise.all([
+    safeWriteDataFileAsync('manual_ledger_entries.json', allManual),
+    safeWriteDataFileAsync('payments.json', allPayments),
+    safeWriteDataFileAsync('challans.json', allChallans),
+    safeWriteDataFileAsync('quotations.json', allQuotations),
+    safeWriteDataFileAsync('goods_returns.json', allReturns),
+    safeWriteDataFileAsync('site_adjustments.json', allAdjustments),
+    safeWriteDataFileAsync('customers.json', allCusts),
+    safeWriteDataFileAsync('customer_sites.json', allSites),
+  ]);
 
   return { success: true, clearedCount, retentionExpiresAt };
 }
@@ -1638,6 +1987,7 @@ export function computeCustomerLedger(
   // Pre-calculate payments & challan advance payments by challan id & number for instant lookup
   const paymentsByChallan = new Map<string, number>();
   payments.forEach((p) => {
+    if ((p as any).is_cleared || (p as any).cleared_at || (p as any).is_deleted) return;
     if (p.challan_id) {
       paymentsByChallan.set(p.challan_id, (paymentsByChallan.get(p.challan_id) || 0) + (Number(p.amount) || 0));
     }
@@ -1647,7 +1997,7 @@ export function computeCustomerLedger(
     }
   });
   challans.forEach((c) => {
-    if (c.is_deleted || c.status === 'cancelled' || c.status === 'void') return;
+    if (c.is_deleted || (c as any).is_cleared || (c as any).cleared_at || c.status === 'cancelled' || c.status === 'void') return;
     const adv = Number(c.advance_payment) || 0;
     if (adv > 0) {
       if (c.id) paymentsByChallan.set(c.id, (paymentsByChallan.get(c.id) || 0) + adv);
@@ -1663,6 +2013,7 @@ export function computeCustomerLedger(
 
   // 1. Manual Ledger Entries (processed first so manual overrides & admin edits take precedence)
   manualEntries.forEach((mle) => {
+    if ((mle as any).is_cleared || (mle as any).cleared_at || (mle as any).is_deleted) return;
     if (!isMatchCust(mle.customer_id, mle.customer_name || mle.customer_id)) {
       return;
     }
@@ -1732,10 +2083,10 @@ export function computeCustomerLedger(
 
   // 2. Challans / Invoices -> DEBIT (Sales GST) - auto-fetched immediately upon creation
   challans.forEach((c) => {
+    if (c.is_deleted || (c as any).is_cleared || (c as any).cleared_at || c.status === 'cancelled' || c.status === 'void') return;
     if (!isMatchCust(c.customer_id, c.customer_name)) {
       return;
     }
-    if (c.is_deleted || c.status === 'cancelled' || c.status === 'void') return;
 
     // Delivery & Admin Approval Gate:
     // Only challans approved by Admin (confirming delivered) enter the party ledger.
@@ -1813,6 +2164,7 @@ export function computeCustomerLedger(
 
   // 3. Payments Received -> CREDIT (Receipt)
   payments.forEach((p) => {
+    if ((p as any).is_cleared || (p as any).cleared_at || (p as any).is_deleted) return;
     if (!isMatchCust(p.customer_id, p.customer_name)) {
       return;
     }
@@ -1875,8 +2227,8 @@ export function computeCustomerLedger(
   // 3B. Advance Payments recorded on Challans & Quotations -> CREDIT (Green Advance Payment)
   const challanAdvanceByQuotationId = new Set<string>();
   challans.forEach((c) => {
+    if (c.is_deleted || (c as any).is_cleared || (c as any).cleared_at || c.status === 'cancelled' || c.status === 'void') return;
     if (!isMatchCust(c.customer_id, c.customer_name)) return;
-    if (c.is_deleted || c.status === 'cancelled' || c.status === 'void') return;
     if (options?.siteId && c.site_id && c.site_id !== options.siteId) return;
     if (options?.siteName && c.site_name && c.site_name.toLowerCase() !== options.siteName.toLowerCase()) return;
 
@@ -1907,6 +2259,7 @@ export function computeCustomerLedger(
 
   const quotationsList = getAllQuotations();
   quotationsList.forEach((q) => {
+    if ((q as any).is_cleared || (q as any).cleared_at || (q as any).is_deleted) return;
     if (!isMatchCust(q.customer_id, q.customer_name)) return;
     if (options?.siteId && q.site_id && q.site_id !== options.siteId) return;
     if (options?.siteName && q.site_name && q.site_name.toLowerCase() !== options.siteName.toLowerCase()) return;
@@ -1945,6 +2298,7 @@ export function computeCustomerLedger(
 
   // 4. Goods Returns -> CREDIT
   goodsReturns.forEach((gr) => {
+    if ((gr as any).is_cleared || (gr as any).cleared_at || (gr as any).is_deleted) return;
     if (!isMatchCust(gr.customer_id, gr.customer_name)) {
       return;
     }
@@ -1984,6 +2338,7 @@ export function computeCustomerLedger(
 
   // 5. Site-wise Plus (+) -> DEBIT, Minus (-) -> CREDIT
   siteAdjustments.forEach((adj) => {
+    if ((adj as any).is_cleared || (adj as any).cleared_at || (adj as any).is_deleted) return;
     if (!isMatchCust(adj.customer_id, adj.customer_name)) {
       return;
     }

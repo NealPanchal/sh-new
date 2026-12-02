@@ -10,7 +10,7 @@ import {
   saveChallanToFirestoreRest,
   deleteChallanFromFirestoreRest,
 } from '@/lib/server-firestore';
-import { safeReadDataFile, safeWriteDataFile } from '@/lib/server-storage';
+import { safeReadDataFile, safeWriteDataFile, safeWriteDataFileAsync } from '@/lib/server-storage';
 import {
   recordAuditLog,
   hasActiveCreditException,
@@ -154,6 +154,250 @@ function writeDb(challans: any[]): void {
   safeWriteDataFile('challans.json', challans);
 }
 
+// Per-instance async mutex to serialize concurrent challan creation across simultaneous staff requests
+let challanWriteQueue: Promise<any> = Promise.resolve();
+function withChallanWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = challanWriteQueue.then(fn, fn);
+  challanWriteQueue = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+function isValidChallanEntry(c: any): boolean {
+  return Boolean(
+    c &&
+    c.id &&
+    c.id !== 'all_challans' &&
+    !String(c.id).startsWith('all_') &&
+    !String(c.id).startsWith('seq_') &&
+    (c.challan_number || c.customer_name)
+  );
+}
+
+async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<any[]> {
+  const localChallans = readDb();
+  const map = new Map<string, any>();
+
+  for (const c of localChallans) {
+    if (!isValidChallanEntry(c)) continue;
+    if (includeDeleted || !c.is_deleted) {
+      map.set(c.id, c);
+    }
+  }
+
+  try {
+    const remote = await fetchAllChallansFromFirestore();
+    for (const rc of remote) {
+      if (!isValidChallanEntry(rc)) continue;
+      if (includeDeleted || !rc.is_deleted) {
+        const existing = map.get(rc.id);
+        if (!existing) {
+          map.set(rc.id, rc);
+        } else {
+          const tLocal = new Date(existing.updated_at || existing.created_at || 0).getTime();
+          const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
+          if (tRemote >= tLocal) {
+            map.set(rc.id, rc);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('mergeLocalAndRemoteChallans remote note:', err);
+  }
+
+  return Array.from(map.values());
+}
+
+function parseMonthlyChallanParts(challanNumber?: string | null, fallbackDate?: string | null) {
+  const raw = (challanNumber || '').trim();
+  const match = raw.match(/^(.*?\/)(\d{2})\/(\d+)$/);
+  if (match) {
+    return {
+      prefix: match[1],
+      monthStr: match[2],
+      seq: parseInt(match[3], 10) || 0,
+      padLen: Math.max(3, match[3].length),
+    };
+  }
+  const d = fallbackDate ? new Date(fallbackDate) : new Date();
+  const monthStr = String(!isNaN(d.getTime()) ? d.getMonth() + 1 : new Date().getMonth() + 1).padStart(2, '0');
+  return { prefix: 'SH/', monthStr, seq: 0, padLen: 3 };
+}
+
+function computeNextUniqueChallanNumber(
+  existingChallans: any[],
+  targetPrefix = 'SH/',
+  targetDate?: string | null,
+  startFromSeq?: number
+): string {
+  const d = targetDate ? new Date(targetDate) : new Date();
+  const monthStr = String(!isNaN(d.getTime()) ? d.getMonth() + 1 : new Date().getMonth() + 1).padStart(2, '0');
+  const cleanPrefix = targetPrefix.endsWith('/') ? targetPrefix : `${targetPrefix}/`;
+  const escaped = cleanPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const monthPattern = new RegExp(`^${escaped}${monthStr}\\/(\\d+)$`, 'i');
+
+  const usedNumbers = new Set<string>();
+  let maxSeq = 0;
+
+  for (const c of existingChallans) {
+    if (!c || c.is_deleted || c.status === 'void' || !c.challan_number) continue;
+    const norm = c.challan_number.trim().toLowerCase();
+    usedNumbers.add(norm);
+    const m = c.challan_number.trim().match(monthPattern);
+    if (m && m[1]) {
+      const n = parseInt(m[1], 10);
+      if (!isNaN(n) && n > maxSeq) maxSeq = n;
+    }
+  }
+
+  let nextSeq = startFromSeq && startFromSeq > 0 ? startFromSeq : maxSeq + 1;
+  while (usedNumbers.has(`${cleanPrefix}${monthStr}/${String(nextSeq).padStart(3, '0')}`.toLowerCase())) {
+    nextSeq++;
+  }
+  return `${cleanPrefix}${monthStr}/${String(nextSeq).padStart(3, '0')}`;
+}
+
+function computeNextUniquePINumber(existingChallans: any[], fallbackDate?: string | null): string {
+  const d = fallbackDate ? new Date(fallbackDate) : new Date();
+  const validD = !isNaN(d.getTime()) ? d : new Date();
+  const month = validD.getMonth() + 1;
+  const year = validD.getFullYear();
+  const startYr = month >= 4 ? year : year - 1;
+  const endYr = String((startYr + 1) % 100).padStart(2, '0');
+  const fy = `${startYr}-${endYr}`;
+  const prefix = 'PI';
+
+  const usedPIs = new Set<string>();
+  let maxSeq = 0;
+  const fyPattern = new RegExp(`^${prefix}\\/${fy}\\/(\\d+)$`, 'i');
+
+  for (const c of existingChallans) {
+    if (!c || c.is_deleted || c.status === 'void' || !c.pi_number) continue;
+    usedPIs.add(c.pi_number.trim().toLowerCase());
+    const m = c.pi_number.trim().match(fyPattern);
+    if (m && m[1]) {
+      const n = parseInt(m[1], 10);
+      if (!isNaN(n) && n > maxSeq) maxSeq = n;
+    }
+  }
+
+  let nextSeq = maxSeq + 1;
+  while (usedPIs.has(`${prefix}/${fy}/${String(nextSeq).padStart(4, '0')}`.toLowerCase())) {
+    nextSeq++;
+  }
+  return `${prefix}/${fy}/${String(nextSeq).padStart(4, '0')}`;
+}
+
+/**
+ * Automatically detects and repairs duplicate active Challan Numbers / PI Numbers in chronological order.
+ * Keeps the earliest created challan on the original number and assigns unique sequential numbers
+ * to later duplicates (filling unused gaps or advancing after max), syncing repairs to DB & Firestore.
+ */
+async function deduplicateAndRepairChallanNumbers(challans: any[], persistRepairs = true): Promise<any[]> {
+  const activeChronological = challans
+    .filter((c) => c && !c.is_deleted && c.status !== 'void' && c.challan_number)
+    .sort((a, b) => {
+      const dA = new Date(a.challan_date || a.created_at || 0).getTime();
+      const dB = new Date(b.challan_date || b.created_at || 0).getTime();
+      if (dA !== dB) return dA - dB;
+      const cA = new Date(a.created_at || 0).getTime();
+      const cB = new Date(b.created_at || 0).getTime();
+      if (cA !== cB) return cA - cB;
+      return String(a.id).localeCompare(String(b.id));
+    });
+
+  // Pre-seed all existing unique numbers so repairs never collide with later existing numbers (e.g. 063, 064, 065)
+  const reservedChallanNumbers = new Set<string>(
+    activeChronological.map((c) => c.challan_number.trim().toLowerCase())
+  );
+  const seenChallanNumbers = new Set<string>();
+
+  const reservedPINumbers = new Set<string>(
+    activeChronological
+      .filter((c) => c.pi_number)
+      .map((c) => c.pi_number.trim().toLowerCase())
+  );
+  const seenPINumbers = new Set<string>();
+
+  const repairedDocs: any[] = [];
+  const now = new Date().toISOString();
+
+  for (const c of activeChronological) {
+    let modified = false;
+    const normCh = c.challan_number.trim().toLowerCase();
+
+    if (!seenChallanNumbers.has(normCh)) {
+      seenChallanNumbers.add(normCh);
+    } else {
+      // Duplicate challan number! Assign the next free sequential number after its base sequence
+      const parts = parseMonthlyChallanParts(c.challan_number, c.challan_date || c.created_at);
+      let candidateSeq = Math.max(1, parts.seq + 1);
+      let candidate = `${parts.prefix}${parts.monthStr}/${String(candidateSeq).padStart(parts.padLen, '0')}`;
+      while (
+        reservedChallanNumbers.has(candidate.toLowerCase()) ||
+        seenChallanNumbers.has(candidate.toLowerCase())
+      ) {
+        candidateSeq++;
+        candidate = `${parts.prefix}${parts.monthStr}/${String(candidateSeq).padStart(parts.padLen, '0')}`;
+      }
+      c.challan_number = candidate;
+      c.updated_at = now;
+      seenChallanNumbers.add(candidate.toLowerCase());
+      reservedChallanNumbers.add(candidate.toLowerCase());
+      modified = true;
+    }
+
+    if (c.pi_number) {
+      const normPi = c.pi_number.trim().toLowerCase();
+      if (!seenPINumbers.has(normPi)) {
+        seenPINumbers.add(normPi);
+      } else {
+        const m = c.pi_number.trim().match(/^(.*?\/)([^\/]+)\/(\d+)$/);
+        let candidatePi = '';
+        if (m) {
+          let piSeq = (parseInt(m[3], 10) || 0) + 1;
+          const padLen = Math.max(4, m[3].length);
+          candidatePi = `${m[1]}${m[2]}/${String(piSeq).padStart(padLen, '0')}`;
+          while (
+            reservedPINumbers.has(candidatePi.toLowerCase()) ||
+            seenPINumbers.has(candidatePi.toLowerCase())
+          ) {
+            piSeq++;
+            candidatePi = `${m[1]}${m[2]}/${String(piSeq).padStart(padLen, '0')}`;
+          }
+        } else {
+          candidatePi = computeNextUniquePINumber(activeChronological, c.challan_date || c.created_at);
+        }
+        c.pi_number = candidatePi;
+        c.updated_at = now;
+        seenPINumbers.add(candidatePi.toLowerCase());
+        reservedPINumbers.add(candidatePi.toLowerCase());
+        modified = true;
+      }
+    }
+
+    if (modified) {
+      repairedDocs.push(c);
+    }
+  }
+
+  if (repairedDocs.length > 0 && persistRepairs) {
+    try {
+      writeDb(challans);
+    } catch {}
+    try {
+      await Promise.all(repairedDocs.map((rc) => saveChallanToFirestoreRest(rc as Challan)));
+    } catch (err) {
+      console.warn('deduplicateAndRepairChallanNumbers remote sync note:', err);
+    }
+  }
+
+  return challans;
+}
+
 /**
  * GET /api/challans
  * Returns active challans or a single challan by ID for authenticated admin
@@ -217,40 +461,23 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // All challans lookup: merge local database and Cloud Firestore
-  const localChallans = readDb();
-  const map = new Map<string, any>();
+  // All challans lookup: merge local database and Cloud Firestore + repair any duplicate numbers
+  let list = await mergeLocalAndRemoteChallans(includeDeleted);
+  list = await deduplicateAndRepairChallanNumbers(list, true);
 
-  for (const c of localChallans) {
-    if (!c || !c.id || c.id === 'all_challans' || c.id.startsWith('all_') || !c.challan_number) continue;
-    if (includeDeleted || !c.is_deleted) {
-      map.set(c.id, c);
-    }
+  // Global next sequential number preview for all 10 concurrent users (must see across all staff)
+  if (searchParams.get('next_number') === 'true') {
+    const targetDate = searchParams.get('date') || undefined;
+    const prefix = searchParams.get('prefix') || 'SH/';
+    return NextResponse.json({
+      success: true,
+      next_challan_number: computeNextUniqueChallanNumber(list, prefix, targetDate),
+      next_pi_number: computeNextUniquePINumber(list, targetDate),
+    });
   }
 
-  try {
-    const remote = await fetchAllChallansFromFirestore();
-    for (const rc of remote) {
-      if (!rc || !rc.id || rc.id === 'all_challans' || rc.id.startsWith('all_') || !rc.challan_number) continue;
-      if (includeDeleted || !rc.is_deleted) {
-        const existing = map.get(rc.id);
-        if (!existing) {
-          map.set(rc.id, rc);
-        } else {
-          const tLocal = new Date(existing.updated_at || existing.created_at || 0).getTime();
-          const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
-          if (tRemote >= tLocal) {
-            map.set(rc.id, rc);
-          }
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('API GET all challans remote merge note:', err);
-  }
-
-  let list = Array.from(map.values())
-    .filter((c) => c && c.id && c.id !== 'all_challans' && !c.id.startsWith('all_') && c.challan_number)
+  list = list
+    .filter((c) => isValidChallanEntry(c) && (includeDeleted || !c.is_deleted))
     .sort((a, b) => {
       const da = new Date(b.challan_date || b.created_at || 0).getTime();
       const db = new Date(a.challan_date || a.created_at || 0).getTime();
@@ -308,6 +535,7 @@ export async function GET(req: NextRequest) {
  * Creates or updates a challan with dual-sync: local JSON database + Cloud Firestore
  */
 export async function POST(req: NextRequest) {
+  return withChallanWriteLock(async () => {
   const session = getAuthenticatedSession(req);
   const operatorName = session?.name || session?.username || 'Admin SH';
   const operatorUsername = session?.username || 'adminsh';
@@ -330,7 +558,11 @@ export async function POST(req: NextRequest) {
     }
 
     const validChallan = validationResult.data;
-    const challans = readDb();
+    // Always merge Cloud Firestore + local DB so all 10 concurrent users share exact global numbering
+    const challans = await deduplicateAndRepairChallanNumbers(
+      await mergeLocalAndRemoteChallans(true),
+      true
+    );
     const idx = challans.findIndex((c) => c.id === validChallan.id);
 
     // 1. Role-Based Permission Check: Employees CANNOT edit approved or delivered challans (Requirement 3)
@@ -430,45 +662,41 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 3. Concurrency Safety: Monthly Challan Numbering Conflict Prevention (Requirement 1)
-    let assignedChallanNumber = validChallan.challan_number;
-    if (
-      idx < 0 &&
-      challans.some((c) => c.challan_number === assignedChallanNumber && !c.is_deleted)
-    ) {
-      // Conflict detected! Auto-advance to the next unique sequence for this month
-      const match = assignedChallanNumber.match(/^(.*?\/)(\d{2})\/(\d+)$/);
-      if (match) {
-        const prefix = match[1];
-        const monthStr = match[2];
-        let maxSeq = 0;
-        const monthPattern = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${monthStr}\\/(\\d+)$`, 'i');
+    // 3. Concurrency Safety: Monthly Challan Numbering & PI Numbering Conflict Prevention
+    const now = new Date().toISOString();
+    let assignedChallanNumber = (validChallan.challan_number || '').trim();
+    let assignedPINumber = validChallan.pi_number ? validChallan.pi_number.trim() : null;
 
-        challans.forEach((c) => {
-          if (!c.is_deleted && c.challan_number) {
-            const m = c.challan_number.match(monthPattern);
-            if (m && m[1]) {
-              const n = parseInt(m[1], 10);
-              if (!isNaN(n) && n > maxSeq) maxSeq = n;
-            }
-          }
-        });
+    if (idx < 0) {
+      const activeOthers = challans.filter((c) => c.id !== validChallan.id && !c.is_deleted && c.status !== 'void');
+      const isPlaceholderOrConflict =
+        !assignedChallanNumber ||
+        assignedChallanNumber === 'SH/2026-27/0001' ||
+        activeOthers.some(
+          (c) =>
+            c.challan_number &&
+            c.challan_number.trim().toLowerCase() === assignedChallanNumber.toLowerCase()
+        );
 
-        let nextSeq = maxSeq + 1;
-        while (
-          challans.some(
-            (c) =>
-              c.challan_number === `${prefix}${monthStr}/${String(nextSeq).padStart(3, '0')}` &&
-              !c.is_deleted
-          )
-        ) {
-          nextSeq++;
-        }
-        assignedChallanNumber = `${prefix}${monthStr}/${String(nextSeq).padStart(3, '0')}`;
+      if (isPlaceholderOrConflict) {
+        const parts = parseMonthlyChallanParts(assignedChallanNumber, validChallan.challan_date || now);
+        assignedChallanNumber = computeNextUniqueChallanNumber(
+          activeOthers,
+          parts.prefix || 'SH/',
+          validChallan.challan_date || now
+        );
+      }
+
+      const isPiConflict =
+        !assignedPINumber ||
+        activeOthers.some(
+          (c) => c.pi_number && c.pi_number.trim().toLowerCase() === assignedPINumber!.toLowerCase()
+        );
+
+      if (isPiConflict) {
+        assignedPINumber = computeNextUniquePINumber(activeOthers, validChallan.challan_date || now);
       }
     }
-
-    const now = new Date().toISOString();
     const cleanItems = (validChallan.items || []).map((it, i) => {
       const codeVal = it.code || it.item_code || it.product_id || null;
       return {
@@ -552,6 +780,7 @@ export async function POST(req: NextRequest) {
     const finalRecord = {
       ...validChallan,
       challan_number: assignedChallanNumber,
+      pi_number: assignedPINumber,
       customer_id: validChallan.customer_id || '',
       customer_name: validChallan.customer_name || 'Walk-in Customer',
       customer_phone: validChallan.customer_phone || '',
@@ -570,7 +799,66 @@ export async function POST(req: NextRequest) {
       challans.push(finalRecord);
     }
 
-    // 1. Dual persistence: Local File (server/dev)
+    // 1. Dual persistence: Cloud Firestore REST API first so concurrent Lambdas see this write immediately
+    try {
+      await saveChallanToFirestoreRest(finalRecord as Challan);
+    } catch (remoteErr) {
+      console.warn('Firestore server sync note:', remoteErr);
+    }
+
+    // 2. Cross-Lambda Race Guard on New Creation:
+    // Re-check Firestore immediately after writing; if 2 Lambdas claimed the same number within ms,
+    // deterministic tie-breaker (earliest created_at, then lexicographical id) keeps winner and bumps loser.
+    if (idx < 0) {
+      try {
+        const freshRemote = await fetchAllChallansFromFirestore();
+        const conflicting = freshRemote.filter(
+          (rc) =>
+            rc &&
+            !rc.is_deleted &&
+            rc.status !== 'void' &&
+            rc.id !== finalRecord.id &&
+            rc.challan_number &&
+            rc.challan_number.trim().toLowerCase() === finalRecord.challan_number.trim().toLowerCase()
+        );
+        if (conflicting.length > 0) {
+          const allContenders = [...conflicting, finalRecord].sort((a, b) => {
+            const cA = new Date(a.created_at || 0).getTime();
+            const cB = new Date(b.created_at || 0).getTime();
+            if (cA !== cB) return cA - cB;
+            return String(a.id).localeCompare(String(b.id));
+          });
+          if (allContenders[0]?.id !== finalRecord.id) {
+            const parts = parseMonthlyChallanParts(finalRecord.challan_number, finalRecord.challan_date || now);
+            const combined = [...challans, ...freshRemote];
+            finalRecord.challan_number = computeNextUniqueChallanNumber(
+              combined,
+              parts.prefix || 'SH/',
+              finalRecord.challan_date || now
+            );
+            if (
+              finalRecord.pi_number &&
+              freshRemote.some(
+                (rc) =>
+                  rc &&
+                  !rc.is_deleted &&
+                  rc.id !== finalRecord.id &&
+                  rc.pi_number &&
+                  rc.pi_number.trim().toLowerCase() === finalRecord.pi_number!.trim().toLowerCase()
+              )
+            ) {
+              finalRecord.pi_number = computeNextUniquePINumber(combined, finalRecord.challan_date || now);
+            }
+            finalRecord.updated_at = new Date().toISOString();
+            await saveChallanToFirestoreRest(finalRecord as Challan);
+          }
+        }
+      } catch (raceErr) {
+        console.warn('Cross-lambda race check note:', raceErr);
+      }
+    }
+
+    // 3. Dual persistence: Local File (server/dev)
     try {
       writeDb(challans);
     } catch (writeErr) {
@@ -588,13 +876,6 @@ export async function POST(req: NextRequest) {
       console.warn('Accounting auto-sync note:', syncErr);
     }
 
-    // 2. Dual persistence: Cloud Firestore REST API (works everywhere, including Vercel)
-    try {
-      await saveChallanToFirestoreRest(finalRecord as Challan);
-    } catch (remoteErr) {
-      console.warn('Firestore server sync note:', remoteErr);
-    }
-
     return NextResponse.json({ success: true, challan: finalRecord });
   } catch (err: any) {
     console.error('Error saving challan:', err);
@@ -603,6 +884,7 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }
 
 /**
@@ -627,7 +909,7 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    if (operatorRole === 'employee') {
+    if (operatorRole !== 'admin') {
       return NextResponse.json(
         {
           success: false,
@@ -637,27 +919,8 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    const challans = readDb();
+    const challans = await mergeLocalAndRemoteChallans(true);
     const targetIdx = challans.findIndex((c) => c.id === id);
-
-    if (targetIdx >= 0) {
-      const existingStatus = challans[targetIdx].status;
-      const isApprovedOrDelivered =
-        challans[targetIdx].is_approved ||
-        existingStatus === 'approved' ||
-        existingStatus === 'delivered' ||
-        existingStatus === 'final';
-
-      if (isApprovedOrDelivered && operatorRole !== 'admin') {
-        return NextResponse.json(
-          {
-            success: false,
-            error: 'Permission denied. Approved or delivered challans cannot be deleted by employees.',
-          },
-          { status: 403 }
-        );
-      }
-    }
 
     let deletedItem: any = targetIdx >= 0 ? challans[targetIdx] : null;
 
@@ -674,7 +937,7 @@ export async function DELETE(req: NextRequest) {
       }
 
       try {
-        writeDb(challans);
+        await safeWriteDataFileAsync('challans.json', challans);
       } catch (err) {
         console.warn('writeDb delete note:', err);
       }

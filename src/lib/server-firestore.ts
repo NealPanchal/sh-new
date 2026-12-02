@@ -160,59 +160,86 @@ export async function fetchSingleChallanFromFirestore(id: string): Promise<Chall
 }
 
 /**
- * Fetch all active challans from Cloud Firestore REST API
+ * Fetch all active challans by merging Cloud Firestore REST API & Supabase
  */
 export async function fetchAllChallansFromFirestore(): Promise<Challan[]> {
-  // 0. Try Supabase bundle first (Instant, unlimited operations)
-  try {
-    const supaDoc = await fetchDocFromSupabase('challans', 'all_challans');
-    if (supaDoc && Array.isArray(supaDoc.list) && supaDoc.list.length > 0) {
-      const valid = supaDoc.list.filter(
-        (c: any) => c && !c.is_deleted && c.id !== 'all_challans' && !c.id.startsWith('all_') && c.challan_number
-      );
-      if (valid.length > 0) {
-        return valid as Challan[];
-      }
+  const merged = new Map<string, Challan>();
+  const isDocValid = (c: any): boolean =>
+    Boolean(
+      c &&
+      !c.is_deleted &&
+      c.id &&
+      c.id !== 'all_challans' &&
+      !String(c.id).startsWith('all_') &&
+      !String(c.id).startsWith('seq_') &&
+      c.challan_number
+    );
+
+  const mergeRecord = (c: Challan) => {
+    if (!isDocValid(c)) return;
+    const existing = merged.get(c.id);
+    if (!existing) {
+      merged.set(c.id, c);
+      return;
     }
-
-    const supaDocs = await fetchCollectionDocsFromSupabase('challans');
-    if (Array.isArray(supaDocs) && supaDocs.length > 0) {
-      const valid = supaDocs.filter(
-        (c: any) => c && !c.is_deleted && c.id !== 'all_challans' && !c.id.startsWith('all_') && c.challan_number
-      );
-      if (valid.length > 0) {
-        return valid as Challan[];
-      }
+    const tExisting = new Date(existing.updated_at || existing.created_at || 0).getTime();
+    const tIncoming = new Date(c.updated_at || c.created_at || 0).getTime();
+    if (tIncoming >= tExisting) {
+      merged.set(c.id, c);
     }
-  } catch { }
+  };
 
-  try {
-    const res = await fetch(`${BASE_FIRESTORE_URL}/challans?pageSize=300`, {
-      method: 'GET',
-      headers: { 'Content-Type': 'application/json' },
-      cache: 'no-store',
-      signal: AbortSignal.timeout(4000),
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      if (data.documents && Array.isArray(data.documents)) {
-        const list: Challan[] = [];
-        for (const doc of data.documents) {
-          const docId = doc.name ? doc.name.split('/').pop() : '';
-          if (docId === 'all_challans' || docId.startsWith('all_')) continue;
-          const parsed = firestoreDocToChallan(doc);
-          if (parsed && !parsed.is_deleted && parsed.id !== 'all_challans' && parsed.challan_number) {
-            list.push(parsed);
+  // Fetch Cloud Firestore individual documents & Supabase in parallel so neither source goes stale
+  const firestorePromise = (async () => {
+    try {
+      let pageToken = '';
+      for (let page = 0; page < 5; page++) {
+        const url = `${BASE_FIRESTORE_URL}/challans?pageSize=500${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+        const res = await fetch(url, {
+          method: 'GET',
+          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!res.ok) break;
+        const data = await res.json();
+        if (Array.isArray(data.documents)) {
+          for (const doc of data.documents) {
+            const docId = doc.name ? doc.name.split('/').pop() : '';
+            if (!docId || docId === 'all_challans' || docId.startsWith('all_') || docId.startsWith('seq_')) continue;
+            const parsed = firestoreDocToChallan(doc);
+            if (parsed) mergeRecord(parsed);
           }
         }
-        return list;
+        if (!data.nextPageToken) break;
+        pageToken = data.nextPageToken;
       }
+    } catch (err) {
+      console.warn('fetchAllChallansFromFirestore Firestore error:', err);
     }
-  } catch (err) {
-    console.warn('fetchAllChallansFromFirestore error:', err);
-  }
-  return [];
+  })();
+
+  const supabasePromise = (async () => {
+    try {
+      const [supaDoc, supaDocs] = await Promise.all([
+        fetchDocFromSupabase('challans', 'all_challans').catch(() => null),
+        fetchCollectionDocsFromSupabase('challans').catch(() => []),
+      ]);
+      if (supaDoc && Array.isArray(supaDoc.list)) {
+        for (const c of supaDoc.list) {
+          if (c) mergeRecord(c as Challan);
+        }
+      }
+      if (Array.isArray(supaDocs)) {
+        for (const c of supaDocs) {
+          if (c) mergeRecord(c as Challan);
+        }
+      }
+    } catch { }
+  })();
+
+  await Promise.all([firestorePromise, supabasePromise]);
+  return Array.from(merged.values());
 }
 
 /**

@@ -74,12 +74,27 @@ export default function DeliveryManagementPage() {
     setCurrentUser(getCurrentUser());
   }, []);
 
-  // Filter valid, non-deleted challans
+  // Filter valid, non-deleted challans (Strictly isolate to concerned employee if not admin)
   const activeChallans = useMemo(() => {
-    return (challans || []).filter(
+    if (!mounted) return [];
+    let list = (challans || []).filter(
       (c) => !c.is_deleted && c.status !== 'void'
     );
-  }, [challans, dataVersion]);
+    if (currentUser?.role === 'employee') {
+      const uName = (currentUser.name || '').toLowerCase().trim();
+      const uUser = (currentUser.username || '').toLowerCase().trim();
+      list = list.filter((c) => {
+        const prep = (c.prepared_by || '').toLowerCase().trim();
+        const cr = (c.created_by || '').toLowerCase().trim();
+        const uid = ((c as any).user_id || '').toLowerCase().trim();
+        return (
+          (uName && (prep.includes(uName) || cr.includes(uName) || uid.includes(uName))) ||
+          (uUser && (prep === uUser || cr === uUser || uid === uUser))
+        );
+      });
+    }
+    return list;
+  }, [challans, dataVersion, mounted, currentUser]);
 
   // Status counts for top stats
   const stats = useMemo(() => {
@@ -171,6 +186,10 @@ export default function DeliveryManagementPage() {
 
   // Handler: 1-Click Mark as Approved (Admin Approval Gate)
   const handleMarkAsApproved = async (challan: Challan) => {
+    if (currentUser?.role === 'employee') {
+      showToast('Staff are not authorized to approve delivery status (View Only).', 'error');
+      return;
+    }
     try {
       setUpdatingId(challan.id);
       const approvedAt = new Date().toISOString();
@@ -663,11 +682,41 @@ export default function DeliveryManagementPage() {
               className="select text-xs py-1.5 max-w-[180px]"
             >
               <option value="all">All Customers</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name || c.business_name}
-                </option>
-              ))}
+              {(() => {
+                if (currentUser?.role !== 'employee') {
+                  return customers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name || c.business_name}
+                    </option>
+                  ));
+                }
+                const activeCustIds = new Set(
+                  activeChallans.map((c) => (c.customer_id || '').toLowerCase()).filter(Boolean)
+                );
+                const activeCustNames = new Set(
+                  activeChallans.map((c) => (c.customer_name || '').toLowerCase().trim()).filter(Boolean)
+                );
+                const uName = (currentUser.name || '').toLowerCase().trim();
+                const uUser = (currentUser.username || '').toLowerCase().trim();
+                return customers
+                  .filter((c) => {
+                    const cId = (c.id || '').toLowerCase();
+                    const cName = (c.name || c.business_name || '').toLowerCase().trim();
+                    const cr = ((c as any).created_by || '').toLowerCase().trim();
+                    const uid = ((c as any).user_id || '').toLowerCase().trim();
+                    return (
+                      activeCustIds.has(cId) ||
+                      activeCustNames.has(cName) ||
+                      (uUser && (cr === uUser || uid === uUser)) ||
+                      (uName && (cr.includes(uName) || uid.includes(uName)))
+                    );
+                  })
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name || c.business_name}
+                    </option>
+                  ));
+              })()}
             </select>
           </div>
         </div>

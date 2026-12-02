@@ -58,6 +58,11 @@ export default function DeliveryBillsPage() {
   const [deleteModalChallan, setDeleteModalChallan] = useState<Challan | null>(null);
 
   const confirmDelete = () => {
+    if (isEmp) {
+      showToast('Staff members cannot delete challan records', 'error');
+      setDeleteModalChallan(null);
+      return;
+    }
     if (!deleteModalChallan) return;
     const num = deleteModalChallan.reference_number || deleteModalChallan.challan_number;
     deleteChallan(deleteModalChallan.id);
@@ -348,13 +353,15 @@ export default function DeliveryBillsPage() {
               <Eye size={13} />
               <span>View Slip</span>
             </button>
-            <button
-              onClick={() => setDeleteModalChallan(c)}
-              className="p-1.5 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded-md border border-rose-200/60"
-              title="Delete Bill"
-            >
-              <Trash2 size={13} />
-            </button>
+            {!isEmp && (
+              <button
+                onClick={() => setDeleteModalChallan(c)}
+                className="p-1.5 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded-md border border-rose-200/60"
+                title="Delete Bill"
+              >
+                <Trash2 size={13} />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -850,16 +857,18 @@ export default function DeliveryBillsPage() {
                               <Receipt size={13} className="text-[#b8860b]" />
                               <span>View Slip</span>
                             </button>
-                            <button
-                              title="Delete Bill"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setDeleteModalChallan(c);
-                              }}
-                              className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition-colors"
-                            >
-                              <Trash2 size={15} />
-                            </button>
+                            {!isEmp && (
+                              <button
+                                title="Delete Bill"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeleteModalChallan(c);
+                                }}
+                                className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition-colors"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>

@@ -1214,6 +1214,15 @@ export function updateShareStatus(id: string, shareStatus: ShareStatus): Challan
 }
 
 export function deleteChallan(id: string): boolean {
+  if (typeof window !== 'undefined') {
+    try {
+      const rawUser = localStorage.getItem('showhouse_current_user');
+      const parsedUser = rawUser ? JSON.parse(rawUser) : null;
+      if (parsedUser && parsedUser.role === 'employee') {
+        return false;
+      }
+    } catch {}
+  }
   const initialLen = state.challans.length;
 
   // Record strictly document UUID into persistent deleted identifiers set

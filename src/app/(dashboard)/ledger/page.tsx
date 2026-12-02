@@ -189,11 +189,25 @@ function saveLocalManualEntry(entry: LocalManualEntry) {
   }
 }
 
-function removeLocalManualEntry(id: string, voucherNo?: string) {
+function removeLocalManualEntry(id: string, voucherNo?: string, challanId?: string, manualId?: string) {
   if (typeof window === 'undefined') return;
   try {
     const entries = getLocalManualEntries();
-    const filtered = entries.filter((e) => e.id !== id);
+    const idL = (id || '').trim().toLowerCase();
+    const vchL = (voucherNo || '').trim().toLowerCase();
+    const chL = (challanId || '').trim().toLowerCase();
+    const manL = (manualId || '').trim().toLowerCase();
+
+    const filtered = entries.filter((e) => {
+      const eId = (e.id || '').trim().toLowerCase();
+      const eVch = (e.voucher_no || '').trim().toLowerCase();
+      const eCh = (e.challan_id || '').trim().toLowerCase();
+      if (idL && eId === idL) return false;
+      if (manL && eId === manL) return false;
+      if (chL && eCh && eCh === chL) return false;
+      if (vchL && eVch && eVch === vchL) return false;
+      return true;
+    });
     localStorage.setItem(LOCAL_MANUAL_ENTRIES_KEY, JSON.stringify(filtered));
   } catch (err) {
     console.warn('removeLocalManualEntry note:', err);
@@ -265,6 +279,8 @@ function MasterPartyLedgerContent() {
   // Clear Ledger state
   const [showDeleteEntireLedgerModal, setShowDeleteEntireLedgerModal] = useState(false);
   const [isDeletingEntireLedger, setIsDeletingEntireLedger] = useState(false);
+  const [showClearAllPartiesModal, setShowClearAllPartiesModal] = useState(false);
+  const [isClearingAllParties, setIsClearingAllParties] = useState(false);
 
   // Filter toolbar
   const [fromDate, setFromDate] = useState('');
@@ -572,7 +588,7 @@ function MasterPartyLedgerContent() {
 
       // Find all matching DELIVERED challans from local contextChallans
       const matchingContextChallans = currentContextChallans.filter((c: any) => {
-        if (c.is_deleted || c.status === 'cancelled' || c.status === 'void') return false;
+        if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return false;
         // Delivery / Approval Gate: Only challans marked as approved or delivered enter the ledger
         const isApprovedOrDelivered = c.status === 'approved' || Boolean(c.is_approved) || c.status === 'delivered' || c.delivery_status === 'delivered' || Boolean(c.is_delivered);
         if (!isApprovedOrDelivered) return false;
@@ -623,24 +639,16 @@ function MasterPartyLedgerContent() {
         };
       }
 
-      // Sync any manual entries returned from server into local persistence
-      (baseLedger.entries || []).forEach((e: any) => {
-        if (e.source_type === 'manual') {
-          saveLocalManualEntry({
-            id: e.id,
-            customer_id: selectedCustomerId,
-            customer_name: custName,
-            date: e.date,
-            particulars: e.particulars,
-            payment_type: e.payment_type || (e.debit > 0 ? 'Sales GST' : 'Receipt'),
-            voucher_no: e.reference,
-            debit: e.debit,
-            credit: e.credit,
-            site_name: e.site_name,
-            challan_id: e.challan_id,
-          });
-        }
-      });
+      // Clean out any legacy synthetic 'led_*' ghosts from localStorage so deleted/cleared entries never resurrect
+      if (typeof window !== 'undefined') {
+        try {
+          const existingLocal = getLocalManualEntries();
+          const cleaned = existingLocal.filter((lme) => !String(lme.id || '').startsWith('led_'));
+          if (cleaned.length !== existingLocal.length) {
+            localStorage.setItem(LOCAL_MANUAL_ENTRIES_KEY, JSON.stringify(cleaned));
+          }
+        } catch {}
+      }
 
       // Merge any client-side delivered challans that are not yet in baseLedger.entries
       const existingRefKeys = new Set(
@@ -652,8 +660,14 @@ function MasterPartyLedgerContent() {
 
       let mergedEntries = [...(baseLedger.entries || [])];
 
-      // Merge local manual entries for this customer so transactions never vanish
-      const localEntries = getLocalManualEntries();
+      const isCustomerClearedZero =
+        (baseLedger.entries || []).length === 0 &&
+        (Number(baseLedger.openingBalance) || 0) === 0 &&
+        (Number(baseLedger.totalDebit) || 0) === 0 &&
+        (Number(baseLedger.totalCredit) || 0) === 0;
+
+      // Merge local manual entries for this customer only if server didn't clear everything
+      const localEntries = isCustomerClearedZero ? [] : getLocalManualEntries();
       localEntries.forEach((lme) => {
         const lId = (lme.customer_id || '').trim().toLowerCase();
         const lName = (lme.customer_name || '').trim().toLowerCase();
@@ -728,7 +742,7 @@ function MasterPartyLedgerContent() {
         if ((vch && existingRefKeys.has(vch)) || (cId && existingChallanIds.has(cId))) {
           return;
         }
-        if (c.is_deleted || c.status === 'cancelled' || c.status === 'void') return;
+        if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return;
 
         // Delivery & Admin Approval Gate:
         // Only challans approved by Admin (confirming delivered) enter the party ledger.
@@ -802,7 +816,7 @@ function MasterPartyLedgerContent() {
 
       const challanAdvQuotationIds = new Set<string>();
       currentContextChallans.forEach((c: any) => {
-        if (c.is_deleted || c.status === 'cancelled' || c.status === 'void') return;
+        if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return;
         const cId = (c.customer_id || '').toLowerCase();
         const cName = (c.customer_name || '').toLowerCase();
         const matchC =
@@ -837,6 +851,7 @@ function MasterPartyLedgerContent() {
       });
 
       (contextQuotationsRef.current || []).forEach((q: any) => {
+        if (q.is_deleted || q.is_cleared || q.cleared_at) return;
         const qId = (q.customer_id || '').toLowerCase();
         const qName = (q.customer_name || '').toLowerCase();
         const matchQ =
@@ -882,7 +897,7 @@ function MasterPartyLedgerContent() {
       );
 
       matchingContextChallans.forEach((c: any) => {
-        if (c.is_deleted || c.status === 'cancelled' || c.status === 'void') return;
+        if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return;
         const isApprovedOrDelivered = c.status === 'approved' || Boolean(c.is_approved) || c.status === 'delivered' || c.delivery_status === 'delivered' || Boolean(c.is_delivered);
         if (!isApprovedOrDelivered) return;
 
@@ -1989,14 +2004,16 @@ function MasterPartyLedgerContent() {
         };
       });
 
-      // 2. Client context deletion if challan
-      const chId = toDelete.challan_id || (toDelete.id.startsWith('entry_ch_') ? toDelete.id.replace(/^entry_ch_/, '') : '');
-      if (chId && deleteChallan) {
+      // 2. Client context deletion only if this row is itself a challan invoice entry (not an advance receipt)
+      const chId =
+        toDelete.challan_id ||
+        (toDelete.id.startsWith('entry_ch_') ? toDelete.id.replace(/^entry_ch_/, '') : '');
+      if (chId && deleteChallan && (toDelete.source_type === 'challan' || toDelete.id.startsWith('entry_ch_'))) {
         await deleteChallan(chId);
       }
 
-      // Remove from local persistence
-      removeLocalManualEntry(toDelete.id, toDelete.reference);
+      // Remove from local persistence cleanly across id, voucher reference, challan id, and manual id
+      removeLocalManualEntry(toDelete.id, toDelete.reference, chId, toDelete.manual_id);
 
       setEntryToDelete(null);
 
@@ -2017,6 +2034,7 @@ function MasterPartyLedgerContent() {
           paymentId: toDelete.payment_id,
           returnId: toDelete.return_id,
           manualId: toDelete.manual_id,
+          reference: toDelete.reference,
         }),
       });
 
@@ -2462,7 +2480,7 @@ function MasterPartyLedgerContent() {
     showToast(`PDF exported for ${selectedCustomer.name}!`);
   };
 
-  // Clear Ledger Handler (45-Day Retention Policy)
+  // Clear Ledger Handler (Single Customer -> Reset to 0-0 with 45-Day Retention)
   const handleDeleteEntireLedger = async () => {
     if (!selectedCustomerId) return;
     try {
@@ -2480,18 +2498,20 @@ function MasterPartyLedgerContent() {
 
       if (res.ok) {
         clearLocalManualEntriesForCustomer(selectedCustomerId, selectedCustomer?.name);
-        showToast(`Ledger cleared for ${selectedCustomer?.name || 'Customer'}. Records retained for 45 days before permanent auto-deletion.`, 'success');
+        if (selectedCustomer) {
+          updateCustomer(selectedCustomerId, { opening_balance: 0 });
+        }
+        showToast(`Ledger cleared to ₹0.00 for ${selectedCustomer?.name || 'Customer'}.`, 'success');
         setShowDeleteEntireLedgerModal(false);
-        const initialOpening = Number(selectedCustomer?.opening_balance) || 0;
         setLedgerData({
-          openingBalance: initialOpening,
+          openingBalance: 0,
           totalDebit: 0,
           totalCredit: 0,
-          closingBalance: initialOpening,
+          closingBalance: 0,
           verifiedSiteDebits: 0,
           verifiedSiteCredits: 0,
           netVerifiedSiteAdjustment: 0,
-          verifiedClosingBalance: initialOpening,
+          verifiedClosingBalance: 0,
           entries: [],
           sites: [],
         });
@@ -2505,6 +2525,42 @@ function MasterPartyLedgerContent() {
       showToast('Error clearing customer ledger', 'error');
     } finally {
       setIsDeletingEntireLedger(false);
+    }
+  };
+
+  // Clear ALL Parties Ledgers Handler (Make everything 0.00 across all customers)
+  const handleClearAllPartiesLedgers = async () => {
+    try {
+      setIsClearingAllParties(true);
+      const token = getClientAuthToken();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
+
+      const res = await fetch('/api/ledger?clear_all_parties=true&clear_all=true', {
+        method: 'DELETE',
+        headers,
+      });
+
+      if (res.ok) {
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.removeItem(LOCAL_MANUAL_ENTRIES_KEY);
+          } catch {}
+        }
+        setCustomers((prev) => prev.map((c) => ({ ...c, opening_balance: 0 })));
+        setShowClearAllPartiesModal(false);
+        showToast('All party ledgers cleared and reset to ₹0.00!', 'success');
+        await fetchLedger(true);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || 'Failed to clear all ledgers', 'error');
+      }
+    } catch {
+      showToast('Error clearing all customer ledgers', 'error');
+    } finally {
+      setIsClearingAllParties(false);
     }
   };
 
@@ -2938,7 +2994,18 @@ function MasterPartyLedgerContent() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                {isAdminUser && (
+                  <button
+                    type="button"
+                    onClick={() => setShowClearAllPartiesModal(true)}
+                    className="px-3 py-1.5 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg flex items-center gap-1.5 border border-rose-300 cursor-pointer active:scale-95"
+                    title="Clear all party ledgers and reset every balance to ₹0.00"
+                  >
+                    <Trash2 size={13} />
+                    <span>Clear All Ledgers (Make 0-0)</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => fetchLedger()}
@@ -5887,6 +5954,56 @@ function MasterPartyLedgerContent() {
               >
                 <Trash2 size={13} />
                 <span>{isDeletingEntireLedger ? 'Clearing...' : 'Clear Ledger (Retain 45 Days)'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* ============================================================ */}
+      {/* MODAL: CLEAR ALL PARTIES LEDGERS (MAKE ZERO-ZERO)            */}
+      {/* ============================================================ */}
+      {showClearAllPartiesModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-rose-200 p-5 space-y-4 animate-in fade-in zoom-in-95">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-rose-100 text-rose-700 flex items-center justify-center shrink-0 border border-rose-300">
+                <Trash2 size={20} />
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-bold text-sm text-surface-950">
+                  Clear ALL Party Ledgers (Reset 0.00)?
+                </h3>
+                <p className="text-xs text-surface-600 leading-relaxed">
+                  Are you sure you want to clear <b>all customer ledgers</b> and reset every party&apos;s Opening, Debit, Credit, and Closing balance to <b>₹0.00</b>?
+                </p>
+                <div className="bg-rose-50 border border-rose-200 rounded-lg p-2.5 text-[11px] text-rose-900 space-y-1 mt-2">
+                  <p className="font-bold">What happens:</p>
+                  <ul className="list-disc pl-4 space-y-0.5 text-rose-800">
+                    <li>Every party&apos;s ledger becomes <b>₹0.00 / ₹0.00</b> immediately.</li>
+                    <li>Existing Delivery Challans remain safely stored under <b>All Challans</b>.</li>
+                    <li>Future approved/delivered challans &amp; payments will start fresh from ₹0.</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-surface-100">
+              <button
+                type="button"
+                onClick={() => setShowClearAllPartiesModal(false)}
+                disabled={isClearingAllParties}
+                className="px-3 py-1.5 text-xs font-semibold text-surface-600 hover:bg-surface-100 rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleClearAllPartiesLedgers}
+                disabled={isClearingAllParties}
+                className="px-3.5 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 size={13} />
+                <span>{isClearingAllParties ? 'Clearing All...' : 'Yes, Make All 0.00'}</span>
               </button>
             </div>
           </div>

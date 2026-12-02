@@ -574,6 +574,7 @@ function CreateChallanContent() {
   const [productSearch, setProductSearch] = useState('');
 
   useEffect(() => {
+    let active = true;
     setChallanDate(getTodayISO());
     try {
       setChallanNumberPreview(peekNextChallanNumber());
@@ -585,6 +586,20 @@ function CreateChallanContent() {
     } catch {
       setPiNumberPreview('PI/2026-27/0001');
     }
+
+    // Fetch authoritative global next sequential number across ALL 10 concurrent users
+    import('@/lib/firebase-service')
+      .then(({ fetchNextGlobalChallanNumbers }) => fetchNextGlobalChallanNumbers())
+      .then((globalNums) => {
+        if (!active || !globalNums) return;
+        if (globalNums.challanNumber) setChallanNumberPreview(globalNums.challanNumber);
+        if (globalNums.piNumber) setPiNumberPreview(globalNums.piNumber);
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
   }, [peekNextChallanNumber, peekNextPINumber, liveChallans]);
 
   // Pre-select customer if passed in URL
