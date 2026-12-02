@@ -29,14 +29,14 @@ export async function GET(req: NextRequest) {
 
   try {
     await Promise.all([
-      syncFromFirestoreIfCold('manual_ledger_entries.json', []),
-      syncFromFirestoreIfCold('payments.json', []),
-      syncFromFirestoreIfCold('customers.json', []),
-      syncFromFirestoreIfCold('challans.json', []),
-      syncFromFirestoreIfCold('quotations.json', []),
-      syncFromFirestoreIfCold('goods_returns.json', []),
-      syncFromFirestoreIfCold('site_adjustments.json', []),
-      syncFromFirestoreIfCold('customer_sites.json', []),
+      syncFromFirestoreIfCold('manual_ledger_entries.json', [], true),
+      syncFromFirestoreIfCold('payments.json', [], true),
+      syncFromFirestoreIfCold('customers.json', [], true),
+      syncFromFirestoreIfCold('challans.json', [], true),
+      syncFromFirestoreIfCold('quotations.json', [], true),
+      syncFromFirestoreIfCold('goods_returns.json', [], true),
+      syncFromFirestoreIfCold('site_adjustments.json', [], true),
+      syncFromFirestoreIfCold('customer_sites.json', [], true),
     ]);
 
     const session = getAuthenticatedSession(req);
@@ -470,14 +470,14 @@ export async function DELETE(req: NextRequest) {
 
   try {
     await Promise.all([
-      syncFromFirestoreIfCold('manual_ledger_entries.json', []),
-      syncFromFirestoreIfCold('payments.json', []),
-      syncFromFirestoreIfCold('customers.json', []),
-      syncFromFirestoreIfCold('challans.json', []),
-      syncFromFirestoreIfCold('quotations.json', []),
-      syncFromFirestoreIfCold('goods_returns.json', []),
-      syncFromFirestoreIfCold('site_adjustments.json', []),
-      syncFromFirestoreIfCold('customer_sites.json', []),
+      syncFromFirestoreIfCold('manual_ledger_entries.json', [], true),
+      syncFromFirestoreIfCold('payments.json', [], true),
+      syncFromFirestoreIfCold('customers.json', [], true),
+      syncFromFirestoreIfCold('challans.json', [], true),
+      syncFromFirestoreIfCold('quotations.json', [], true),
+      syncFromFirestoreIfCold('goods_returns.json', [], true),
+      syncFromFirestoreIfCold('site_adjustments.json', [], true),
+      syncFromFirestoreIfCold('customer_sites.json', [], true),
     ]);
 
     const { searchParams } = new URL(req.url);
@@ -548,10 +548,17 @@ export async function DELETE(req: NextRequest) {
 
     const delTarget = targetManualId || targetId;
     if (delTarget) {
-      deleteDocFromFirestoreRest('manual_ledger_entries', String(delTarget).trim().toLowerCase()).catch(() => {});
+      await deleteDocFromFirestoreRest('manual_ledger_entries', String(delTarget).trim().toLowerCase()).catch(() => {});
     }
 
-    return NextResponse.json({ success: res.success, deletedType: res.deletedType });
+    if (!res.success) {
+      return NextResponse.json(
+        { success: false, error: 'Ledger entry could not be matched or was already removed.' },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json({ success: true, deletedType: res.deletedType });
   } catch (err: any) {
     console.error('Error deleting ledger entry:', err);
     return NextResponse.json({ success: false, error: err.message || 'Server error' }, { status: 500 });

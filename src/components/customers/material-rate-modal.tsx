@@ -79,6 +79,7 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
   const [selectionCharges, setSelectionCharges] = useState(
     customer.selection_charges ? String(customer.selection_charges) : ''
   );
+  const [saving, setSaving] = useState(false);
 
   const filteredRates = activeSiteFilter === 'all'
     ? rates
@@ -91,7 +92,10 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
       });
 
   const handleAddRow = () => {
-    const newId = `mr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const newId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `mr_${crypto.randomUUID()}`
+        : `mr_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
     const defaultSite = activeSiteFilter !== 'all'
       ? sites.find((s) => s.id === activeSiteFilter || s.site_name === activeSiteFilter)
       : sites[0];
@@ -200,20 +204,62 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
     });
   };
 
-  const handleSave = () => {
-    const valid = rates.filter((r) => r.particulars?.trim() || r.code?.trim() || r.rate > 0 || r.room?.trim());
-    const deduped = deduplicateMaterialRates(valid, sites);
-    const tc = transportCharges && !isNaN(parseFloat(transportCharges)) ? parseFloat(transportCharges) : null;
-    const sc = selectionCharges && !isNaN(parseFloat(selectionCharges)) ? parseFloat(selectionCharges) : null;
-    updateCustomer(customer.id, {
-      material_rates: deduped,
-      transportation_charges: tc,
-      selection_charges: sc,
-      replace_material_rates: true,
-    });
-    showToast(`Saved ${deduped.length} agreed material rate(s) successfully!`, 'success');
-    if (onSaved) onSaved(deduped);
-    onClose();
+  const handleSave = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const valid = rates.filter(
+        (r) => r.particulars?.trim() || r.code?.trim() || r.company_name?.trim() || r.rate > 0 || r.room?.trim()
+      );
+      const deduped = deduplicateMaterialRates(valid, sites);
+      const tc = transportCharges && !isNaN(parseFloat(transportCharges)) ? parseFloat(transportCharges) : null;
+      const sc = selectionCharges && !isNaN(parseFloat(selectionCharges)) ? parseFloat(selectionCharges) : null;
+
+      const updated = updateCustomer(customer.id, {
+        material_rates: deduped,
+        transportation_charges: tc,
+        selection_charges: sc,
+        replace_material_rates: true,
+        skipServerSync: true,
+      });
+
+      const payloadToSave = {
+        ...(updated || customer),
+        material_rates: deduped,
+        transportation_charges: tc,
+        selection_charges: sc,
+        replace_material_rates: true,
+      };
+
+      const { getClientAuthToken } = await import('@/lib/auth');
+      const { saveCustomerToFirebase } = await import('@/lib/firebase-service');
+      const token = getClientAuthToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      const [apiRes] = await Promise.all([
+        fetch('/api/customers', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify(payloadToSave),
+        }),
+        saveCustomerToFirebase(payloadToSave).catch(() => {}),
+      ]);
+
+      if (!apiRes.ok) {
+        const errJson = await apiRes.json().catch(() => ({}));
+        throw new Error(errJson.error || 'Failed to save customer selections to server');
+      }
+
+      showToast(`Saved ${deduped.length} agreed material rate(s) successfully!`, 'success');
+      if (onSaved) onSaved(deduped);
+      onClose();
+    } catch (err: any) {
+      showToast(err?.message || 'Error saving selections. Please try again.', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -553,16 +599,17 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
 
         {/* Modal Footer */}
         <div className="p-3.5 bg-surface-50 border-t border-surface-200 flex items-center justify-end gap-2">
-          <button type="button" onClick={onClose} className="btn-secondary py-1.5 px-3 text-xs">
+          <button type="button" onClick={onClose} disabled={saving} className="btn-secondary py-1.5 px-3 text-xs">
             Cancel
           </button>
           <button
             type="button"
             onClick={handleSave}
-            className="btn-primary py-1.5 px-4 text-xs font-bold flex items-center gap-1.5"
+            disabled={saving}
+            className="btn-primary py-1.5 px-4 text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
           >
             <Check size={14} />
-            <span>Save Materials &amp; Rates</span>
+            <span>{saving ? 'Saving...' : 'Save Materials & Rates'}</span>
           </button>
         </div>
       </div>

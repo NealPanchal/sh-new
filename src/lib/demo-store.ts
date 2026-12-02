@@ -333,10 +333,13 @@ export function createCustomer(data: Partial<Customer>): Customer {
   return customer;
 }
 
-export function updateCustomer(id: string, data: Partial<Customer> & { replace_material_rates?: boolean }): Customer | null {
+export function updateCustomer(
+  id: string,
+  data: Partial<Customer> & { replace_material_rates?: boolean; skipServerSync?: boolean }
+): Customer | null {
   const idx = state.customers.findIndex((c) => c.id === id);
   if (idx === -1) return null;
-  const { replace_material_rates, ...restData } = data;
+  const { replace_material_rates, skipServerSync, ...restData } = data;
   const sites = Array.isArray(restData.sites)
     ? restData.sites.map((s, sIdx) => ({
         ...s,
@@ -363,13 +366,15 @@ export function updateCustomer(id: string, data: Partial<Customer> & { replace_m
     updated_at: new Date().toISOString(),
   };
   saveState(state);
-  saveCustomerToFirebase(state.customers[idx]).catch((err) =>
-    console.warn('Firebase updateCustomer sync:', err)
-  );
-  serverPost('/api/customers', {
-    ...state.customers[idx],
-    ...(replace_material_rates ? { replace_material_rates: true } : {}),
-  });
+  if (!skipServerSync) {
+    saveCustomerToFirebase(state.customers[idx]).catch((err) =>
+      console.warn('Firebase updateCustomer sync:', err)
+    );
+    serverPost('/api/customers', {
+      ...state.customers[idx],
+      ...(replace_material_rates ? { replace_material_rates: true } : {}),
+    });
+  }
   return state.customers[idx];
 }
 
@@ -406,12 +411,14 @@ export function syncCustomersFromFirebase(remoteCustomers: Customer[]): void {
           ? existing.sites
           : [];
 
-      // Deduplicate material rates across local and remote so items are never duplicated
-      const rawCombinedRates = [
-        ...(Array.isArray(existing.material_rates) ? existing.material_rates : []),
-        ...(Array.isArray(rc.material_rates) ? rc.material_rates : []),
-      ];
-      const mergedRates = deduplicateMaterialRates(rawCombinedRates, mergedSites);
+      // Respect newest record's material_rates so deletions/edits aren't overwritten,
+      // and only merge arrays when timestamps are within 1s
+      const existingRates = Array.isArray(existing.material_rates) ? existing.material_rates : [];
+      const remoteRates = Array.isArray(rc.material_rates) ? rc.material_rates : [];
+      const mergedRates =
+        Math.abs(tRemote - tLocal) > 1000
+          ? deduplicateMaterialRates(tRemote >= tLocal ? remoteRates : existingRates, mergedSites)
+          : deduplicateMaterialRates([...existingRates, ...remoteRates], mergedSites);
 
       if (tRemote >= tLocal) {
         map.set(rc.id, {

@@ -387,7 +387,7 @@ async function deduplicateAndRepairChallanNumbers(challans: any[], persistRepair
 
   if (repairedDocs.length > 0 && persistRepairs) {
     try {
-      writeDb(challans);
+      await safeWriteDataFileAsync('challans.json', challans);
     } catch {}
     try {
       await Promise.all(repairedDocs.map((rc) => saveChallanToFirestoreRest(rc as Challan)));
@@ -804,63 +804,76 @@ export async function POST(req: NextRequest) {
       console.warn('Firestore server sync note:', remoteErr);
     }
 
-    // 2. Cross-Lambda Race Guard on New Creation:
-    // Re-check Firestore immediately after writing; if 2 Lambdas claimed the same number within ms,
-    // deterministic tie-breaker (earliest created_at, then lexicographical id) keeps winner and bumps loser.
+    // 2. Cross-Lambda Race Guard on New Creation (up to 3 verification rounds for 10 concurrent staff):
+    // Re-check cloud store immediately after writing; if concurrent Lambdas claimed the same number
+    // within ms, deterministic tie-breaker (earliest created_at, then lexicographical id) keeps winner and bumps others.
     if (idx < 0) {
-      try {
-        const freshRemote = await fetchAllChallansFromFirestore();
-        const conflicting = freshRemote.filter(
-          (rc) =>
-            rc &&
-            !rc.is_deleted &&
-            rc.status !== 'void' &&
-            rc.id !== finalRecord.id &&
-            rc.challan_number &&
-            rc.challan_number.trim().toLowerCase() === finalRecord.challan_number.trim().toLowerCase()
-        );
-        if (conflicting.length > 0) {
+      for (let pass = 0; pass < 3; pass++) {
+        try {
+          if (pass > 0) {
+            await new Promise((r) => setTimeout(r, 50 + Math.floor(Math.random() * 50)));
+          }
+          const freshRemote = await fetchAllChallansFromFirestore();
+          const conflicting = freshRemote.filter(
+            (rc) =>
+              rc &&
+              !rc.is_deleted &&
+              rc.status !== 'void' &&
+              rc.id !== finalRecord.id &&
+              rc.challan_number &&
+              rc.challan_number.trim().toLowerCase() === finalRecord.challan_number.trim().toLowerCase()
+          );
+          if (conflicting.length === 0) break;
+
           const allContenders = [...conflicting, finalRecord].sort((a, b) => {
             const cA = new Date(a.created_at || 0).getTime();
             const cB = new Date(b.created_at || 0).getTime();
             if (cA !== cB) return cA - cB;
             return String(a.id).localeCompare(String(b.id));
           });
-          if (allContenders[0]?.id !== finalRecord.id) {
-            const parts = parseMonthlyChallanParts(finalRecord.challan_number, finalRecord.challan_date || now);
-            const combined = [...challans, ...freshRemote];
-            finalRecord.challan_number = computeNextUniqueChallanNumber(
-              combined,
-              parts.prefix || 'SH/',
-              finalRecord.challan_date || now
-            );
-            if (
-              finalRecord.pi_number &&
-              freshRemote.some(
-                (rc) =>
-                  rc &&
-                  !rc.is_deleted &&
-                  rc.id !== finalRecord.id &&
-                  rc.pi_number &&
-                  rc.pi_number.trim().toLowerCase() === finalRecord.pi_number!.trim().toLowerCase()
-              )
-            ) {
-              finalRecord.pi_number = computeNextUniquePINumber(combined, finalRecord.challan_date || now);
-            }
-            finalRecord.updated_at = new Date().toISOString();
-            await saveChallanToFirestoreRest(finalRecord as Challan);
+          if (allContenders[0]?.id === finalRecord.id) break;
+
+          const parts = parseMonthlyChallanParts(finalRecord.challan_number, finalRecord.challan_date || now);
+          const combinedMap = new Map<string, any>();
+          for (const item of [...challans, ...freshRemote]) {
+            if (item && item.id) combinedMap.set(item.id, item);
           }
+          const combined = Array.from(combinedMap.values());
+          finalRecord.challan_number = computeNextUniqueChallanNumber(
+            combined,
+            parts.prefix || 'SH/',
+            finalRecord.challan_date || now
+          );
+          if (
+            finalRecord.pi_number &&
+            freshRemote.some(
+              (rc) =>
+                rc &&
+                !rc.is_deleted &&
+                rc.id !== finalRecord.id &&
+                rc.pi_number &&
+                rc.pi_number.trim().toLowerCase() === finalRecord.pi_number!.trim().toLowerCase()
+            )
+          ) {
+            finalRecord.pi_number = computeNextUniquePINumber(combined, finalRecord.challan_date || now);
+          }
+          finalRecord.updated_at = new Date().toISOString();
+          const rIdx = challans.findIndex((c) => c.id === finalRecord.id);
+          if (rIdx >= 0) challans[rIdx] = finalRecord;
+          await saveChallanToFirestoreRest(finalRecord as Challan);
+        } catch (raceErr) {
+          console.warn('Cross-lambda race check note:', raceErr);
+          break;
         }
-      } catch (raceErr) {
-        console.warn('Cross-lambda race check note:', raceErr);
       }
     }
 
-    // 3. Dual persistence: Local File (server/dev)
+    // 3. Dual persistence: Update bundled challans.json (Supabase all_challans + Firestore + /tmp) synchronously
+    // so concurrent Lambdas reading all_challans ALWAYS see this newly assigned challan_number
     try {
-      writeDb(challans);
+      await safeWriteDataFileAsync('challans.json', challans);
     } catch (writeErr) {
-      console.warn('Local writeDb skipped (read-only environment):', writeErr);
+      console.warn('Async writeDb skipped:', writeErr);
     }
 
     // Auto-sync customer master & customer sites immediately into server database

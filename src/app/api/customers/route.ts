@@ -5,9 +5,20 @@ import { syncFromFirestoreIfCold } from '@/lib/server-storage';
 import { Customer } from '@/types';
 import { deduplicateMaterialRates } from '@/lib/utils';
 
+// Per-instance async mutex to prevent concurrent customer saves from dropping selections
+let customerWriteQueue: Promise<any> = Promise.resolve();
+function withCustomerWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = customerWriteQueue.then(fn, fn);
+  customerWriteQueue = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
 export async function GET(req: NextRequest) {
   const session = getAuthenticatedSession(req);
-  await syncFromFirestoreIfCold('customers.json', []);
+  await syncFromFirestoreIfCold('customers.json', [], true);
   const { searchParams } = new URL(req.url);
   const search = (searchParams.get('search') || '').toLowerCase().trim();
   const creator = (searchParams.get('creator') || '').toLowerCase().trim();
@@ -61,12 +72,13 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  return withCustomerWriteLock(async () => {
   const session = getAuthenticatedSession(req);
   const operatorName = session?.name || session?.username || 'Admin SH';
   const operatorUsername = session?.username || 'admin';
 
   try {
-    await syncFromFirestoreIfCold('customers.json', []);
+    await syncFromFirestoreIfCold('customers.json', [], true);
     const body = await req.json();
     const {
       id,
@@ -90,6 +102,8 @@ export async function POST(req: NextRequest) {
       notes,
       material_rates,
       sites,
+      transportation_charges,
+      selection_charges,
     } = body;
 
     const custName = (name || business_name || company_name || contact_person || '').trim();
@@ -146,6 +160,8 @@ export async function POST(req: NextRequest) {
       credit_limit: Number(credit_limit) || 200000,
       credit_days: Number(credit_days) || 45,
       notes: notes ? notes.trim() : null,
+      transportation_charges: transportation_charges !== undefined ? transportation_charges : prevRecord?.transportation_charges ?? null,
+      selection_charges: selection_charges !== undefined ? selection_charges : prevRecord?.selection_charges ?? null,
       sites: resolvedSites,
       material_rates: (() => {
         const prevRates = existingIdx >= 0 && Array.isArray(customers[existingIdx].material_rates)
@@ -190,4 +206,5 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }

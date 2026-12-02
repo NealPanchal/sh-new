@@ -16,9 +16,11 @@ import {
 const DATA_DIR = path.join(process.cwd(), 'data');
 const TMP_DATA_DIR = path.join('/tmp', 'showhouse_data');
 
-// In-memory cache for ultra-fast, serverless-safe data access across Lambda invocations
+// In-memory cache with short TTL so serverless warm Lambdas never serve stale data across mutations
 const inMemoryCache = new Map<string, any>();
+const cacheTimestamps = new Map<string, number>();
 const firestoreHydrated = new Set<string>();
+const CACHE_TTL_MS = 1500;
 
 function ensureDirSafe(dirPath: string): boolean {
   try {
@@ -119,8 +121,9 @@ const FIRESTORE_SYNC_MAP: Record<string, SyncConfig> = {
 export function safeWriteDataFile<T = any>(filename: string, data: T): boolean {
   if (!filename) return false;
 
-  // 1. Keep in memory cache
+  // 1. Keep in memory cache with fresh timestamp
   inMemoryCache.set(filename, data);
+  cacheTimestamps.set(filename, Date.now());
   firestoreHydrated.add(filename);
 
   const content = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
@@ -188,8 +191,9 @@ export function safeWriteDataFile<T = any>(filename: string, data: T): boolean {
 export async function safeWriteDataFileAsync<T = any>(filename: string, data: T): Promise<boolean> {
   if (!filename) return false;
 
-  // 1. Keep in memory cache
+  // 1. Keep in memory cache with fresh timestamp
   inMemoryCache.set(filename, data);
+  cacheTimestamps.set(filename, Date.now());
   firestoreHydrated.add(filename);
 
   const content = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
@@ -302,17 +306,19 @@ export function safeReadDataFile<T = any>(filename: string, fallback: T): T {
  */
 export function invalidateDataCache(filename: string): void {
   inMemoryCache.delete(filename);
+  cacheTimestamps.delete(filename);
   firestoreHydrated.delete(filename);
 }
 
 /**
- * Normalize and merge remote datasets with local persistence
- * Prevents dropping customer sites, custom material rates, or local challans during hydration
+ * Normalize and sanitize remote datasets when cloud storage is already the source of truth.
+ * IMPORTANT: Never merge static Git-bundled seed files back over cloud datasets for transactional/deletable stores,
+ * otherwise deleted challans/ledger entries resurrect on cold serverless starts.
  */
-function normalizeAndMergeWithLocal(filename: string, remoteData: any): any {
+function normalizeAndMergeWithLocal(filename: string, remoteData: any, fromCloudAuthoritative = false): any {
   if (!remoteData) return remoteData;
   if (filename === 'customers.json') {
-    const local = safeReadDataFile<any[]>('customers.json', []);
+    const local = fromCloudAuthoritative ? [] : safeReadDataFile<any[]>('customers.json', []);
     const remoteList = Array.isArray(remoteData) ? remoteData : [];
     const map = new Map<string, any>();
     for (const c of local) {
@@ -330,15 +336,15 @@ function normalizeAndMergeWithLocal(filename: string, remoteData: any): any {
             : Array.isArray(existing.sites) && existing.sites.length > 0
             ? existing.sites
             : [];
-        // Intelligently merge material rates: deduplicate canonical room + material/code, keeping latest rate
-        const rawRates = [
-          ...(Array.isArray(existing.material_rates) ? existing.material_rates : []),
-          ...(Array.isArray(rc.material_rates) ? rc.material_rates : []),
-        ];
-        const mergedRates = deduplicateMaterialRates(rawRates, mergedSites);
         const tLocal = new Date(existing.updated_at || existing.created_at || 0).getTime();
         const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
         const base = tRemote >= tLocal ? { ...existing, ...rc } : { ...rc, ...existing };
+        // Respect newest updated_at rates rather than resurrecting deleted items
+        const newerRates =
+          tRemote >= tLocal
+            ? (Array.isArray(rc.material_rates) ? rc.material_rates : existing.material_rates)
+            : (Array.isArray(existing.material_rates) ? existing.material_rates : rc.material_rates);
+        const mergedRates = Array.isArray(newerRates) ? deduplicateMaterialRates(newerRates, mergedSites) : [];
         map.set(rc.id, {
           ...base,
           name: (base.name || base.business_name || base.contact_person || 'Customer').trim(),
@@ -351,6 +357,10 @@ function normalizeAndMergeWithLocal(filename: string, remoteData: any): any {
       }
     }
     return Array.from(map.values());
+  }
+
+  if (fromCloudAuthoritative) {
+    return remoteData;
   }
 
   if (filename === 'challans.json') {
@@ -464,17 +474,22 @@ function normalizeAndMergeWithLocal(filename: string, remoteData: any): any {
 /**
  * Async hydrator from Cloud Firestore REST API for cold start serverless containers
  */
-export async function syncFromFirestoreIfCold<T = any>(filename: string, fallback: T): Promise<T> {
+export async function syncFromFirestoreIfCold<T = any>(
+  filename: string,
+  fallback: T,
+  forceFresh = false
+): Promise<T> {
   const mapping = FIRESTORE_SYNC_MAP[filename];
   if (!mapping) return safeReadDataFile(filename, fallback);
 
-  // If already hydrated from Firestore/Supabase during this process life, return memory cache
-  if (firestoreHydrated.has(filename) && inMemoryCache.has(filename)) {
+  // Use short-lived TTL cache unless forceFresh is requested (writes/deletes always bypass cache)
+  const cachedAge = Date.now() - (cacheTimestamps.get(filename) || 0);
+  if (!forceFresh && firestoreHydrated.has(filename) && inMemoryCache.has(filename) && cachedAge < CACHE_TTL_MS) {
     return inMemoryCache.get(filename);
   }
 
   try {
-    // 0. Primary Check: Supabase PostgreSQL (Immediate, high-speed, unlimited free storage)
+    // 0. Primary Check: Supabase PostgreSQL (Authoritative cloud store)
     try {
       const supaDoc = await fetchDocFromSupabase(mapping.collection, mapping.docId);
       if (supaDoc) {
@@ -483,9 +498,10 @@ export async function syncFromFirestoreIfCold<T = any>(filename: string, fallbac
             ? supaDoc[mapping.wrapAs]
             : supaDoc;
 
-        const supaData = normalizeAndMergeWithLocal(filename, rawSupaData);
+        const supaData = normalizeAndMergeWithLocal(filename, rawSupaData, true);
 
         inMemoryCache.set(filename, supaData);
+        cacheTimestamps.set(filename, Date.now());
         firestoreHydrated.add(filename);
         try {
           ensureDirSafe(TMP_DATA_DIR);
@@ -513,8 +529,9 @@ export async function syncFromFirestoreIfCold<T = any>(filename: string, fallbac
         : null;
 
       if (rawBundleList && Array.isArray(rawBundleList) && rawBundleList.length > 0) {
-        const bundleList = normalizeAndMergeWithLocal(filename, rawBundleList);
+        const bundleList = normalizeAndMergeWithLocal(filename, rawBundleList, true);
         inMemoryCache.set(filename, bundleList);
+        cacheTimestamps.set(filename, Date.now());
         firestoreHydrated.add(filename);
         try {
           ensureDirSafe(TMP_DATA_DIR);
@@ -544,8 +561,9 @@ export async function syncFromFirestoreIfCold<T = any>(filename: string, fallbac
 
         if (mergedMap.size > 0) {
           const rawConsolidated = Array.from(mergedMap.values());
-          const consolidated = normalizeAndMergeWithLocal(filename, rawConsolidated);
+          const consolidated = normalizeAndMergeWithLocal(filename, rawConsolidated, true);
           inMemoryCache.set(filename, consolidated);
+          cacheTimestamps.set(filename, Date.now());
           firestoreHydrated.add(filename);
           try {
             ensureDirSafe(TMP_DATA_DIR);

@@ -24,7 +24,7 @@ interface AppContextType {
   refreshCustomers: (search?: string) => void;
   getCustomer: (id: string) => Customer | undefined;
   createCustomer: (data: Partial<Customer>) => Customer;
-  updateCustomer: (id: string, data: Partial<Customer> & { replace_material_rates?: boolean }) => Customer | null;
+  updateCustomer: (id: string, data: Partial<Customer> & { replace_material_rates?: boolean; skipServerSync?: boolean }) => Customer | null;
   deleteCustomer: (id: string) => boolean;
   getCustomerChallans: (customerId: string) => Challan[];
 
@@ -354,40 +354,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     const c = store.createCustomer(preparedData);
     setCustomers(store.getCustomers());
-    if (typeof window !== 'undefined') {
-      try {
-        const { getClientAuthToken } = require('@/lib/auth');
-        const token = getClientAuthToken();
-        fetch('/api/customers', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify(c),
-        }).catch(() => {});
-      } catch {}
-    }
     return c;
   }, []);
 
-  const updateCustomerFn = useCallback((id: string, data: Partial<Customer> & { replace_material_rates?: boolean }) => {
+  const updateCustomerFn = useCallback((id: string, data: Partial<Customer> & { replace_material_rates?: boolean; skipServerSync?: boolean }) => {
     const c = store.updateCustomer(id, data);
     setCustomers(store.getCustomers());
-    if (typeof window !== 'undefined' && c) {
-      try {
-        const { getClientAuthToken } = require('@/lib/auth');
-        const token = getClientAuthToken();
-        fetch('/api/customers', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify(c),
-        }).catch(() => {});
-      } catch {}
-    }
     return c;
   }, []);
 

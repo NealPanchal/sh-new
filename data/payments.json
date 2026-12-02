@@ -1,1 +1,19 @@
-[]
+[
+  {
+    "id": "pay_1796108770820_bv796",
+    "notes": null,
+    "amount": 20000,
+    "site_id": "site_1",
+    "site_name": "KALWA",
+    "challan_id": "a70c7aa1-a8cf-4a0b-95be-9eebf66c1b9c",
+    "created_at": "2026-12-01T07:06:10.820Z",
+    "created_by": "Admin SH",
+    "customer_id": "7b9d7dcc-3c99-4d22-9e60-07f216d8ac89",
+    "payment_date": "2026-12-01",
+    "payment_mode": "upi",
+    "reference_no": null,
+    "customer_name": "STYLISH INTERIOR",
+    "challan_number": "SH/12/031",
+    "receipt_number": "BO/REC/2026/0001"
+  }
+]

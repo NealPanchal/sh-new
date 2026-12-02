@@ -540,9 +540,10 @@ export function normalizeSiteKey(s?: string | null): string {
 }
 
 /**
- * Deduplicates customer material rates so identical room + code / particulars for the same site
- * never produce double entries (e.g. 7 selections turning into 14), even when one copy is synced
- * without code or under "General" room or with different site spacing/parentheses.
+ * Deduplicates customer material rates ONLY when they represent the exact same item
+ * (same site + room + particulars AND compatible code/company), while preserving
+ * distinct selections in the same room/site that have different codes, companies, or particulars,
+ * and guaranteeing every surviving row has a unique ID.
  */
 export function deduplicateMaterialRates<T extends {
   id?: string;
@@ -562,44 +563,31 @@ export function deduplicateMaterialRates<T extends {
     if (!cleaned || cleaned === 'na' || cleaned === 'none' || cleaned === 'nil') return '';
     return cleaned;
   };
+  const normCompany = (s?: string | null) => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
   const normRoom = (s?: string | null) => (s || 'general').toLowerCase().replace(/\s+/g, ' ').trim() || 'general';
   const normPart = (s?: string | null) => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 
   const result: T[] = [];
-  const siteRoomPartMap = new Map<string, number>();
-  const siteRoomCodeMap = new Map<string, number>();
-  const sitePartMap = new Map<string, number>();
-  const siteCodeMap = new Map<string, number>();
+  const usedIds = new Set<string>();
 
-  const indexEntry = (idx: number, siteKey: string, roomKey: string, partKey: string, codeKey: string) => {
-    if (partKey) {
-      siteRoomPartMap.set(`${siteKey}::${roomKey}::${partKey}`, idx);
-      if (!sitePartMap.has(`${siteKey}::${partKey}`) || roomKey !== 'general') {
-        sitePartMap.set(`${siteKey}::${partKey}`, idx);
-      }
-    }
-    if (codeKey) {
-      siteRoomCodeMap.set(`${siteKey}::${roomKey}::${codeKey}`, idx);
-      if (!siteCodeMap.has(`${siteKey}::${codeKey}`) || roomKey !== 'general') {
-        siteCodeMap.set(`${siteKey}::${codeKey}`, idx);
-      }
-    }
-  };
-
-  rates.forEach((mr) => {
-    if (!mr) return;
+  for (let i = 0; i < rates.length; i++) {
+    const mr = rates[i];
+    if (!mr) continue;
 
     // Resolve canonical site
     let canonicalSiteName = (mr.site_name || '').trim();
     let canonicalSiteId = mr.site_id || null;
     let siteKey = normalizeSiteKey(mr.site_name || mr.site_id);
     if (sites && sites.length > 0) {
-      const matched =
+      let matched =
         sites.find((s) => s.id && mr.site_id && s.id === mr.site_id) ||
         sites.find((s) => {
           const sName = s.site_name || s.name;
           return sName && normalizeSiteKey(sName) === siteKey;
         });
+      if (!matched && !canonicalSiteName && !canonicalSiteId && sites.length === 1) {
+        matched = sites[0];
+      }
       if (matched) {
         const sName = matched.site_name || matched.name;
         if (sName) {
@@ -611,6 +599,7 @@ export function deduplicateMaterialRates<T extends {
         }
       }
     }
+    const effectiveSiteKey = siteKey || 'site_1';
 
     // Room & clean particulars
     let room = (mr.room || '').trim();
@@ -625,7 +614,6 @@ export function deduplicateMaterialRates<T extends {
 
     let cleanParticulars = rawPart.replace(/^\s*\[\s*([^\]]+?)\s*\]\s*/, '').trim();
     const codeKey = normCode(mr.code);
-    // Strip trailing " - <code_or_finish>" if it literally duplicates code at the end
     if (codeKey && cleanParticulars) {
       const dashIdx = cleanParticulars.lastIndexOf(' - ');
       if (dashIdx > 0 && normCode(cleanParticulars.slice(dashIdx + 3)) === codeKey) {
@@ -633,48 +621,66 @@ export function deduplicateMaterialRates<T extends {
       }
     }
     const partKey = normPart(cleanParticulars);
+    const compKey = normCompany(mr.company_name);
+    const rateVal = Number(mr.rate) || 0;
 
     // Skip totally empty rows
-    if (!partKey && !codeKey && !(Number(mr.rate) > 0)) return;
+    if (!partKey && !codeKey && !compKey && !(rateVal > 0)) continue;
 
-    // Find matching entry across strict room match or General room cross-match
-    let matchIdx: number | undefined;
-    if (partKey) {
-      matchIdx = siteRoomPartMap.get(`${siteKey}::${roomKey}::${partKey}`);
-    }
-    if (matchIdx === undefined && codeKey) {
-      matchIdx = siteRoomCodeMap.get(`${siteKey}::${roomKey}::${codeKey}`);
-    }
-    if (matchIdx === undefined && roomKey === 'general') {
-      if (partKey) matchIdx = sitePartMap.get(`${siteKey}::${partKey}`);
-      if (matchIdx === undefined && codeKey) matchIdx = siteCodeMap.get(`${siteKey}::${codeKey}`);
-    }
-    if (matchIdx === undefined && roomKey !== 'general') {
-      // Check if an earlier 'General' item with identical particulars/code exists for the same site
-      const candidatePartIdx = partKey ? sitePartMap.get(`${siteKey}::${partKey}`) : undefined;
-      if (candidatePartIdx !== undefined && normRoom(result[candidatePartIdx].room) === 'general') {
-        matchIdx = candidatePartIdx;
-      } else if (codeKey) {
-        const candidateCodeIdx = siteCodeMap.get(`${siteKey}::${codeKey}`);
-        if (candidateCodeIdx !== undefined && normRoom(result[candidateCodeIdx].room) === 'general') {
-          matchIdx = candidateCodeIdx;
-        }
+    // Strictly merge ONLY true duplicates; never collapse items with different codes or different companies
+    const matchIdx = result.findIndex((existing) => {
+      const eSiteKey = normalizeSiteKey(existing.site_name || existing.site_id) || 'site_1';
+      if (eSiteKey !== effectiveSiteKey) return false;
+
+      const eRoomKey = normRoom(existing.room);
+      const roomCompatible = eRoomKey === roomKey || eRoomKey === 'general' || roomKey === 'general';
+      if (!roomCompatible) return false;
+
+      const eCodeKey = normCode(existing.code);
+      const eCompKey = normCompany(existing.company_name);
+      const ePartKey = normPart(existing.particulars || existing.material);
+
+      // Different non-empty codes OR different non-empty companies => distinct materials!
+      if (codeKey && eCodeKey && codeKey !== eCodeKey) return false;
+      if (compKey && eCompKey && compKey !== eCompKey) return false;
+
+      // Exact same code (both non-empty) + compatible particulars => same item
+      if (codeKey && eCodeKey && codeKey === eCodeKey) {
+        return !partKey || !ePartKey || partKey === ePartKey;
       }
-    }
 
-    if (matchIdx === undefined) {
-      const entry: T = {
+      // Same particulars + no conflicting code/company
+      if (partKey && ePartKey && partKey === ePartKey) {
+        if (eRoomKey === roomKey) {
+          const eRate = Number(existing.rate) || 0;
+          if (rateVal > 0 && eRate > 0 && rateVal !== eRate && (codeKey || eCodeKey || compKey || eCompKey)) {
+            return false;
+          }
+          return true;
+        }
+        return !codeKey && !eCodeKey && (!rateVal || !(Number(existing.rate) || 0) || rateVal === (Number(existing.rate) || 0));
+      }
+
+      return false;
+    });
+
+    if (matchIdx === -1) {
+      let rowId = (mr.id || '').trim() || `mr_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`;
+      while (usedIds.has(rowId)) {
+        rowId = `mr_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`;
+      }
+      usedIds.add(rowId);
+
+      result.push({
         ...mr,
+        id: rowId,
         site_id: canonicalSiteId ?? mr.site_id,
         site_name: canonicalSiteName || mr.site_name,
         room: room || 'General',
         particulars: cleanParticulars || mr.particulars || mr.material || '',
         material: cleanParticulars || mr.material || mr.particulars || '',
-        code: (mr.code && mr.code !== '—' && mr.code !== '-') ? mr.code : '',
-      };
-      const newIdx = result.length;
-      result.push(entry);
-      indexEntry(newIdx, siteKey, roomKey, partKey, codeKey);
+        code: (mr.code && mr.code !== '—' && mr.code !== '-') ? mr.code.trim() : '',
+      });
     } else {
       const existing = result[matchIdx];
       const existingRoomKey = normRoom(existing.room);
@@ -685,14 +691,14 @@ export function deduplicateMaterialRates<T extends {
           ? room
           : existing.room || room || 'General';
       const preferredCode =
-        (mr.code && mr.code !== '—' && mr.code !== '-' ? mr.code : '') ||
-        (existing.code && existing.code !== '—' && existing.code !== '-' ? existing.code : '') ||
+        (mr.code && mr.code !== '—' && mr.code !== '-' ? mr.code.trim() : '') ||
+        (existing.code && existing.code !== '—' && existing.code !== '-' ? existing.code.trim() : '') ||
         '';
-      const preferredCompany = mr.company_name || existing.company_name || '';
+      const preferredCompany = (mr.company_name || existing.company_name || '').trim();
       const preferredRate = Number(mr.rate) || Number(existing.rate) || 0;
       const preferredPart = cleanParticulars || existing.particulars || existing.material || mr.particulars || '';
 
-      const merged: T = {
+      result[matchIdx] = {
         ...existing,
         ...mr,
         id: existing.id || mr.id,
@@ -705,16 +711,8 @@ export function deduplicateMaterialRates<T extends {
         code: preferredCode,
         rate: preferredRate as any,
       };
-      result[matchIdx] = merged;
-      indexEntry(
-        matchIdx,
-        siteKey,
-        normRoom(preferredRoom),
-        normPart(preferredPart),
-        normCode(preferredCode)
-      );
     }
-  });
+  }
 
   return result;
 }
