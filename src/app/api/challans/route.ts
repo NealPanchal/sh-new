@@ -181,21 +181,53 @@ function isValidChallanEntry(c: any): boolean {
   );
 }
 
-async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<any[]> {
+import {
+  fetchDocFromSupabase,
+  saveDocToSupabase,
+} from '@/lib/server-supabase';
+
+async function getDeletedChallanIds(): Promise<Set<string>> {
+  const ids = new Set<string>();
+  try {
+    const doc = await fetchDocFromSupabase('challans', 'deleted_ids');
+    if (doc && Array.isArray(doc.ids)) {
+      doc.ids.forEach((id: any) => {
+        if (id) ids.add(String(id));
+      });
+    }
+  } catch {}
+  return ids;
+}
+
+async function addDeletedChallanId(id: string): Promise<void> {
+  if (!id) return;
+  try {
+    const existing = await getDeletedChallanIds();
+    existing.add(String(id));
+    await saveDocToSupabase('challans', 'deleted_ids', {
+      ids: Array.from(existing),
+      updated_at: new Date().toISOString(),
+    });
+  } catch {}
+}
+
+async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<{ list: any[]; deletedIds: Set<string> }> {
   const localChallans = readDb();
   const map = new Map<string, any>();
+  const deletedIds = await getDeletedChallanIds();
 
   for (const c of localChallans) {
     if (!isValidChallanEntry(c)) continue;
-    if (includeDeleted || !c.is_deleted) {
-      map.set(c.id, c);
-    }
+    if (!includeDeleted && (c.is_deleted || deletedIds.has(c.id))) continue;
+    if (includeDeleted && deletedIds.has(c.id) && !c.is_deleted) continue;
+    map.set(c.id, c);
   }
 
   try {
     const remote = await fetchAllChallansFromFirestore();
     for (const rc of remote) {
       if (!isValidChallanEntry(rc)) continue;
+      if (deletedIds.has(rc.id)) continue;
       if (includeDeleted || !rc.is_deleted) {
         const existing = map.get(rc.id);
         if (!existing) {
@@ -213,7 +245,7 @@ async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<any[
     console.warn('mergeLocalAndRemoteChallans remote note:', err);
   }
 
-  return Array.from(map.values());
+  return { list: Array.from(map.values()), deletedIds };
 }
 
 function parseMonthlyChallanParts(challanNumber?: string | null, fallbackDate?: string | null) {
@@ -467,8 +499,8 @@ export async function GET(req: NextRequest) {
   }
 
   // All challans lookup: merge local database and Cloud Firestore + repair any duplicate numbers
-  let list = await mergeLocalAndRemoteChallans(includeDeleted);
-  list = await deduplicateAndRepairChallanNumbers(list, true);
+  const { list: mergedList, deletedIds } = await mergeLocalAndRemoteChallans(includeDeleted);
+  let list = await deduplicateAndRepairChallanNumbers(mergedList, true);
 
   // Global next sequential number preview for all 10 concurrent users (must see across all staff)
   if (searchParams.get('next_number') === 'true') {
@@ -530,7 +562,7 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json(
-    { success: true, challans: list },
+    { success: true, challans: list, deleted_ids: Array.from(deletedIds) },
     {
       headers: {
         'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -570,10 +602,8 @@ export async function POST(req: NextRequest) {
 
     const validChallan = validationResult.data;
     // Always merge Cloud Firestore + local DB so all 10 concurrent users share exact global numbering
-    const challans = await deduplicateAndRepairChallanNumbers(
-      await mergeLocalAndRemoteChallans(true),
-      true
-    );
+    const { list: mergedList } = await mergeLocalAndRemoteChallans(true);
+    const challans = await deduplicateAndRepairChallanNumbers(mergedList, true);
     const idx = challans.findIndex((c) => c.id === validChallan.id);
 
     // 1. Role-Based Permission Check: Employees CANNOT edit approved or delivered challans (Requirement 3)
@@ -930,6 +960,7 @@ export async function POST(req: NextRequest) {
  * Performs soft-delete or permanent delete with dual sync
  */
 export async function DELETE(req: NextRequest) {
+  return withChallanWriteLock(async () => {
   const session = getAuthenticatedSession(req);
   const operatorRole = session?.role || 'admin';
   const operatorUsername = session?.username || 'adminsh';
@@ -957,7 +988,10 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    const challans = await mergeLocalAndRemoteChallans(true);
+    // Record persistent deletion tombstone immediately so Firestore stale docs can never resurrect it
+    await addDeletedChallanId(id);
+
+    const { list: challans } = await mergeLocalAndRemoteChallans(true);
     const targetIdx = challans.findIndex((c) => c.id === id);
 
     let deletedItem: any = targetIdx >= 0 ? challans[targetIdx] : null;
@@ -1009,6 +1043,7 @@ export async function DELETE(req: NextRequest) {
       { status: 500 }
     );
   }
+  });
 }
 
 export const PUT = POST;

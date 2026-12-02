@@ -634,6 +634,8 @@ export default function EditChallanPage() {
         const token = getClientAuthToken();
         await fetch('/api/challans', {
           method: 'PUT',
+          cache: 'no-store',
+          signal: AbortSignal.timeout(8000),
           headers: {
             'Content-Type': 'application/json',
             ...(token ? { Authorization: `Bearer ${token}` } : {}),

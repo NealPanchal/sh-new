@@ -150,20 +150,26 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
 export async function deleteChallanFromFirebase(id: string): Promise<void> {
   if (!id) return;
 
-  // 1. Dual sync to Next.js server API
+  // 1. Authoritative Server DB delete first (awaited so reload / /delivery immediately drops it)
   if (typeof window !== 'undefined') {
-    const token = getClientAuthToken();
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
+    try {
+      const token = getClientAuthToken();
+      const headers: Record<string, string> = {};
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
 
-    const params = new URLSearchParams({ id, permanent: 'true' });
-    fetch(`/api/challans?${params.toString()}`, {
-      method: 'DELETE',
-      credentials: 'same-origin',
-      headers,
-    }).catch(() => {});
+      const params = new URLSearchParams({ id, permanent: 'true' });
+      await fetch(`/api/challans?${params.toString()}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(8000),
+        headers,
+      });
+    } catch (err) {
+      console.warn('Server deleteChallan note:', err);
+    }
   }
 
   // 2. Sync to Cloud Firestore: delete strictly this single document by doc ID
@@ -566,6 +572,25 @@ export function subscribeToProducts(onUpdate: (products: Product[]) => void): ()
   }
 }
 
+function syncDeletedIdsToStorage(deletedIds?: string[]) {
+  if (typeof window === 'undefined' || !Array.isArray(deletedIds) || deletedIds.length === 0) return;
+  try {
+    const raw = localStorage.getItem('showhouse_deleted_challans');
+    const current: string[] = raw ? JSON.parse(raw) : [];
+    const set = new Set<string>(Array.isArray(current) ? current : []);
+    let changed = false;
+    deletedIds.forEach((id) => {
+      if (id && !set.has(id)) {
+        set.add(id);
+        changed = true;
+      }
+    });
+    if (changed) {
+      localStorage.setItem('showhouse_deleted_challans', JSON.stringify(Array.from(set)));
+    }
+  } catch {}
+}
+
 /**
  * Fetch all challans directly from Next.js server Database API (data/challans.json)
  */
@@ -584,6 +609,9 @@ export async function fetchChallansFromServer(): Promise<Challan[]> {
     });
     if (res.ok) {
       const data = await res.json();
+      if (Array.isArray(data.deleted_ids)) {
+        syncDeletedIdsToStorage(data.deleted_ids);
+      }
       if (data.success && Array.isArray(data.challans)) {
         return data.challans as Challan[];
       }
@@ -597,15 +625,17 @@ export async function fetchChallansFromServer(): Promise<Challan[]> {
 /**
  * Subscribe to real-time challans changes from Firestore, Server API, and BroadcastChannel
  */
-export function subscribeToChallans(onUpdate: (challans: Challan[]) => void): () => void {
+export function subscribeToChallans(
+  onUpdate: (challans: Challan[], authoritative?: boolean) => void
+): () => void {
   // 1. Cross-tab real-time BroadcastChannel (0ms delay across tabs/windows on same device)
   let broadcastChannel: BroadcastChannel | null = null;
   if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
     try {
       broadcastChannel = new BroadcastChannel('showhouse_challans_sync');
       broadcastChannel.onmessage = (event) => {
-        if (event.data?.type === 'CHALLANS_UPDATED' && Array.isArray(event.data.challans) && event.data.challans.length > 0) {
-          onUpdate(event.data.challans);
+        if (event.data?.type === 'CHALLANS_UPDATED' && Array.isArray(event.data.challans)) {
+          onUpdate(event.data.challans, true);
         }
       };
     } catch {}
@@ -627,7 +657,7 @@ export function subscribeToChallans(onUpdate: (challans: Challan[]) => void): ()
         });
         // Only update if there are remote records; never wipe local records with empty list
         if (list.length > 0) {
-          onUpdate(list);
+          onUpdate(list, false);
         }
       },
       (error) => {
@@ -655,8 +685,11 @@ export function subscribeToChallans(onUpdate: (challans: Challan[]) => void): ()
         });
         if (res.ok) {
           const data = await res.json();
-          if (data.success && Array.isArray(data.challans) && data.challans.length > 0) {
-            onUpdate(data.challans);
+          if (Array.isArray(data.deleted_ids)) {
+            syncDeletedIdsToStorage(data.deleted_ids);
+          }
+          if (data.success && Array.isArray(data.challans)) {
+            onUpdate(data.challans, true);
           }
         }
       } catch {}

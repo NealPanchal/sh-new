@@ -140,9 +140,8 @@ const STORAGE_KEY = 'showhouse_demo_data';
 const DELETED_CHALLANS_KEY = 'showhouse_deleted_challans';
 const DEMO_SEEDED_KEY = 'showhouse_demo_seeded_v1';
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function isUuid(str: string): boolean {
-  return typeof str === 'string' && UUID_REGEX.test(str);
+function isValidDeletedDocId(str: string): boolean {
+  return typeof str === 'string' && str.trim().length >= 4 && !str.includes('/');
 }
 
 export function getDeletedChallanIdentifiers(): Set<string> {
@@ -152,7 +151,7 @@ export function getDeletedChallanIdentifiers(): Set<string> {
     if (raw) {
       const arr = JSON.parse(raw);
       if (Array.isArray(arr)) {
-        return new Set(arr.filter((item: string) => isUuid(item)));
+        return new Set(arr.filter((item: string) => isValidDeletedDocId(item)));
       }
     }
   } catch {}
@@ -160,7 +159,7 @@ export function getDeletedChallanIdentifiers(): Set<string> {
 }
 
 export function recordDeletedChallan(id: string): void {
-  if (typeof window === 'undefined' || !isUuid(id)) return;
+  if (typeof window === 'undefined' || !isValidDeletedDocId(id)) return;
   try {
     const set = getDeletedChallanIdentifiers();
     set.add(id);
@@ -264,7 +263,7 @@ export function initDemoStore() {
       if (raw) {
         const arr = JSON.parse(raw);
         if (Array.isArray(arr)) {
-          const cleaned = arr.filter((item: string) => isUuid(item));
+          const cleaned = arr.filter((item: string) => isValidDeletedDocId(item));
           if (cleaned.length !== arr.length) {
             localStorage.setItem(DELETED_CHALLANS_KEY, JSON.stringify(cleaned));
           }
@@ -1301,7 +1300,7 @@ export function updateShareStatus(id: string, shareStatus: ShareStatus): Challan
   return state.challans[idx];
 }
 
-export function deleteChallan(id: string): boolean {
+export function deleteChallan(id: string, skipRemoteSync = false): boolean {
   if (typeof window !== 'undefined') {
     try {
       const rawUser = localStorage.getItem('showhouse_current_user');
@@ -1322,14 +1321,16 @@ export function deleteChallan(id: string): boolean {
   state.activityLog = state.activityLog.filter((l) => l.challan_id !== id);
   saveState(state);
 
-  deleteChallanFromFirebase(id).catch((err) =>
-    console.warn('Firebase deleteChallan sync:', err)
-  );
+  if (!skipRemoteSync) {
+    deleteChallanFromFirebase(id).catch((err) =>
+      console.warn('Firebase deleteChallan sync:', err)
+    );
+  }
   broadcastChallansUpdate(state.challans);
   return state.challans.length < initialLen;
 }
 
-export function syncFromFirebase(firebaseChallans: Challan[]): void {
+export function syncFromFirebase(firebaseChallans: Challan[], authoritativeServer = false): void {
   if (!firebaseChallans || !Array.isArray(firebaseChallans)) return;
 
   const deletedSet = getDeletedChallanIdentifiers();
@@ -1339,19 +1340,30 @@ export function syncFromFirebase(firebaseChallans: Challan[]): void {
     (c) => c && c.id && c.id !== 'all_challans' && !c.id.startsWith('all_') && !c.is_deleted && !deletedSet.has(c.id) && (c.challan_number || c.customer_name)
   );
 
-  // If remote is empty and we have local challans, DO NOT wipe local challans!
-  if (activeRemote.length === 0 && state.challans.length > 0) {
+  // If remote is empty and we have local challans and not authoritative, DO NOT wipe local challans!
+  if (activeRemote.length === 0 && state.challans.length > 0 && !authoritativeServer) {
     return;
   }
+
+  const remoteIdSet = new Set(activeRemote.map((rc) => rc.id));
+  const nowMs = Date.now();
 
   // Merge local and remote safely
   const map = new Map<string, Challan>();
 
-  // 1. Keep existing local non-deleted challans
+  // 1. Keep existing local non-deleted challans (prune stale/deleted ones when authoritativeServer is true)
   state.challans.forEach((c) => {
-    if (c && c.id && c.id !== 'all_challans' && !c.id.startsWith('all_') && !c.is_deleted && !deletedSet.has(c.id) && (c.challan_number || c.customer_name)) {
-      map.set(c.id, c);
+    if (!c || !c.id || c.id === 'all_challans' || c.id.startsWith('all_') || c.is_deleted || deletedSet.has(c.id) || !(c.challan_number || c.customer_name)) {
+      return;
     }
+    if (authoritativeServer && !remoteIdSet.has(c.id)) {
+      const updatedMs = new Date(c.updated_at || c.created_at || 0).getTime();
+      // Only retain missing local records if created/updated within the last 15s (in-flight write)
+      if (nowMs - updatedMs > 15000) {
+        return;
+      }
+    }
+    map.set(c.id, c);
   });
 
   // 2. Overlay remote challans (take newer if conflict)
@@ -1369,7 +1381,7 @@ export function syncFromFirebase(firebaseChallans: Challan[]): void {
   });
 
   const merged = Array.from(map.values()).filter(
-    (c) => c && c.id && c.id !== 'all_challans' && !c.id.startsWith('all_') && (c.challan_number || c.customer_name)
+    (c) => c && c.id && c.id !== 'all_challans' && !c.id.startsWith('all_') && !deletedSet.has(c.id) && (c.challan_number || c.customer_name)
   );
   state.challans = sortChallansByNumber(merged, 'desc');
 

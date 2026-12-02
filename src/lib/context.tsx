@@ -117,9 +117,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           fetchChallansFromFirebase().catch(() => []),
           fetchChallansFromServer().catch(() => []),
         ]);
-        const combined = [...firestoreChallans, ...serverChallans];
-        if (combined.length > 0) {
-          store.syncFromFirebase(combined);
+        if (firestoreChallans.length > 0) {
+          store.syncFromFirebase(firestoreChallans, false);
+        }
+        if (serverChallans.length > 0) {
+          store.syncFromFirebase(serverChallans, true);
+        }
+        if (firestoreChallans.length > 0 || serverChallans.length > 0) {
           setChallans([...store.getChallans()]);
           setDataVersion((v) => v + 1);
         }
@@ -227,9 +231,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     // Dynamic real-time sync with Firebase, Server API, and BroadcastChannel
     import('@/lib/firebase-service').then(({ subscribeToChallans }) => {
-      const unsub = subscribeToChallans((remoteChallans) => {
-        if (remoteChallans && Array.isArray(remoteChallans) && remoteChallans.length > 0) {
-          store.syncFromFirebase(remoteChallans);
+      const unsub = subscribeToChallans((remoteChallans, authoritative) => {
+        if (remoteChallans && Array.isArray(remoteChallans) && (remoteChallans.length > 0 || authoritative)) {
+          store.syncFromFirebase(remoteChallans, Boolean(authoritative));
           setChallans([...store.getChallans()]);
           setDataVersion((v) => v + 1);
         }
@@ -262,9 +266,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         fetchProfileFromFirebase().catch(() => null),
       ]);
 
-      const combinedChallans = [...firestoreChallans, ...serverChallans];
-      if (combinedChallans.length > 0) {
-        store.syncFromFirebase(combinedChallans);
+      if (firestoreChallans.length > 0) {
+        store.syncFromFirebase(firestoreChallans, false);
+      }
+      if (serverChallans.length > 0) {
+        store.syncFromFirebase(serverChallans, true);
+      }
+      if (firestoreChallans.length > 0 || serverChallans.length > 0) {
         setChallans([...store.getChallans()]);
       }
 
@@ -414,7 +422,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!user || user.role !== 'admin') {
       return false;
     }
-    const res = store.deleteChallan(id);
+    const res = store.deleteChallan(id, true);
     setChallans([...store.getChallans()]);
     setDataVersion((v) => v + 1);
     try {

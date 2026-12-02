@@ -26,6 +26,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useApp } from '@/lib/context';
+import { getDeletedChallanIdentifiers } from '@/lib/demo-store';
 import { Challan, ChallanStatus } from '@/types';
 import { getCurrentUser, isAdmin } from '@/lib/auth';
 import { formatDateIndian, formatCurrency, cn } from '@/lib/utils';
@@ -45,6 +46,7 @@ export default function DeliveryManagementPage() {
     profile,
     updateChallan,
     updateChallanStatus,
+    reloadAllData,
     showToast,
     dataVersion,
   } = useApp();
@@ -78,13 +80,15 @@ export default function DeliveryManagementPage() {
   useEffect(() => {
     setMounted(true);
     setCurrentUser(getCurrentUser());
-  }, []);
+    reloadAllData().catch(() => {});
+  }, [reloadAllData]);
 
   // Filter valid, non-deleted challans (Strictly isolate to concerned employee if not admin)
   const activeChallans = useMemo(() => {
     if (!mounted) return [];
+    const deletedIds = getDeletedChallanIdentifiers();
     let list = (challans || []).filter(
-      (c) => !c.is_deleted && c.status !== 'void'
+      (c) => c && !c.is_deleted && c.status !== 'void' && !deletedIds.has(c.id)
     );
     if (currentUser?.role === 'employee') {
       const uName = (currentUser.name || '').toLowerCase().trim();
@@ -456,20 +460,20 @@ export default function DeliveryManagementPage() {
   }
 
   return (
-    <div className="space-y-5 p-3 sm:p-6 max-w-7xl mx-auto pb-24">
+    <div className="w-full space-y-4 pb-20">
       {/* ============================================================ */}
       {/* HEADER & TOP STATS BAR                                       */}
       {/* ============================================================ */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-xl bg-orange-100 text-[#ea580c] flex items-center justify-center shadow-xs">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-orange-100 text-[#ea580c] flex items-center justify-center shadow-xs shrink-0">
               <Truck size={20} />
             </div>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-black text-surface-900 tracking-tight flex items-center gap-2">
-                <span>Delivery Status & Dispatch</span>
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-2xl font-black text-surface-900 tracking-tight flex flex-wrap items-center gap-2">
+                <span>Delivery Status &amp; Dispatch</span>
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap">
                   Ledger Sync Active
                 </span>
               </h1>
@@ -480,7 +484,7 @@ export default function DeliveryManagementPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <Link
             href="/bills"
             className="btn-secondary py-1.5 px-3 text-xs font-semibold flex items-center gap-1.5"
@@ -579,178 +583,176 @@ export default function DeliveryManagementPage() {
       </div>
 
       {/* ============================================================ */}
-      {/* FILTER & SEARCH TOOLBAR                                      */}
+      {/* FILTER & SEARCH TOOLBAR (FULL-WIDTH, ZERO OVERFLOW)          */}
       {/* ============================================================ */}
       <div className="card p-3 sm:p-4 bg-white border border-surface-200 shadow-xs space-y-3">
-        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-          {/* Status Tabs */}
-          <div className="flex items-center gap-1 bg-surface-100 p-1 rounded-xl shrink-0 overflow-x-auto max-w-full">
-            <button
-              type="button"
-              onClick={() => setStatusTab('all')}
-              className={cn(
-                'px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
-                statusTab === 'all'
-                  ? 'bg-white text-surface-900 shadow-xs'
-                  : 'text-surface-600 hover:text-surface-900'
-              )}
-            >
-              All ({stats.total})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusTab('pending')}
-              className={cn(
-                'px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
-                statusTab === 'pending'
-                  ? 'bg-white text-amber-800 shadow-xs'
-                  : 'text-surface-600 hover:text-surface-900'
-              )}
-            >
-              Saved ({stats.pending})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusTab('out_for_delivery')}
-              className={cn(
-                'px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
-                statusTab === 'out_for_delivery'
-                  ? 'bg-white text-blue-700 shadow-xs'
-                  : 'text-surface-600 hover:text-surface-900'
-              )}
-            >
-              Out for Delivery ({stats.outForDelivery})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusTab('delivered')}
-              className={cn(
-                'px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
-                statusTab === 'delivered'
-                  ? 'bg-white text-emerald-800 shadow-xs'
-                  : 'text-surface-600 hover:text-surface-900'
-              )}
-            >
-              Delivered ({stats.delivered})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusTab('approved')}
-              className={cn(
-                'px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
-                statusTab === 'approved'
-                  ? 'bg-white text-indigo-800 shadow-xs'
-                  : 'text-surface-600 hover:text-surface-900'
-              )}
-            >
-              Signed Copy Received ({stats.approved})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusTab('partially_delivered')}
-              className={cn(
-                'px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
-                statusTab === 'partially_delivered'
-                  ? 'bg-white text-teal-800 shadow-xs'
-                  : 'text-surface-600 hover:text-surface-900'
-              )}
-            >
-              Partially Delivered ({stats.partiallyDelivered})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusTab('cancelled')}
-              className={cn(
-                'px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
-                statusTab === 'cancelled'
-                  ? 'bg-white text-rose-800 shadow-xs'
-                  : 'text-surface-600 hover:text-surface-900'
-              )}
-            >
-              Cancelled ({stats.cancelled})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusTab('goods_returned')}
-              className={cn(
-                'px-2.5 py-1.5 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
-                statusTab === 'goods_returned'
-                  ? 'bg-white text-purple-800 shadow-xs'
-                  : 'text-surface-600 hover:text-surface-900'
-              )}
-            >
-              Goods Returned ({stats.goodsReturned})
-            </button>
+        {/* Top Row: Search & Customer Filter */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <div className="relative flex-1 min-w-0">
+            <Search
+              size={14}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-surface-400 pointer-events-none"
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search Challan No, Customer, Phone, Site..."
+              className="input pl-9 pr-8 text-xs w-full py-2"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-surface-400 hover:text-surface-600"
+              >
+                <X size={14} />
+              </button>
+            )}
           </div>
 
-          {/* Search & Customer Dropdown */}
-          <div className="flex items-center gap-2 flex-1 max-w-lg">
-            <div className="relative flex-1">
-              <Search
-                size={14}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-surface-400 pointer-events-none"
-              />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search Challan No, Customer, Phone, Site..."
-                className="input pl-9 text-xs w-full py-1.5"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-surface-400 hover:text-surface-600"
-                >
-                  <X size={14} />
-                </button>
-              )}
-            </div>
+          <select
+            value={selectedCustomerId}
+            onChange={(e) => setSelectedCustomerId(e.target.value)}
+            className="select text-xs py-2 w-full sm:w-60 shrink-0"
+          >
+            <option value="all">All Customers</option>
+            {(() => {
+              if (currentUser?.role !== 'employee') {
+                return customers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name || c.business_name}
+                  </option>
+                ));
+              }
+              const activeCustIds = new Set(
+                activeChallans.map((c) => (c.customer_id || '').toLowerCase()).filter(Boolean)
+              );
+              const activeCustNames = new Set(
+                activeChallans.map((c) => (c.customer_name || '').toLowerCase().trim()).filter(Boolean)
+              );
+              const uName = (currentUser.name || '').toLowerCase().trim();
+              const uUser = (currentUser.username || '').toLowerCase().trim();
+              return customers
+                .filter((c) => {
+                  const cId = (c.id || '').toLowerCase();
+                  const cName = (c.name || c.business_name || '').toLowerCase().trim();
+                  const cr = ((c as any).created_by || '').toLowerCase().trim();
+                  const uid = ((c as any).user_id || '').toLowerCase().trim();
+                  return (
+                    activeCustIds.has(cId) ||
+                    activeCustNames.has(cName) ||
+                    (uUser && (cr === uUser || uid === uUser)) ||
+                    (uName && (cr.includes(uName) || uid.includes(uName)))
+                  );
+                })
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name || c.business_name}
+                  </option>
+                ));
+            })()}
+          </select>
+        </div>
 
-            <select
-              value={selectedCustomerId}
-              onChange={(e) => setSelectedCustomerId(e.target.value)}
-              className="select text-xs py-1.5 max-w-[180px]"
-            >
-              <option value="all">All Customers</option>
-              {(() => {
-                if (currentUser?.role !== 'employee') {
-                  return customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name || c.business_name}
-                    </option>
-                  ));
-                }
-                const activeCustIds = new Set(
-                  activeChallans.map((c) => (c.customer_id || '').toLowerCase()).filter(Boolean)
-                );
-                const activeCustNames = new Set(
-                  activeChallans.map((c) => (c.customer_name || '').toLowerCase().trim()).filter(Boolean)
-                );
-                const uName = (currentUser.name || '').toLowerCase().trim();
-                const uUser = (currentUser.username || '').toLowerCase().trim();
-                return customers
-                  .filter((c) => {
-                    const cId = (c.id || '').toLowerCase();
-                    const cName = (c.name || c.business_name || '').toLowerCase().trim();
-                    const cr = ((c as any).created_by || '').toLowerCase().trim();
-                    const uid = ((c as any).user_id || '').toLowerCase().trim();
-                    return (
-                      activeCustIds.has(cId) ||
-                      activeCustNames.has(cName) ||
-                      (uUser && (cr === uUser || uid === uUser)) ||
-                      (uName && (cr.includes(uName) || uid.includes(uName)))
-                    );
-                  })
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name || c.business_name}
-                    </option>
-                  ));
-              })()}
-            </select>
-          </div>
+        {/* Second Row: Wrapping Status Filter Pills */}
+        <div className="flex flex-wrap items-center gap-1.5 bg-surface-100/80 p-1.5 rounded-xl">
+          <button
+            type="button"
+            onClick={() => setStatusTab('all')}
+            className={cn(
+              'px-2.5 py-1 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
+              statusTab === 'all'
+                ? 'bg-white text-surface-900 shadow-xs'
+                : 'text-surface-600 hover:text-surface-900'
+            )}
+          >
+            All ({stats.total})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusTab('pending')}
+            className={cn(
+              'px-2.5 py-1 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
+              statusTab === 'pending'
+                ? 'bg-white text-amber-800 shadow-xs'
+                : 'text-surface-600 hover:text-surface-900'
+            )}
+          >
+            Saved ({stats.pending})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusTab('out_for_delivery')}
+            className={cn(
+              'px-2.5 py-1 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
+              statusTab === 'out_for_delivery'
+                ? 'bg-white text-blue-700 shadow-xs'
+                : 'text-surface-600 hover:text-surface-900'
+            )}
+          >
+            Out for Delivery ({stats.outForDelivery})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusTab('delivered')}
+            className={cn(
+              'px-2.5 py-1 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
+              statusTab === 'delivered'
+                ? 'bg-white text-emerald-800 shadow-xs'
+                : 'text-surface-600 hover:text-surface-900'
+            )}
+          >
+            Delivered ({stats.delivered})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusTab('approved')}
+            className={cn(
+              'px-2.5 py-1 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
+              statusTab === 'approved'
+                ? 'bg-white text-indigo-800 shadow-xs'
+                : 'text-surface-600 hover:text-surface-900'
+            )}
+          >
+            Signed Copy Received ({stats.approved})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusTab('partially_delivered')}
+            className={cn(
+              'px-2.5 py-1 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
+              statusTab === 'partially_delivered'
+                ? 'bg-white text-teal-800 shadow-xs'
+                : 'text-surface-600 hover:text-surface-900'
+            )}
+          >
+            Partially Delivered ({stats.partiallyDelivered})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusTab('cancelled')}
+            className={cn(
+              'px-2.5 py-1 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
+              statusTab === 'cancelled'
+                ? 'bg-white text-rose-800 shadow-xs'
+                : 'text-surface-600 hover:text-surface-900'
+            )}
+          >
+            Cancelled ({stats.cancelled})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusTab('goods_returned')}
+            className={cn(
+              'px-2.5 py-1 text-xs font-bold rounded-lg transition-colors whitespace-nowrap cursor-pointer',
+              statusTab === 'goods_returned'
+                ? 'bg-white text-purple-800 shadow-xs'
+                : 'text-surface-600 hover:text-surface-900'
+            )}
+          >
+            Goods Returned ({stats.goodsReturned})
+          </button>
         </div>
       </div>
 
@@ -768,17 +770,18 @@ export default function DeliveryManagementPage() {
           </p>
         </div>
       ) : (
-        <div className="card bg-white border border-surface-200 overflow-hidden shadow-xs">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+        <div className="space-y-3">
+          {/* Desktop Table: Fixed Full-Width Layout with ZERO Horizontal Scroll */}
+          <div className="hidden lg:block card bg-white border border-surface-200 overflow-hidden shadow-xs">
+            <table className="w-full table-fixed text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-surface-50 border-b border-surface-200 text-surface-600 font-bold uppercase text-[10px] tracking-wider">
-                  <th className="py-2.5 px-3">Challan / PO No</th>
-                  <th className="py-2.5 px-3">Customer & Site</th>
-                  <th className="py-2.5 px-3">Items & Qty</th>
-                  <th className="py-2.5 px-3 text-right">Amount (₹)</th>
-                  <th className="py-2.5 px-3 text-center">Delivery Status</th>
-                  <th className="py-2.5 px-3 text-right">Actions</th>
+                  <th className="py-2.5 px-3 w-[13%]">Challan / PO</th>
+                  <th className="py-2.5 px-3 w-[22%]">Customer &amp; Site</th>
+                  <th className="py-2.5 px-3 w-[18%]">Items &amp; Qty</th>
+                  <th className="py-2.5 px-3 w-[11%] text-right">Amount (₹)</th>
+                  <th className="py-2.5 px-3 w-[21%] text-center">Delivery Status</th>
+                  <th className="py-2.5 px-3 w-[15%] text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-100">
@@ -795,6 +798,14 @@ export default function DeliveryManagementPage() {
                   const itemsCount = Array.isArray(c.items) ? c.items.length : 0;
                   const firstItem = c.items?.[0]?.item_description || '';
                   const moreItems = itemsCount > 1 ? ` +${itemsCount - 1} more` : '';
+                  const gstText =
+                    c.apply_gst && c.apply_additional_9
+                      ? 'Inc. 18%+9% GST'
+                      : c.apply_gst
+                      ? 'Inc. 18% GST'
+                      : c.apply_additional_9
+                      ? 'Inc. 9% GST'
+                      : 'Non-GST';
 
                   return (
                     <tr
@@ -805,8 +816,8 @@ export default function DeliveryManagementPage() {
                       )}
                     >
                       {/* Challan & Date */}
-                      <td className="py-3 px-3 align-top whitespace-nowrap">
-                        <div className="font-extrabold text-surface-900 flex items-center gap-1.5">
+                      <td className="py-3 px-3 align-top">
+                        <div className="font-extrabold text-surface-900 truncate">
                           <Link
                             href={`/challans/${c.id}`}
                             className="hover:text-[#ea580c] transition-colors underline decoration-dotted"
@@ -815,61 +826,66 @@ export default function DeliveryManagementPage() {
                           </Link>
                         </div>
                         <div className="text-[10px] text-surface-500 mt-0.5 flex items-center gap-1">
-                          <Calendar size={11} />
-                          <span>{formatDateIndian(c.challan_date || c.created_at)}</span>
+                          <Calendar size={10} className="shrink-0" />
+                          <span className="truncate">{formatDateIndian(c.challan_date || c.created_at)}</span>
                         </div>
                         {c.reference_number && c.reference_number !== c.challan_number && (
-                          <div className="text-[10px] text-surface-400 mt-0.5">
+                          <div className="text-[10px] text-surface-400 mt-0.5 truncate" title={c.reference_number}>
                             PO: {c.reference_number}
                           </div>
                         )}
                       </td>
 
                       {/* Customer & Site */}
-                      <td className="py-3 px-3 align-top min-w-[200px]">
-                        <div className="font-bold text-surface-900">{c.customer_name}</div>
-                        <div className="text-[11px] text-surface-500 mt-0.5 flex items-center gap-1">
-                          <MapPin size={11} className="shrink-0 text-surface-400" />
-                          <span className="truncate max-w-[220px]">
+                      <td className="py-3 px-3 align-top">
+                        <div className="font-bold text-surface-900 truncate" title={c.customer_name}>
+                          {c.customer_name}
+                        </div>
+                        <div
+                          className="text-[11px] text-surface-500 mt-0.5 flex items-center gap-1 min-w-0"
+                          title={c.site_name || c.delivery_address || 'Main Address'}
+                        >
+                          <MapPin size={10} className="shrink-0 text-surface-400" />
+                          <span className="truncate">
                             {c.site_name || c.delivery_address || 'Main Address'}
                           </span>
                         </div>
                         {targetPhone && (
-                          <div className="text-[11px] text-emerald-700 mt-0.5 flex items-center gap-1 font-medium">
-                            <Phone size={10} />
-                            <span>{targetPhone}</span>
+                          <div className="text-[11px] text-emerald-700 mt-0.5 flex items-center gap-1 font-medium truncate">
+                            <Phone size={10} className="shrink-0" />
+                            <span className="truncate">{targetPhone}</span>
                           </div>
                         )}
                       </td>
 
                       {/* Items & Qty */}
-                      <td className="py-3 px-3 align-top min-w-[160px]">
-                        <div className="font-bold text-surface-800">
+                      <td className="py-3 px-3 align-top">
+                        <div className="font-bold text-surface-800 truncate">
                           {c.total_quantity || 0} sheets / items
                         </div>
-                        <div className="text-[11px] text-surface-500 truncate max-w-[200px] mt-0.5" title={firstItem}>
+                        <div className="text-[11px] text-surface-500 truncate mt-0.5" title={firstItem}>
                           {firstItem ? `${firstItem}${moreItems}` : `${itemsCount} line items`}
                         </div>
                       </td>
 
                       {/* Amount */}
-                      <td className="py-3 px-3 align-top text-right whitespace-nowrap">
-                        <div className="font-black text-surface-900">
+                      <td className="py-3 px-3 align-top text-right">
+                        <div className="font-black text-surface-900 truncate">
                           ₹{Number(c.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </div>
-                        <div className="text-[10px] text-surface-400 mt-0.5">
-                          {c.apply_gst ? 'Inc. 18% GST' : 'Non-GST'}
+                        <div className="text-[10px] text-surface-400 mt-0.5 truncate">
+                          {gstText}
                         </div>
                       </td>
 
                       {/* Delivery Status & Dropdown (Checkbox + 7 Status Options) */}
-                      <td className="py-3 px-3 align-top min-w-[210px]">
+                      <td className="py-3 px-3 align-top">
                         {currentUser?.role === 'employee' ? (
                           <div className="space-y-1 bg-surface-50 p-2 rounded-lg border border-surface-200">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span
                                 className={cn(
-                                  "px-2 py-1 rounded-md border text-xs font-bold inline-block shadow-2xs",
+                                  "px-2 py-0.5 rounded-md border text-[11px] font-bold inline-block shadow-2xs",
                                   isApproved
                                     ? "bg-indigo-50 text-indigo-800 border-indigo-300"
                                     : isDelivered
@@ -886,7 +902,7 @@ export default function DeliveryManagementPage() {
                                 )}
                               >
                                 {isApproved
-                                  ? 'Approve — Signed Copy Received'
+                                  ? 'Approve — Signed Copy'
                                   : isDelivered
                                   ? 'Delivered'
                                   : isOut
@@ -912,8 +928,7 @@ export default function DeliveryManagementPage() {
                           </div>
                         ) : (
                         <div className="space-y-1.5 bg-surface-50/80 p-2 rounded-lg border border-surface-200">
-                          {/* [ ] Mark as Approved Checkbox */}
-                          <label className="flex items-center gap-2 cursor-pointer font-bold text-zinc-900 select-none text-xs">
+                          <label className="flex items-center gap-1.5 cursor-pointer font-bold text-zinc-900 select-none text-[11px]">
                             <input
                               type="checkbox"
                               checked={isApproved}
@@ -922,14 +937,12 @@ export default function DeliveryManagementPage() {
                                 const isChecked = e.target.checked;
                                 handleUpdateDeliveryStatus(c, isChecked ? 'approved' : 'pending', isChecked);
                               }}
-                              className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-400 cursor-pointer disabled:opacity-50"
+                              className="w-3.5 h-3.5 rounded text-emerald-600 focus:ring-emerald-400 cursor-pointer disabled:opacity-50 shrink-0"
                             />
-                            <span className="text-xs">Approve — Signed Copy Received</span>
+                            <span className="truncate">Signed Copy Received</span>
                           </label>
 
-                          {/* Status Dropdown with 7 exact options */}
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-zinc-500 font-semibold text-[11px]">Status:</span>
+                          <div className="flex items-center gap-1 min-w-0">
                             <select
                               value={c.status || 'pending'}
                               disabled={isUpdating}
@@ -938,7 +951,7 @@ export default function DeliveryManagementPage() {
                                 handleUpdateDeliveryStatus(c, newStatus, newStatus === 'approved');
                               }}
                               className={cn(
-                                "px-2 py-0.5 rounded-md border text-xs font-bold shadow-2xs cursor-pointer flex-1",
+                                "px-2 py-0.5 rounded-md border text-[11px] font-bold shadow-2xs cursor-pointer w-full min-w-0",
                                 isApproved
                                   ? "bg-indigo-50 text-indigo-800 border-indigo-300"
                                   : isDelivered
@@ -964,145 +977,147 @@ export default function DeliveryManagementPage() {
                             </select>
                           </div>
 
-                          {/* Ledger Status Note */}
                           {(isApproved || isDelivered) && (
-                            <div className="text-[10px] text-emerald-700 font-bold flex items-center gap-1 pt-0.5">
-                              <CheckCircle2 size={11} className="text-emerald-600" />
-                              <span>In Party Ledger ✓</span>
-                              {(c.approved_at || c.delivered_at) && (
-                                <span className="text-surface-400 font-normal">
-                                  ({formatDateIndian((c.approved_at || c.delivered_at)!)})
-                                </span>
-                              )}
+                            <div className="text-[10px] text-emerald-700 font-bold flex items-center gap-1 truncate">
+                              <CheckCircle2 size={10} className="text-emerald-600 shrink-0" />
+                              <span className="truncate">
+                                In Ledger ✓ {(c.approved_at || c.delivered_at) ? `(${formatDateIndian((c.approved_at || c.delivered_at)!)})` : ''}
+                              </span>
                             </div>
                           )}
                         </div>
                         )}
                       </td>
 
-                      {/* Actions */}
-                      <td className="py-3 px-3 align-top text-right whitespace-nowrap">
+                      {/* Actions (Compact Wrapping Buttons, Always 100% Inside Card) */}
+                      <td className="py-3 px-2.5 align-top text-right">
                         {currentUser?.role === 'employee' ? (
-                          <div className="flex items-center justify-end gap-1.5">
+                          <div className="flex flex-wrap items-center justify-end gap-1">
                             <Link
                               href={`/challans/${c.id}`}
-                              className="py-1 px-2.5 bg-surface-100 hover:bg-surface-200 text-surface-800 font-bold rounded-lg text-xs flex items-center gap-1 border border-surface-300 transition-colors"
+                              className="py-1 px-2 bg-surface-100 hover:bg-surface-200 text-surface-800 font-bold rounded-lg text-[11px] flex items-center gap-1 border border-surface-300 transition-colors"
                               title="View official challan details"
                             >
-                              <Eye size={12} />
+                              <Eye size={11} />
                               <span>View</span>
                             </Link>
                             {targetPhone && (
                               <button
                                 type="button"
                                 onClick={() => handleResendWhatsApp(c)}
-                                className="py-1 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-lg text-xs flex items-center gap-1.5 border border-emerald-200 transition-colors cursor-pointer"
+                                className="py-1 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-lg text-[11px] flex items-center gap-1 border border-emerald-200 transition-colors cursor-pointer"
                                 title="Share delivery confirmation on WhatsApp"
                               >
-                                <Send size={12} />
-                                <span>WhatsApp</span>
+                                <Send size={11} />
+                                <span>WA</span>
                               </button>
                             )}
                           </div>
                         ) : (
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex flex-wrap items-center justify-end gap-1">
                           {!isApproved ? (
                             <>
-                              {/* 1-Click "Approve (Signed Copy Received)" Button */}
                               <button
                                 type="button"
                                 disabled={isUpdating}
                                 onClick={() => handleMarkAsApproved(c)}
-                                className="py-1 px-2.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold rounded-lg text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                                className="py-1 px-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold rounded-lg text-[11px] flex items-center gap-1 shadow-xs transition-all cursor-pointer disabled:opacity-50"
                                 title="Admin: Mark Approved — Signed Copy Received and add to Party Ledger"
                               >
                                 {isUpdating ? (
                                   <span>Saving...</span>
                                 ) : (
                                   <>
-                                    <CheckCircle2 size={13} />
-                                    <span>Approve (Signed Copy)</span>
+                                    <CheckCircle2 size={11} />
+                                    <span>Approve</span>
                                   </>
                                 )}
                               </button>
 
-                              {/* Mark In Transit */}
                               {!isOut && (
                                 <button
                                   type="button"
                                   disabled={isUpdating}
                                   onClick={() => handleMarkOutForDelivery(c)}
-                                  className="py-1 px-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold rounded-lg text-xs flex items-center gap-1 border border-blue-200 transition-colors cursor-pointer"
+                                  className="py-1 px-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold rounded-lg text-[11px] flex items-center gap-1 border border-blue-200 transition-colors cursor-pointer"
                                   title="Mark Out for Delivery (In Transit)"
                                 >
-                                  <Truck size={12} />
+                                  <Truck size={11} />
                                   <span>Out</span>
+                                </button>
+                              )}
+
+                              {!isDelivered && (
+                                <button
+                                  type="button"
+                                  disabled={isUpdating}
+                                  onClick={() => handleMarkAsDelivered(c)}
+                                  className="py-1 px-2 bg-teal-50 hover:bg-teal-100 text-teal-800 font-semibold rounded-lg text-[11px] flex items-center gap-1 border border-teal-200 transition-colors cursor-pointer"
+                                  title="Mark Delivered & send WhatsApp"
+                                >
+                                  <Check size={11} />
+                                  <span>Delivered</span>
                                 </button>
                               )}
 
                               {c.status === 'goods_returned' && (
                                 <Link
                                   href={`/returns`}
-                                  className="py-1 px-2.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-xs flex items-center gap-1 shadow-2xs transition-colors"
+                                  className="py-1 px-2 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-[11px] flex items-center gap-1 shadow-2xs transition-colors"
                                   title="View Return Note & Issue Replacement Challan"
                                 >
-                                  <RotateCcw size={12} />
-                                  <span>Return / New Challan</span>
+                                  <RotateCcw size={11} />
+                                  <span>Return</span>
                                 </Link>
                               )}
                             </>
                           ) : (
                             <>
-                              {/* 1-Click "Mark as Delivered" if not yet delivered */}
                               {!isDelivered && (
                                 <button
                                   type="button"
                                   disabled={isUpdating}
                                   onClick={() => handleMarkAsDelivered(c)}
-                                  className="py-1 px-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg text-xs flex items-center gap-1 border border-blue-200 transition-colors cursor-pointer"
+                                  className="py-1 px-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg text-[11px] flex items-center gap-1 border border-blue-200 transition-colors cursor-pointer"
                                   title="Mark Delivered & send customer WhatsApp notification"
                                 >
-                                  <Truck size={12} />
+                                  <Truck size={11} />
                                   <span>Delivered</span>
                                 </button>
                               )}
 
-                              {/* Re-send WhatsApp Confirmation */}
                               <button
                                 type="button"
                                 onClick={() => handleResendWhatsApp(c)}
-                                className="py-1 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-lg text-xs flex items-center gap-1.5 border border-emerald-200 transition-colors cursor-pointer"
+                                className="py-1 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-lg text-[11px] flex items-center gap-1 border border-emerald-200 transition-colors cursor-pointer"
                                 title="Re-send delivery confirmation message on WhatsApp"
                               >
-                                <Send size={12} />
-                                <span>WhatsApp</span>
+                                <Send size={11} />
+                                <span>WA</span>
                               </button>
 
-                              {/* View in Ledger */}
                               <Link
                                 href={`/ledger?party=${encodeURIComponent(c.customer_id || c.customer_name)}`}
-                                className="py-1 px-2.5 bg-orange-50 hover:bg-orange-100 text-[#ea580c] font-bold rounded-lg text-xs flex items-center gap-1 border border-orange-200 transition-colors"
+                                className="py-1 px-2 bg-orange-50 hover:bg-orange-100 text-[#ea580c] font-bold rounded-lg text-[11px] flex items-center gap-1 border border-orange-200 transition-colors"
                                 title="View customer's Party Ledger"
                               >
-                                <BookOpen size={12} />
+                                <BookOpen size={11} />
                                 <span>Ledger</span>
                               </Link>
 
-                              {/* Revert / Undo Approval (Admin Only) */}
                               {isAdmin() && (
                                 <button
                                   type="button"
                                   onClick={() => handleUndoDelivery(c)}
-                                  className="p-1 text-surface-400 hover:text-rose-600 rounded-md transition-colors"
+                                  className="p-1 text-surface-400 hover:text-rose-600 rounded-md transition-colors cursor-pointer"
                                   title="Admin: Revert approval status to Pending"
                                 >
-                                  <RotateCcw size={13} />
+                                  <RotateCcw size={12} />
                                 </button>
                               )}
                             </>
                           )}
 
-                          {/* View PDF */}
                           <button
                             type="button"
                             onClick={() => {
@@ -1114,10 +1129,10 @@ export default function DeliveryManagementPage() {
                                 });
                               }
                             }}
-                            className="p-1.5 text-surface-500 hover:text-surface-900 hover:bg-surface-100 rounded-lg transition-colors cursor-pointer"
+                            className="p-1 text-surface-500 hover:text-surface-900 hover:bg-surface-100 rounded-lg transition-colors cursor-pointer"
                             title="Download / Print A5 Challan PDF"
                           >
-                            <Eye size={14} />
+                            <Eye size={13} />
                           </button>
                         </div>
                         )}
@@ -1127,6 +1142,191 @@ export default function DeliveryManagementPage() {
                 })}
               </tbody>
             </table>
+          </div>
+
+          {/* Mobile & Tablet Clean Card Layout (Zero Horizontal Scroll) */}
+          <div className="lg:hidden space-y-2.5">
+            {filteredChallans.map((c) => {
+              const isApproved = c.status === 'approved' || Boolean(c.is_approved);
+              const isDelivered =
+                c.status === 'delivered' ||
+                (c as any).delivery_status === 'delivered' ||
+                Boolean(c.is_delivered);
+              const isOut = c.status === 'out_for_delivery';
+              const isUpdating = updatingId === c.id;
+              const targetPhone = resolveCustomerPhone(c, customers, challans);
+              const itemsCount = Array.isArray(c.items) ? c.items.length : 0;
+              const firstItem = c.items?.[0]?.item_description || '';
+              const moreItems = itemsCount > 1 ? ` +${itemsCount - 1} more` : '';
+
+              return (
+                <div
+                  key={c.id}
+                  className={cn(
+                    'card p-3.5 bg-white border border-surface-200 shadow-xs space-y-2.5',
+                    isDelivered && 'border-emerald-200 bg-emerald-50/15'
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <Link
+                        href={`/challans/${c.id}`}
+                        className="font-black text-sm text-surface-900 hover:text-[#ea580c] underline decoration-dotted"
+                      >
+                        {c.challan_number || c.reference_number}
+                      </Link>
+                      <div className="text-[11px] text-surface-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                        <span>{formatDateIndian(c.challan_date || c.created_at)}</span>
+                        {c.reference_number && c.reference_number !== c.challan_number && (
+                          <span>• PO: {c.reference_number}</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-black text-sm text-surface-900">
+                        ₹{Number(c.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </div>
+                      <div className="text-[10px] text-surface-500">
+                        {c.total_quantity || 0} items
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-xs border-t border-surface-100 pt-2 space-y-1">
+                    <div className="font-bold text-surface-900 truncate">{c.customer_name}</div>
+                    <div className="text-[11px] text-surface-500 truncate flex items-center gap-1">
+                      <MapPin size={11} className="shrink-0" />
+                      <span className="truncate">{c.site_name || c.delivery_address || 'Main Address'}</span>
+                    </div>
+                    {targetPhone && (
+                      <div className="text-[11px] text-emerald-700 font-medium flex items-center gap-1">
+                        <Phone size={10} />
+                        <span>{targetPhone}</span>
+                      </div>
+                    )}
+                    <div className="text-[11px] text-surface-500 truncate">
+                      {firstItem ? `${firstItem}${moreItems}` : `${itemsCount} line items`}
+                    </div>
+                  </div>
+
+                  {currentUser?.role !== 'employee' ? (
+                    <div className="space-y-2 pt-2 border-t border-surface-100">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="flex items-center gap-1.5 text-[11px] font-bold text-zinc-900">
+                          <input
+                            type="checkbox"
+                            checked={isApproved}
+                            disabled={isUpdating}
+                            onChange={(e) => {
+                              const isChecked = e.target.checked;
+                              handleUpdateDeliveryStatus(c, isChecked ? 'approved' : 'pending', isChecked);
+                            }}
+                            className="w-4 h-4 rounded text-emerald-600"
+                          />
+                          <span>Signed Copy</span>
+                        </label>
+                        <select
+                          value={c.status || 'pending'}
+                          disabled={isUpdating}
+                          onChange={(e) => {
+                            const newStatus = e.target.value as ChallanStatus;
+                            handleUpdateDeliveryStatus(c, newStatus, newStatus === 'approved');
+                          }}
+                          className="select py-1 px-2 text-xs font-bold flex-1 max-w-[200px]"
+                        >
+                          <option value="pending">Saved</option>
+                          <option value="out_for_delivery">Out for Delivery</option>
+                          <option value="delivered">Delivered</option>
+                          <option value="approved">Approve — Signed Copy Received</option>
+                          <option value="partially_delivered">Partially Delivered</option>
+                          <option value="cancelled">Cancelled</option>
+                          <option value="goods_returned">Goods Returned</option>
+                        </select>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {!isApproved && (
+                          <button
+                            type="button"
+                            disabled={isUpdating}
+                            onClick={() => handleMarkAsApproved(c)}
+                            className="flex-1 py-1.5 px-2.5 bg-emerald-600 text-white font-bold rounded-lg text-xs flex items-center justify-center gap-1"
+                          >
+                            <CheckCircle2 size={13} />
+                            <span>{isUpdating ? 'Saving...' : 'Approve'}</span>
+                          </button>
+                        )}
+                        {!isOut && !isApproved && (
+                          <button
+                            type="button"
+                            disabled={isUpdating}
+                            onClick={() => handleMarkOutForDelivery(c)}
+                            className="py-1.5 px-2.5 bg-blue-50 text-blue-700 border border-blue-200 font-bold rounded-lg text-xs flex items-center gap-1"
+                          >
+                            <Truck size={13} />
+                            <span>Out</span>
+                          </button>
+                        )}
+                        {!isDelivered && (
+                          <button
+                            type="button"
+                            disabled={isUpdating}
+                            onClick={() => handleMarkAsDelivered(c)}
+                            className="py-1.5 px-2.5 bg-teal-50 text-teal-800 border border-teal-200 font-bold rounded-lg text-xs flex items-center gap-1"
+                          >
+                            <Check size={13} />
+                            <span>Delivered</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleResendWhatsApp(c)}
+                          className="py-1.5 px-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold rounded-lg text-xs flex items-center gap-1"
+                        >
+                          <Send size={12} />
+                          <span>WA</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (profile) {
+                              downloadChallanPDF({ challan: c, items: c.items || [], profile });
+                            }
+                          }}
+                          className="py-1.5 px-2.5 bg-surface-100 text-surface-700 rounded-lg text-xs font-bold flex items-center gap-1"
+                        >
+                          <Eye size={13} />
+                          <span>PDF</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-surface-100">
+                      <span className="text-[11px] font-bold text-surface-700 uppercase">
+                        Status: {c.status || 'Saved'}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Link
+                          href={`/challans/${c.id}`}
+                          className="py-1 px-2.5 bg-surface-100 text-surface-800 rounded-lg text-xs font-bold"
+                        >
+                          View
+                        </Link>
+                        {targetPhone && (
+                          <button
+                            type="button"
+                            onClick={() => handleResendWhatsApp(c)}
+                            className="py-1 px-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-bold"
+                          >
+                            WhatsApp
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
