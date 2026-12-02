@@ -11,17 +11,23 @@ import {
   reorderCustomerSites,
   recordAuditLog,
 } from '@/lib/server-accounting';
+import { syncFromFirestoreIfCold } from '@/lib/server-storage';
+import { deduplicateCustomerSites } from '@/lib/utils';
 import { CustomerSite } from '@/types';
 
 export async function GET(req: NextRequest) {
+  await Promise.all([
+    syncFromFirestoreIfCold('customer_sites.json', [], true),
+    syncFromFirestoreIfCold('customers.json', [], true),
+  ]);
   const { searchParams } = new URL(req.url);
   const customerId = searchParams.get('customerId');
 
   let list: CustomerSite[] = [];
   if (customerId) {
-    list = getSitesByCustomerId(customerId);
+    list = deduplicateCustomerSites(getSitesByCustomerId(customerId));
   } else {
-    list = getCustomerSites();
+    list = deduplicateCustomerSites(getCustomerSites());
   }
 
   return NextResponse.json({ success: true, sites: list });

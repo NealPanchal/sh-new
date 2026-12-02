@@ -69,6 +69,8 @@ const challanSchema = z.object({
   delivery_address: z.string().nullish(),
   site_id: z.string().nullish(),
   site_name: z.string().nullish(),
+  site_incharge: z.string().nullish(),
+  site_incharge_phone: z.string().nullish(),
   reference_number: z.string().nullish(),
   notes: z.string().nullish(),
   prepared_by: z.string().nullish(),

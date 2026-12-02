@@ -3,6 +3,8 @@
 import React, { useState } from 'react';
 import { Customer, CustomerSite } from '@/types';
 import { useApp } from '@/lib/context';
+import { deduplicateCustomerSites } from '@/lib/utils';
+import { getClientAuthToken } from '@/lib/auth';
 import { X, Building2, Plus, MapPin, Check } from 'lucide-react';
 
 interface SiteModalProps {
@@ -15,7 +17,9 @@ interface SiteModalProps {
 export function SiteModal({ customer, editSite, onClose, onSaved }: SiteModalProps) {
   const { updateCustomer, showToast } = useApp();
 
-  const existingSites: CustomerSite[] = Array.isArray(customer.sites) ? [...customer.sites] : [];
+  const existingSites: CustomerSite[] = deduplicateCustomerSites(
+    Array.isArray(customer.sites) ? [...customer.sites] : []
+  );
   const nextSiteNum = existingSites.length + 1;
 
   const [siteName, setSiteName] = useState(
@@ -25,13 +29,13 @@ export function SiteModal({ customer, editSite, onClose, onSaved }: SiteModalPro
     editSite?.site_address || ''
   );
   const [contactPerson, setContactPerson] = useState(
-    editSite?.contact_person || ''
+    editSite?.contact_person || (editSite as any)?.site_incharge || ''
   );
   const [phone, setPhone] = useState(
-    editSite?.phone || ''
+    editSite?.phone || (editSite as any)?.incharge_phone || ''
   );
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!siteName.trim()) {
       showToast('Please enter a site name or label (e.g. Site 2)', 'error');
       return;
@@ -50,35 +54,45 @@ export function SiteModal({ customer, editSite, onClose, onSaved }: SiteModalPro
       site_address: siteAddress.trim(),
       location: siteAddress.trim(),
       contact_person: contactPerson.trim() || undefined,
+      site_incharge: contactPerson.trim() || undefined,
       phone: phone.trim() || undefined,
       created_at: editSite?.created_at || new Date().toISOString(),
       updated_at: new Date().toISOString(),
       is_active: true,
-    };
+    } as CustomerSite;
 
     let updatedSites: CustomerSite[] = [];
     if (editSite) {
-      updatedSites = existingSites.map((s) => (s.id === editSite.id ? newSite : s));
+      updatedSites = deduplicateCustomerSites(
+        existingSites.map((s) => (s.id === editSite.id ? newSite : s))
+      );
     } else {
-      updatedSites = [...existingSites, newSite];
+      updatedSites = deduplicateCustomerSites([...existingSites, newSite]);
     }
 
     updateCustomer(customer.id, {
       sites: updatedSites,
     });
 
-    // Also sync to server /api/sites
-    fetch('/api/sites', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        customer_id: customer.id,
-        site_name: siteName.trim(),
-        site_address: siteAddress.trim(),
-        contact_person: contactPerson.trim() || undefined,
-        phone: phone.trim() || undefined,
-      }),
-    }).catch(() => {});
+    // Sync to server /api/sites with authentication header
+    try {
+      const token = getClientAuthToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      await fetch('/api/sites', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({
+          id: newSite.id,
+          customer_id: customer.id,
+          site_name: siteName.trim(),
+          site_address: siteAddress.trim(),
+          contact_person: contactPerson.trim() || undefined,
+          phone: phone.trim() || undefined,
+        }),
+      });
+    } catch {}
 
     showToast(`Site "${siteName}" saved successfully!`, 'success');
     if (onSaved) onSaved(newSite);

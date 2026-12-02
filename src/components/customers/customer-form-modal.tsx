@@ -7,7 +7,7 @@ import { useApp } from '@/lib/context';
 import { customerSchema, CustomerFormValues } from '@/lib/validations';
 import { X, Plus, Trash2, User, Building2, Compass, CreditCard } from 'lucide-react';
 import { getCurrentUser } from '@/lib/auth';
-import { cn } from '@/lib/utils';
+import { cn, deduplicateCustomerSites } from '@/lib/utils';
 
 interface CustomerFormModalProps {
   editId: string | null;
@@ -41,8 +41,8 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
 
   const [isPartyArchitect, setIsPartyArchitect] = useState(false);
   const [creditStatus, setCreditStatus] = useState<'credit' | 'no_credit'>('credit');
-  const [customerSites, setCustomerSites] = useState<Array<{ id: string; site_name: string; site_address: string }>>([
-    { id: 'site_1', site_name: 'Site 1', site_address: '' },
+  const [customerSites, setCustomerSites] = useState<Array<{ id: string; site_name: string; site_address: string; contact_person?: string; phone?: string }>>([
+    { id: 'site_1', site_name: 'Site 1', site_address: '', contact_person: '', phone: '' },
   ]);
 
   useEffect(() => {
@@ -67,39 +67,46 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
         });
         if (Array.isArray(customer.sites) && customer.sites.length > 0) {
           setCustomerSites(
-            customer.sites.map((s, idx) => ({
+            deduplicateCustomerSites(customer.sites).map((s, idx) => ({
               id: s.id || `site_${idx + 1}`,
               site_name: s.site_name || `Site ${idx + 1}`,
               site_address: s.site_address || '',
+              contact_person: s.contact_person || (s as any).site_incharge || '',
+              phone: s.phone || (s as any).incharge_phone || '',
             }))
           );
         } else if (customer.delivery_address) {
           setCustomerSites([
-            { id: `site_1_${customer.id}`, site_name: 'Site 1', site_address: customer.delivery_address },
+            { id: `site_1_${customer.id}`, site_name: 'Site 1', site_address: customer.delivery_address, contact_person: '', phone: '' },
           ]);
         } else {
-          setCustomerSites([{ id: 'site_1', site_name: 'Site 1', site_address: '' }]);
+          setCustomerSites([{ id: 'site_1', site_name: 'Site 1', site_address: '', contact_person: '', phone: '' }]);
         }
       }
     } else {
       setIsPartyArchitect(false);
-      setCustomerSites([{ id: 'site_1', site_name: 'Site 1', site_address: '' }]);
+      setCustomerSites([{ id: 'site_1', site_name: 'Site 1', site_address: '', contact_person: '', phone: '' }]);
     }
   }, [editId, getCustomer, reset]);
 
   const onSubmit = (data: CustomerFormValues) => {
-    let validSites = customerSites
-      .filter((s) => (s.site_name && s.site_name.trim()) || (s.site_address && s.site_address.trim()))
-      .map((s, idx) => ({
-        id: s.id || `site_${editId || 'new'}_${Date.now()}_${idx}`,
-        customer_id: editId || '',
-        site_name: s.site_name?.trim() || `Site ${idx + 1}`,
-        name: s.site_name?.trim() || `Site ${idx + 1}`,
-        site_address: s.site_address?.trim() || data.delivery_address?.trim() || '',
-        location: s.site_address?.trim() || data.delivery_address?.trim() || '',
-        created_at: new Date().toISOString(),
-        is_active: true,
-      }));
+    let validSites = deduplicateCustomerSites(
+      customerSites
+        .filter((s) => (s.site_name && s.site_name.trim()) || (s.site_address && s.site_address.trim()))
+        .map((s, idx) => ({
+          id: s.id || `site_${editId || 'new'}_${Date.now()}_${idx}`,
+          customer_id: editId || '',
+          site_name: s.site_name?.trim() || `Site ${idx + 1}`,
+          name: s.site_name?.trim() || `Site ${idx + 1}`,
+          site_address: s.site_address?.trim() || data.delivery_address?.trim() || '',
+          location: s.site_address?.trim() || data.delivery_address?.trim() || '',
+          contact_person: s.contact_person?.trim() || undefined,
+          site_incharge: s.contact_person?.trim() || undefined,
+          phone: s.phone?.trim() || undefined,
+          created_at: new Date().toISOString(),
+          is_active: true,
+        }))
+    );
 
     if (validSites.length === 0 && data.delivery_address?.trim()) {
       validSites = [
@@ -110,6 +117,9 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
           name: 'Site 1',
           site_address: data.delivery_address.trim(),
           location: data.delivery_address.trim(),
+          contact_person: undefined,
+          site_incharge: undefined,
+          phone: undefined,
           created_at: new Date().toISOString(),
           is_active: true,
         },
@@ -143,9 +153,10 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
       is_credit_blocked: creditStatus === 'no_credit',
       // Retain existing material rates if editing so they are never lost
       material_rates: existingCust?.material_rates || [],
-      created_by: user?.username || 'admin',
-      creator_name: user?.name || user?.username || 'Admin SH',
-      user_id: user?.username || 'admin',
+      // Retain original creator identity so Admin edits never drop an employee's customer
+      created_by: existingCust?.created_by || user?.username || 'admin',
+      creator_name: existingCust?.creator_name || user?.name || user?.username || 'Admin SH',
+      user_id: existingCust?.user_id || existingCust?.created_by || user?.username || 'admin',
     };
 
     if (editId) {
@@ -338,6 +349,8 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
                       id: `site_${Date.now()}`,
                       site_name: `Site ${prev.length + 1}`,
                       site_address: '',
+                      contact_person: '',
+                      phone: '',
                     },
                   ])
                 }
@@ -348,51 +361,83 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
               </button>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {customerSites.map((site, sIdx) => (
-                <div key={site.id || sIdx} className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={site.site_name}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setCustomerSites((prev) => {
-                        const copy = [...prev];
-                        copy[sIdx] = { ...copy[sIdx], site_name: val };
-                        return copy;
-                      });
-                    }}
-                    placeholder={`Site ${sIdx + 1}`}
-                    className="input text-xs font-bold w-28 shrink-0 bg-white"
-                  />
-                  <input
-                    type="text"
-                    value={site.site_address}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setCustomerSites((prev) => {
-                        const copy = [...prev];
-                        copy[sIdx] = { ...copy[sIdx], site_address: val };
-                        return copy;
-                      });
-                    }}
-                    placeholder={
-                      sIdx === 0
-                        ? (isPartyArchitect ? 'Studio / Office / Site Address (Primary)' : 'Primary Delivery Site Address (e.g. 2902, Runwal Sanctuary, Mulund)')
-                        : `Site ${sIdx + 1} Address`
-                    }
-                    className="input text-xs flex-1 bg-white"
-                  />
-                  {customerSites.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setCustomerSites((prev) => prev.filter((_, i) => i !== sIdx))}
-                      className="p-1.5 text-surface-400 hover:text-rose-600 cursor-pointer"
-                      title="Remove site"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  )}
+                <div key={site.id || sIdx} className="p-2 bg-white rounded-lg border border-surface-200 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={site.site_name}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCustomerSites((prev) => {
+                          const copy = [...prev];
+                          copy[sIdx] = { ...copy[sIdx], site_name: val };
+                          return copy;
+                        });
+                      }}
+                      placeholder={`Site ${sIdx + 1}`}
+                      className="input text-xs font-bold w-28 shrink-0 bg-surface-50"
+                    />
+                    <input
+                      type="text"
+                      value={site.site_address}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCustomerSites((prev) => {
+                          const copy = [...prev];
+                          copy[sIdx] = { ...copy[sIdx], site_address: val };
+                          return copy;
+                        });
+                      }}
+                      placeholder={
+                        sIdx === 0
+                          ? (isPartyArchitect ? 'Studio / Office / Site Address (Primary)' : 'Primary Delivery Site Address (e.g. 2902, Runwal Sanctuary, Mulund)')
+                          : `Site ${sIdx + 1} Address`
+                      }
+                      className="input text-xs flex-1 bg-surface-50"
+                    />
+                    {customerSites.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomerSites((prev) => prev.filter((_, i) => i !== sIdx))}
+                        className="p-1.5 text-surface-400 hover:text-rose-600 cursor-pointer"
+                        title="Remove site"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={site.contact_person || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCustomerSites((prev) => {
+                          const copy = [...prev];
+                          copy[sIdx] = { ...copy[sIdx], contact_person: val };
+                          return copy;
+                        });
+                      }}
+                      placeholder="Site Contact Person / Incharge Name"
+                      className="input text-[11px] bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={site.phone || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCustomerSites((prev) => {
+                          const copy = [...prev];
+                          copy[sIdx] = { ...copy[sIdx], phone: val };
+                          return copy;
+                        });
+                      }}
+                      placeholder="Site Contact Phone (e.g. 9876543210)"
+                      className="input text-[11px] font-mono bg-white"
+                    />
+                  </div>
                 </div>
               ))}
             </div>

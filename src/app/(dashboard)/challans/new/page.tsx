@@ -27,7 +27,7 @@ import {
   FileSpreadsheet,
   RotateCcw,
 } from 'lucide-react';
-import { getTodayISO, cn, formatCurrency, formatDate, deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
+import { getTodayISO, cn, formatCurrency, formatDate, deduplicateMaterialRates, deduplicateCustomerSites, normalizeSiteKey } from '@/lib/utils';
 import { UNIT_OPTIONS } from '@/lib/validations';
 import { ChallanItemFormData, UnitType, Customer, Product, CustomerSite, CustomerCreditStatus, Challan, Quotation, CustomerMaterialRate } from '@/types';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -106,6 +106,9 @@ function CreateChallanContent() {
   const [availableSites, setAvailableSites] = useState<CustomerSite[]>([]);
   const [selectedSiteId, setSelectedSiteId] = useState('');
   const [selectedSiteName, setSelectedSiteName] = useState('');
+  const [siteIncharge, setSiteIncharge] = useState('');
+  const [siteInchargePhone, setSiteInchargePhone] = useState('');
+  const [showAllSitesMaterials, setShowAllSitesMaterials] = useState(false);
 
   // Credit Control & 45-Day Block State
   const [creditStatus, setCreditStatus] = useState<CustomerCreditStatus | null>(null);
@@ -293,24 +296,15 @@ function CreateChallanContent() {
   }, [matchedCustomer?.id, matchedCustomer?.business_name, selectedCustomerId, customerName, liveChallans]);
 
   const customerSites: CustomerSite[] = useMemo(() => {
-    const list: CustomerSite[] = [];
-    const seen = new Set<string>();
-
+    const rawCombined: CustomerSite[] = [];
     if (matchedCustomer?.sites && Array.isArray(matchedCustomer.sites)) {
-      matchedCustomer.sites.forEach((s) => {
-        if (s.id && !seen.has(s.id)) {
-          seen.add(s.id);
-          list.push(s);
-        }
-      });
+      rawCombined.push(...matchedCustomer.sites);
+    }
+    if (availableSites.length > 0) {
+      rawCombined.push(...availableSites);
     }
 
-    availableSites.forEach((s) => {
-      if (s.id && !seen.has(s.id)) {
-        seen.add(s.id);
-        list.push(s);
-      }
-    });
+    const list = deduplicateCustomerSites(rawCombined);
 
     if (list.length === 0 && (matchedCustomer?.delivery_address || deliveryAddress)) {
       const addr = matchedCustomer?.delivery_address || deliveryAddress;
@@ -328,25 +322,35 @@ function CreateChallanContent() {
   }, [matchedCustomer?.sites, matchedCustomer?.delivery_address, availableSites, deliveryAddress, matchedCustomer?.id]);
 
   const customerAgreedRates = useMemo(() => {
-    return deduplicateMaterialRates(matchedCustomer?.material_rates, matchedCustomer?.sites);
-  }, [matchedCustomer?.material_rates, matchedCustomer?.sites]);
+    return deduplicateMaterialRates(matchedCustomer?.material_rates, customerSites);
+  }, [matchedCustomer?.material_rates, customerSites]);
+
+  // Strict site-wise material filter so Site 3 never mixes Site 1 / Site 2 materials
+  const siteFilteredAgreedRates = useMemo(() => {
+    if (showAllSitesMaterials || (!selectedSiteName && !selectedSiteId)) {
+      return customerAgreedRates;
+    }
+    const selSiteKey = normalizeSiteKey(selectedSiteName);
+    if (!selSiteKey || selSiteKey === 'all sites') {
+      return customerAgreedRates;
+    }
+    return customerAgreedRates.filter((m) => {
+      const mSiteKey = normalizeSiteKey(m.site_name);
+      if (m.site_id && selectedSiteId && m.site_id === selectedSiteId) return true;
+      if (selSiteKey && mSiteKey && mSiteKey === selSiteKey) return true;
+      if (!mSiteKey && !m.site_id && selSiteKey === 'site 1') return true;
+      return false;
+    });
+  }, [customerAgreedRates, selectedSiteId, selectedSiteName, showAllSitesMaterials]);
 
   const handleLoadCustomerAgreedMaterials = () => {
-    if (customerAgreedRates.length === 0) return;
-
-    let targetRates = customerAgreedRates;
-    const selSiteKey = normalizeSiteKey(selectedSiteName);
-    if (selSiteKey && selSiteKey !== 'all sites') {
-      const siteFiltered = targetRates.filter(
-        (m) =>
-          normalizeSiteKey(m.site_name) === selSiteKey ||
-          (m.site_id && m.site_id === selectedSiteId) ||
-          !m.site_name ||
-          normalizeSiteKey(m.site_name) === 'all sites'
+    const targetRates = siteFilteredAgreedRates;
+    if (targetRates.length === 0) {
+      showToast(
+        `No saved materials found for ${selectedSiteName || 'this site'}. Add materials for this site or click "Show All Sites".`,
+        'info'
       );
-      if (siteFiltered.length > 0) {
-        targetRates = siteFiltered;
-      }
+      return;
     }
 
     const newItems: ChallanItemFormData[] = targetRates.map((m) => {
@@ -617,6 +621,8 @@ function CreateChallanContent() {
               (s.site_name && s.site_name.toLowerCase() === preselectedSite.toLowerCase())
           );
           if (foundSite?.site_address) setDeliveryAddress(foundSite.site_address);
+          setSiteIncharge(foundSite?.contact_person || (foundSite as any)?.site_incharge || '');
+          setSiteInchargePhone(foundSite?.phone || (foundSite as any)?.incharge_phone || '');
         }
       }
     }
@@ -649,6 +655,8 @@ function CreateChallanContent() {
       } else if (q.customer_address) {
         setDeliveryAddress(q.customer_address);
       }
+      if ((q as any).site_incharge) setSiteIncharge((q as any).site_incharge);
+      if ((q as any).site_incharge_phone) setSiteInchargePhone((q as any).site_incharge_phone);
 
       // Auto-fetch transportation and loading charges
       if (q.transportation_charges != null && Number(q.transportation_charges) > 0) {
@@ -815,14 +823,21 @@ function CreateChallanContent() {
     setSelectedCustomerId(customer.id);
     setCustomerName(customer.business_name);
     setCustomerPhone(customer.phone || '');
-    if (customer.sites && customer.sites.length > 0) {
-      setSelectedSiteId(customer.sites[0].id);
-      setSelectedSiteName(customer.sites[0].site_name || 'Site 1');
-      setDeliveryAddress(customer.sites[0].site_address || customer.delivery_address || customer.billing_address || '');
+    setShowAllSitesMaterials(false);
+    const dedupedSites = deduplicateCustomerSites(customer.sites);
+    if (dedupedSites.length > 0) {
+      const firstSite = dedupedSites[0];
+      setSelectedSiteId(firstSite.id);
+      setSelectedSiteName(firstSite.site_name || 'Site 1');
+      setDeliveryAddress(firstSite.site_address || customer.delivery_address || customer.billing_address || '');
+      setSiteIncharge(firstSite.contact_person || (firstSite as any).site_incharge || '');
+      setSiteInchargePhone(firstSite.phone || (firstSite as any).incharge_phone || '');
     } else {
       setSelectedSiteId('');
       setSelectedSiteName('Site 1');
       setDeliveryAddress(customer.delivery_address || customer.billing_address || '');
+      setSiteIncharge('');
+      setSiteInchargePhone('');
     }
     setCustomerSearch('');
     setShowCustomerDropdown(false);
@@ -1030,6 +1045,9 @@ function CreateChallanContent() {
                     customer_id: existing.id,
                     site_name: selectedSiteName,
                     site_address: deliveryAddress.trim() || existing.delivery_address || 'Thane (W)',
+                    contact_person: siteIncharge.trim() || undefined,
+                    site_incharge: siteIncharge.trim() || undefined,
+                    phone: siteInchargePhone.trim() || undefined,
                     is_active: true,
                     created_at: new Date().toISOString(),
                   },
@@ -1047,6 +1065,9 @@ function CreateChallanContent() {
                       customer_id: '',
                       site_name: selectedSiteName,
                       site_address: deliveryAddress.trim() || 'Thane (W)',
+                      contact_person: siteIncharge.trim() || undefined,
+                      site_incharge: siteIncharge.trim() || undefined,
+                      phone: siteInchargePhone.trim() || undefined,
                       is_active: true,
                       created_at: new Date().toISOString(),
                     },
@@ -1054,10 +1075,14 @@ function CreateChallanContent() {
                 : [];
             const newCust = createCustomer({
               business_name: customerName.trim(),
+              contact_person: siteIncharge.trim() || customerName.trim(),
               phone: customerPhone.trim(),
               delivery_address: deliveryAddress.trim(),
               billing_address: deliveryAddress.trim(),
               sites: initialSites,
+              created_by: currentUser?.username || createdBy || 'admin',
+              creator_name: currentUser?.name || createdBy || 'Admin SH',
+              user_id: currentUser?.username || 'admin',
             });
             finalCustomerId = newCust.id;
           } catch {
@@ -1067,25 +1092,28 @@ function CreateChallanContent() {
       } else if (finalCustomerId && selectedSiteName && selectedSiteName !== 'All Sites') {
         const cust = customers.find((c) => c.id === finalCustomerId);
         if (cust) {
-          const existingSites = Array.isArray(cust.sites) ? [...cust.sites] : [];
+          const existingSites = deduplicateCustomerSites(Array.isArray(cust.sites) ? [...cust.sites] : []);
           const siteExists = existingSites.some(
             (s) =>
               (selectedSiteId && s.id === selectedSiteId) ||
-              (s.site_name && s.site_name.toLowerCase() === selectedSiteName.toLowerCase())
+              (s.site_name && normalizeSiteKey(s.site_name) === normalizeSiteKey(selectedSiteName))
           );
           if (!siteExists) {
             updateCustomer(cust.id, {
-              sites: [
+              sites: deduplicateCustomerSites([
                 ...existingSites,
                 {
                   id: selectedSiteId || `site_${cust.id}_${Date.now()}`,
                   customer_id: cust.id,
                   site_name: selectedSiteName,
                   site_address: deliveryAddress.trim() || cust.delivery_address || 'Thane (W)',
+                  contact_person: siteIncharge.trim() || undefined,
+                  site_incharge: siteIncharge.trim() || undefined,
+                  phone: siteInchargePhone.trim() || undefined,
                   is_active: true,
                   created_at: new Date().toISOString(),
                 },
-              ],
+              ]),
             });
           }
         }
@@ -1118,6 +1146,8 @@ function CreateChallanContent() {
           delivery_address: deliveryAddress.trim(),
           site_id: selectedSiteId || undefined,
           site_name: selectedSiteName || undefined,
+          site_incharge: siteIncharge.trim() || undefined,
+          site_incharge_phone: siteInchargePhone.trim() || undefined,
           reference_number: referenceNumber.trim() || getNextStaffPONumber(createdBy),
           prepared_by: createdBy.trim() || employeeList[0] || 'Neal',
           created_by: createdBy.trim() || employeeList[0] || 'Neal',
@@ -1439,17 +1469,25 @@ function CreateChallanContent() {
               {/* Site Selection Pills */}
               <div className="flex flex-wrap items-center gap-2">
                 {customerSites.map((s, idx) => {
-                  const isSelected = selectedSiteId === s.id || selectedSiteName === s.site_name;
+                  const sName = s.site_name || s.name || `Site ${idx + 1}`;
+                  const isSelected = selectedSiteId
+                    ? selectedSiteId === s.id
+                    : normalizeSiteKey(selectedSiteName) === normalizeSiteKey(sName);
+                  const sIncharge = (s.contact_person || (s as any).site_incharge || '').trim();
+                  const sPhone = (s.phone || (s as any).incharge_phone || '').trim();
                   return (
                     <button
                       key={s.id || idx}
                       type="button"
                       onClick={() => {
                         setSelectedSiteId(s.id);
-                        setSelectedSiteName(s.site_name || s.name || `Site ${idx + 1}`);
+                        setSelectedSiteName(sName);
+                        setShowAllSitesMaterials(false);
                         const addr = s.site_address || s.location || '';
                         if (addr) setDeliveryAddress(addr);
-                        showToast(`📍 Selected ${s.site_name || `Site ${idx + 1}`}`, 'info');
+                        setSiteIncharge(sIncharge);
+                        setSiteInchargePhone(sPhone);
+                        showToast(`📍 Selected ${sName}`, 'info');
                       }}
                       className={cn(
                         'py-1.5 px-3 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer border',
@@ -1459,7 +1497,7 @@ function CreateChallanContent() {
                       )}
                     >
                       <MapPin size={12} className={isSelected ? 'text-amber-200' : 'text-[#ea580c]'} />
-                      <span>{s.site_name || s.name || `Site ${idx + 1}`}</span>
+                      <span>{sName}</span>
                       {s.site_address && (
                         <span className={cn('text-[10px] font-normal truncate max-w-[140px]', isSelected ? 'text-white/80' : 'text-surface-400')}>
                           ({s.site_address})
@@ -1470,13 +1508,40 @@ function CreateChallanContent() {
                 })}
               </div>
 
-              {/* Selected site active address confirmation */}
+              {/* Selected site active address & Site Contact Person / Incharge details */}
               {deliveryAddress && (
                 <div className="text-[11px] text-surface-600 flex items-center gap-1.5 pt-1 border-t border-amber-200/50">
-                  <span className="font-semibold text-surface-700">Delivery Address:</span>
+                  <span className="font-semibold text-surface-700 shrink-0">Delivery Address:</span>
                   <span className="truncate">{deliveryAddress}</span>
                 </div>
               )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-amber-200/50">
+                <div>
+                  <label className="block text-[10px] font-bold text-surface-700 uppercase tracking-wider mb-0.5">
+                    Site Contact Person / Incharge
+                  </label>
+                  <input
+                    type="text"
+                    value={siteIncharge}
+                    onChange={(e) => setSiteIncharge(e.target.value)}
+                    placeholder="Site Contact Person Name"
+                    className="input text-xs py-1 px-2 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-surface-700 uppercase tracking-wider mb-0.5">
+                    Site Contact Number
+                  </label>
+                  <input
+                    type="text"
+                    value={siteInchargePhone}
+                    onChange={(e) => setSiteInchargePhone(e.target.value)}
+                    placeholder="Site Incharge Phone Number"
+                    className="input text-xs py-1 px-2 font-mono bg-white"
+                  />
+                </div>
+              </div>
             </div>
           )}
 
@@ -1533,56 +1598,76 @@ function CreateChallanContent() {
             </div>
           )}
 
-          {/* Customer Agreed Materials Matrix Auto-Fetch Banner (4 Columns: Room, Code, Company, Rate) */}
+          {/* Customer Agreed Materials Matrix Auto-Fetch Banner (Strictly Site-Wise) */}
           {customerAgreedRates.length > 0 && (
             <div className="sm:col-span-12 p-3 bg-blue-50/90 border border-blue-200 rounded-xl space-y-2.5 text-xs">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex items-start gap-2">
                   <Layers size={16} className="text-blue-600 shrink-0 mt-0.5" />
                   <div>
-                    <span className="font-bold text-blue-950 flex items-center gap-1.5">
-                      <span>Agreed Materials &amp; Locked Rates for {matchedCustomer?.business_name}</span>
+                    <span className="font-bold text-blue-950 flex items-center gap-1.5 flex-wrap">
+                      <span>
+                        Agreed Materials for {matchedCustomer?.business_name}
+                        {!showAllSitesMaterials && selectedSiteName ? ` — ${selectedSiteName}` : ''}
+                      </span>
                       <span className="px-1.5 py-0.2 bg-blue-200 text-blue-800 rounded font-black text-[10px]">
-                        {customerAgreedRates.length} {customerAgreedRates.length === 1 ? 'Rate' : 'Rates'}
+                        {siteFilteredAgreedRates.length} {siteFilteredAgreedRates.length === 1 ? 'Rate' : 'Rates'}
                       </span>
                     </span>
                     <p className="text-[11px] text-blue-800 mt-0.5">
-                      Click <strong className="text-blue-950 font-bold">&quot;+ Add&quot;</strong> on any item below or auto-fill all items into the challan.
+                      {siteFilteredAgreedRates.length > 0
+                        ? `Showing materials for ${showAllSitesMaterials ? 'all sites' : (selectedSiteName || 'selected site')}. Click "+ Add" or Auto-Fill.`
+                        : `No saved materials for ${selectedSiteName || 'this site'} (${customerAgreedRates.length} in other sites).`}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 self-start sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={() => setShowAgreedRatesMatrix((prev) => !prev)}
-                    className="py-1 px-2.5 rounded-lg border border-blue-300 bg-white hover:bg-blue-100 text-blue-800 text-[11px] font-bold transition-colors cursor-pointer"
-                  >
-                    {showAgreedRatesMatrix ? 'Hide Table ▲' : `View ${customerAgreedRates.length} Rates ▼`}
-                  </button>
+                <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
+                  {selectedSiteName && customerAgreedRates.length > siteFilteredAgreedRates.length && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllSitesMaterials((prev) => !prev)}
+                      className="py-1 px-2.5 rounded-lg border border-blue-200 bg-blue-100/70 hover:bg-blue-100 text-blue-900 text-[11px] font-semibold transition-colors cursor-pointer"
+                    >
+                      {showAllSitesMaterials ? `Only ${selectedSiteName}` : `Show All (${customerAgreedRates.length})`}
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={handleLoadCustomerAgreedMaterials}
-                    className="btn-primary py-1.5 px-3 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shrink-0 shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
-                    title="Auto-fill items with locked rates and leave quantity blank"
-                  >
-                    <Layers size={13} />
-                    <span>
-                      {selectedSiteName
-                        ? `⚡ Auto-Fill ${selectedSiteName} Items`
-                        : '⚡ Auto-Fill All Agreed Items'}
-                    </span>
-                  </button>
+                  {siteFilteredAgreedRates.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowAgreedRatesMatrix((prev) => !prev)}
+                        className="py-1 px-2.5 rounded-lg border border-blue-300 bg-white hover:bg-blue-100 text-blue-800 text-[11px] font-bold transition-colors cursor-pointer"
+                      >
+                        {showAgreedRatesMatrix ? 'Hide Table ▲' : `View ${siteFilteredAgreedRates.length} Rates ▼`}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleLoadCustomerAgreedMaterials}
+                        className="btn-primary py-1.5 px-3 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shrink-0 shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
+                        title="Auto-fill items for the selected site with locked rates"
+                      >
+                        <Layers size={13} />
+                        <span>
+                          {selectedSiteName && !showAllSitesMaterials
+                            ? `⚡ Auto-Fill ${selectedSiteName} Items`
+                            : '⚡ Auto-Fill Agreed Items'}
+                        </span>
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
               {/* Collapsible Interactive Materials Matrix Table */}
-              {showAgreedRatesMatrix && (
+              {showAgreedRatesMatrix && siteFilteredAgreedRates.length > 0 && (
                 <div className="overflow-x-auto rounded-lg border border-blue-200 bg-white shadow-2xs mt-1 max-h-56 overflow-y-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-blue-100/70 text-[10px] font-bold text-blue-900 uppercase border-b border-blue-200 sticky top-0 z-10">
                       <tr>
+                        <th className="px-3 py-1.5">Site</th>
                         <th className="px-3 py-1.5">Room / Area</th>
                         <th className="px-3 py-1.5">Material / Description</th>
                         <th className="px-3 py-1.5">Code</th>
@@ -1592,8 +1677,11 @@ function CreateChallanContent() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-blue-100 font-medium">
-                      {customerAgreedRates.map((m, mIdx) => (
+                      {siteFilteredAgreedRates.map((m, mIdx) => (
                         <tr key={m.id || mIdx} className="hover:bg-blue-50/60 transition-colors">
+                          <td className="px-3 py-1.5 text-[11px] font-semibold text-blue-700">
+                            {m.site_name || 'Site 1'}
+                          </td>
                           <td className="px-3 py-1.5 font-bold text-surface-800">
                             {m.room || 'General'}
                           </td>
@@ -2359,7 +2447,10 @@ function CreateChallanContent() {
           onSaved={(newSite) => {
             setSelectedSiteId(newSite.id);
             setSelectedSiteName(newSite.site_name);
+            setShowAllSitesMaterials(false);
             if (newSite.site_address) setDeliveryAddress(newSite.site_address);
+            setSiteIncharge(newSite.contact_person || (newSite as any).site_incharge || '');
+            setSiteInchargePhone(newSite.phone || (newSite as any).incharge_phone || '');
           }}
         />
       )}

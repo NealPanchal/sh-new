@@ -128,15 +128,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     }).catch(() => {});
 
-    // Fetch and sync customers from Cloud Firestore
-    import('@/lib/firebase-service').then(({ fetchCustomersFromFirebase, subscribeToCustomers }) => {
-      fetchCustomersFromFirebase().then((remoteCustomers) => {
-        if (remoteCustomers && remoteCustomers.length > 0) {
-          store.syncCustomersFromFirebase(remoteCustomers);
-          setCustomers(store.getCustomers());
-          setDataVersion((v) => v + 1);
-        }
-      });
+    // Fetch and sync customers from BOTH Cloud Firestore & Server Database API (live across App & Website)
+    import('@/lib/firebase-service').then(async ({ fetchCustomersFromFirebase, fetchCustomersFromServer, subscribeToCustomers }) => {
+      const [remoteCustFb, remoteCustServer] = await Promise.all([
+        fetchCustomersFromFirebase().catch(() => []),
+        fetchCustomersFromServer().catch(() => []),
+      ]);
+      const mergedCusts = [...remoteCustFb, ...remoteCustServer];
+      if (mergedCusts.length > 0) {
+        store.syncCustomersFromFirebase(mergedCusts);
+        setCustomers(store.getCustomers());
+        setDataVersion((v) => v + 1);
+      }
       subscribeToCustomers((remoteCustomers) => {
         if (remoteCustomers && remoteCustomers.length > 0) {
           store.syncCustomersFromFirebase(remoteCustomers);
@@ -238,14 +241,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         fetchChallansFromFirebase,
         fetchChallansFromServer,
         fetchCustomersFromFirebase,
+        fetchCustomersFromServer,
+        fetchQuotationsFromServer,
         fetchProductsFromFirebase,
         fetchProfileFromFirebase,
       } = await import('@/lib/firebase-service');
 
-      const [firestoreChallans, serverChallans, remoteCust, remoteProd, remoteProf] = await Promise.all([
+      const [firestoreChallans, serverChallans, fbCust, serverCust, serverQuotes, remoteProd, remoteProf] = await Promise.all([
         fetchChallansFromFirebase().catch(() => []),
         fetchChallansFromServer().catch(() => []),
         fetchCustomersFromFirebase().catch(() => []),
+        fetchCustomersFromServer().catch(() => []),
+        fetchQuotationsFromServer().catch(() => []),
         fetchProductsFromFirebase().catch(() => []),
         fetchProfileFromFirebase().catch(() => null),
       ]);
@@ -256,9 +263,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setChallans([...store.getChallans()]);
       }
 
-      if (remoteCust && remoteCust.length > 0) {
-        store.syncCustomersFromFirebase(remoteCust);
+      const combinedCusts = [...fbCust, ...serverCust];
+      if (combinedCusts.length > 0) {
+        store.syncCustomersFromFirebase(combinedCusts);
         setCustomers(store.getCustomers());
+      }
+
+      if (serverQuotes && serverQuotes.length > 0) {
+        store.syncQuotations(serverQuotes);
+        setQuotations([...store.getQuotations()]);
       }
 
       if (remoteProd && remoteProd.length > 0) {
@@ -308,12 +321,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('online', handleResume);
     window.addEventListener('app-reload-data', reloadAllData);
 
-    // Periodic refresh while app is actively viewed (every 25s)
+    // Periodic refresh while app is actively viewed (every 8s) for instant App <-> Website sync
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') {
         reloadAllData();
       }
-    }, 25000);
+    }, 8000);
 
     return () => {
       document.removeEventListener('visibilitychange', handleResume);

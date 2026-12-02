@@ -3,7 +3,7 @@ import { getAuthenticatedSession } from '@/lib/server-auth';
 import { getAllCustomers, saveCustomers, saveCustomersAsync, recordAuditLog } from '@/lib/server-accounting';
 import { syncFromFirestoreIfCold } from '@/lib/server-storage';
 import { Customer } from '@/types';
-import { deduplicateMaterialRates } from '@/lib/utils';
+import { deduplicateMaterialRates, deduplicateCustomerSites } from '@/lib/utils';
 
 // Per-instance async mutex to prevent concurrent customer saves from dropping selections
 let customerWriteQueue: Promise<any> = Promise.resolve();
@@ -127,16 +127,20 @@ export async function POST(req: NextRequest) {
     const isArch = Boolean(is_architect || customer_type === 'architect');
 
     const resolvedSites = Array.isArray(sites) && sites.length > 0
-      ? sites.map((s: any, idx: number) => ({
-          ...s,
-          id: s.id || `site_${custId}_${idx + 1}`,
-          customer_id: custId,
-          site_name: s.site_name || s.name || `Site ${idx + 1}`,
-          site_address: s.site_address || s.location || billing_address || 'Thane (W)',
-          is_active: s.is_active !== false,
-        }))
+      ? deduplicateCustomerSites(
+          sites.map((s: any, idx: number) => ({
+            ...s,
+            id: s.id || `site_${custId}_${idx + 1}`,
+            customer_id: custId,
+            site_name: s.site_name || s.name || `Site ${idx + 1}`,
+            site_address: s.site_address || s.location || billing_address || 'Thane (W)',
+            contact_person: s.contact_person || s.site_incharge || undefined,
+            phone: s.phone || s.incharge_phone || undefined,
+            is_active: s.is_active !== false,
+          }))
+        )
       : existingIdx >= 0 && Array.isArray(customers[existingIdx].sites) && customers[existingIdx].sites!.length > 0
-      ? customers[existingIdx].sites
+      ? deduplicateCustomerSites(customers[existingIdx].sites)
       : undefined;
 
     const record: Customer = {

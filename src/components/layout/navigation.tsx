@@ -286,7 +286,7 @@ export function MobileDrawer({
       />
 
       {/* Drawer Panel */}
-      <div className="relative w-[285px] max-w-[85vw] bg-white h-full shadow-2xl flex flex-col z-10 animate-in slide-in-from-left duration-200">
+      <div className="relative w-[285px] max-w-[85vw] bg-white h-full shadow-2xl flex flex-col z-10 animate-in slide-in-from-left duration-200 safe-area-top">
         {/* Brand & Close */}
         <div className="flex items-center justify-between p-4 border-b border-surface-200 bg-surface-50/50">
           <Link href="/" onClick={onClose} className="flex items-center gap-2">
@@ -416,8 +416,8 @@ export function MobileHeader() {
 
   return (
     <>
-      <header className="lg:hidden fixed top-0 left-0 right-0 bg-white/95 backdrop-blur-xs border-b border-surface-200 z-40 h-13 px-3">
-        <div className="flex items-center justify-between h-full max-w-7xl mx-auto">
+      <header className="lg:hidden fixed top-0 left-0 right-0 bg-white/95 backdrop-blur-xs border-b border-surface-200 z-40 safe-area-top px-3">
+        <div className="flex items-center justify-between h-13 max-w-7xl mx-auto">
           {/* Left: Hamburger Menu */}
           <div className="flex items-center gap-2">
             <button

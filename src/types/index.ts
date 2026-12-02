@@ -46,6 +46,8 @@ export interface Quotation {
   customer_address: string;
   site_id?: string | null;
   site_name?: string | null;
+  site_incharge?: string | null;
+  site_incharge_phone?: string | null;
   delivery_address?: string | null;
   status: QuotationStatus;
   items: QuotationItem[];
@@ -323,6 +325,8 @@ export interface Challan {
   delivery_address: string | null;
   site_id?: string | null;
   site_name?: string | null;
+  site_incharge?: string | null;
+  site_incharge_phone?: string | null;
   reference_number: string | null;
   notes: string | null;
   prepared_by: string | null;

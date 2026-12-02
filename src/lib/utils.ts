@@ -540,6 +540,72 @@ export function normalizeSiteKey(s?: string | null): string {
 }
 
 /**
+ * Deduplicates customer delivery sites by normalized site name while merging non-empty
+ * address, contact_person / site_incharge, and phone fields so Site 2 / Site 3 never repeat.
+ */
+export function deduplicateCustomerSites<T extends {
+  id?: string;
+  customer_id?: string;
+  site_name?: string;
+  name?: string;
+  site_address?: string;
+  location?: string;
+  contact_person?: string;
+  site_incharge?: string;
+  incharge?: string;
+  phone?: string;
+  contact_phone?: string;
+  incharge_phone?: string;
+}>(sites: T[] | null | undefined): T[] {
+  if (!Array.isArray(sites) || sites.length === 0) return [];
+  const byKey = new Map<string, T>();
+  const order: string[] = [];
+
+  for (const s of sites) {
+    if (!s) continue;
+    const rawName = (s.site_name || s.name || '').trim();
+    const rawAddr = (s.site_address || s.location || '').trim();
+    if (!rawName && !rawAddr) continue;
+
+    const nameKey = normalizeSiteKey(rawName) || normalizeSiteKey(rawAddr) || (s.id || '');
+    const existing = byKey.get(nameKey);
+    const sContact = (s.contact_person || s.site_incharge || s.incharge || '').trim();
+    const sPhone = (s.phone || s.contact_phone || s.incharge_phone || '').trim();
+
+    if (!existing) {
+      order.push(nameKey);
+      byKey.set(nameKey, {
+        ...s,
+        site_name: rawName || 'Site 1',
+        name: rawName || s.name || 'Site 1',
+        site_address: rawAddr,
+        location: rawAddr || s.location || '',
+        contact_person: sContact || undefined,
+        phone: sPhone || undefined,
+      });
+    } else {
+      const eAddr = (existing.site_address || existing.location || '').trim();
+      const eContact = (existing.contact_person || existing.site_incharge || existing.incharge || '').trim();
+      const ePhone = (existing.phone || existing.contact_phone || existing.incharge_phone || '').trim();
+      byKey.set(nameKey, {
+        ...existing,
+        ...s,
+        id: existing.id || s.id,
+        site_name: (existing.site_name || existing.name || rawName || 'Site 1').trim(),
+        name: (existing.name || existing.site_name || rawName || 'Site 1').trim(),
+        site_address: eAddr || rawAddr,
+        location: eAddr || rawAddr,
+        contact_person: sContact || eContact || undefined,
+        site_incharge: sContact || eContact || undefined,
+        phone: sPhone || ePhone || undefined,
+      });
+    }
+  }
+
+  return order.map((k) => byKey.get(k)!);
+}
+
+/**
  * Deduplicates customer material rates ONLY when they represent the exact same item
  * (same site + room + particulars AND compatible code/company), while preserving
  * distinct selections in the same room/site that have different codes, companies, or particulars,

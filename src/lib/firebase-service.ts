@@ -316,8 +316,24 @@ export function subscribeToProfile(onUpdate: (profile: BusinessProfile) => void)
     console.warn('subscribeToProfile init error:', err);
   }
 
+  let pollTimer: any = null;
+  if (typeof window !== 'undefined') {
+    pollTimer = setInterval(async () => {
+      try {
+        const res = await fetch('/api/settings', { cache: 'no-store', credentials: 'same-origin' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.success && data?.profile) {
+            onUpdate(data.profile as BusinessProfile);
+          }
+        }
+      } catch {}
+    }, 10000);
+  }
+
   return () => {
     if (unsubFirestore) unsubFirestore();
+    if (pollTimer) clearInterval(pollTimer);
   };
 }
 
@@ -395,12 +411,65 @@ export async function fetchCustomersFromFirebase(): Promise<Customer[]> {
 }
 
 /**
- * Real-time subscription to Customer changes in Firestore
+ * Fetch all customers directly from Server API (Supabase PostgreSQL / Next.js DB)
+ */
+export async function fetchCustomersFromServer(): Promise<Customer[]> {
+  if (typeof window === 'undefined') return [];
+  try {
+    const token = getClientAuthToken();
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await fetch('/api/customers', {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.success && Array.isArray(data.customers)) {
+        return data.customers as Customer[];
+      }
+    }
+  } catch (err) {
+    console.warn('Server fetchCustomers note:', err);
+  }
+  return [];
+}
+
+/**
+ * Fetch all quotations directly from Server API
+ */
+export async function fetchQuotationsFromServer(): Promise<any[]> {
+  if (typeof window === 'undefined') return [];
+  try {
+    const token = getClientAuthToken();
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await fetch('/api/quotations', {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.success && Array.isArray(data.quotations)) {
+        return data.quotations;
+      }
+    }
+  } catch {}
+  return [];
+}
+
+/**
+ * Real-time subscription to Customer changes (Firestore + Server API 6s live polling)
  */
 export function subscribeToCustomers(onUpdate: (customers: Customer[]) => void): () => void {
+  let unsubFirestore: (() => void) | null = null;
   try {
     const colRef = collection(firestore, COLLECTIONS.CUSTOMERS);
-    return onSnapshot(
+    unsubFirestore = onSnapshot(
       colRef,
       (snapshot) => {
         const list: Customer[] = [];
@@ -420,8 +489,22 @@ export function subscribeToCustomers(onUpdate: (customers: Customer[]) => void):
     );
   } catch (err) {
     console.warn('subscribeToCustomers init error:', err);
-    return () => {};
   }
+
+  let pollInterval: any = null;
+  if (typeof window !== 'undefined') {
+    pollInterval = setInterval(async () => {
+      const serverCusts = await fetchCustomersFromServer().catch(() => []);
+      if (serverCusts.length > 0) {
+        onUpdate(serverCusts);
+      }
+    }, 6000);
+  }
+
+  return () => {
+    if (unsubFirestore) unsubFirestore();
+    if (pollInterval) clearInterval(pollInterval);
+  };
 }
 
 /**

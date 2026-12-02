@@ -26,12 +26,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-02T06:09:01.158Z",
     "customer_id": "1b878b8f-b1e8-4f4f-afe4-e005802cf3c1",
-    "site_address": "B 1403, Deep Jyoti Building,  16, Subhash Nagar, Chembur, Mumbai, Maharashtra 400071",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "B 1403, Deep Jyoti Building,  16, Subhash Nagar, Chembur, Mumbai, Maharashtra 400071"
   },
   {
     "id": "site_1795246277213",
@@ -41,11 +36,7 @@
     "site_name": "Site 2",
     "created_at": "2026-11-21T07:31:51.061Z",
     "customer_id": "0eae3aab-c1b1-494d-a3d8-5c9c4a486c27",
-    "site_address": "Vasant vihar",
-    "challan_id": "b7195788-4f7a-4cf2-bd31-c1ba76a37c59",
-    "challan_number": "SH/11/003",
-    "debit_adjustment": 32804,
-    "current_balance": 32804
+    "site_address": "Vasant vihar"
   },
   {
     "id": "site_1795246280142",
@@ -65,12 +56,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-23T07:04:34.545Z",
     "customer_id": "4ed8ae99-a061-4581-b9ef-94baf1e2806b",
-    "site_address": "Charai",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Charai"
   },
   {
     "id": "site_1795268280439",
@@ -80,12 +66,7 @@
     "site_name": "Site 2",
     "created_at": "2026-11-21T13:38:16.289Z",
     "customer_id": "70bdfe95-3606-4899-b725-8584ba027fc8",
-    "site_address": "Hiranandani",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Hiranandani"
   },
   {
     "id": "site_1_78543ad3-006d-40ed-8c1a-06bad5d23b79",
@@ -95,12 +76,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-23T07:07:57.380Z",
     "customer_id": "78543ad3-006d-40ed-8c1a-06bad5d23b79",
-    "site_address": "Showhouse Site",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Showhouse Site"
   },
   {
     "id": "site_1_884da6b6-34ba-4640-8b99-3ee615a96b52",
@@ -110,12 +86,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-23T07:48:24.577Z",
     "customer_id": "884da6b6-34ba-4640-8b99-3ee615a96b52",
-    "site_address": "Rejuve 360, Mulund",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Rejuve 360, Mulund"
   },
   {
     "id": "site_9ca2a0c1-6b67-43d0-a553-ddc5828be325_site_2_1795509116076",
@@ -123,14 +94,9 @@
     "location": "A2 702 lok kailash\nMulund weat",
     "is_active": true,
     "site_name": "Site 2",
-    "created_at": "2026-11-23",
+    "created_at": "2026-12-02T07:01:19.523Z",
     "customer_id": "9ca2a0c1-6b67-43d0-a553-ddc5828be325",
-    "site_address": "A2 702 lok kailash\nMulund weat",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "A2 702 lok kailash\nMulund weat"
   },
   {
     "id": "site_1_adea6610-a478-46ed-88c2-b171d38ca01a",
@@ -140,12 +106,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-23T08:20:57.452Z",
     "customer_id": "adea6610-a478-46ed-88c2-b171d38ca01a",
-    "site_address": "Kalwa",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Kalwa"
   },
   {
     "id": "site_1_e2ffe0e8-2aa7-4a72-bb74-ff4d2c382610",
@@ -155,12 +116,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-23T08:06:29.416Z",
     "customer_id": "e2ffe0e8-2aa7-4a72-bb74-ff4d2c382610",
-    "site_address": "Charai",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Charai"
   },
   {
     "id": "site_1_e3fa223f-7e37-4e6c-bad4-e1b891afbef8",
@@ -170,12 +126,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-21T12:35:10.181Z",
     "customer_id": "e3fa223f-7e37-4e6c-bad4-e1b891afbef8",
-    "site_address": "Capital, meadows, Thane",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Capital, meadows, Thane"
   },
   {
     "id": "site_1_4bf00aa6-0b94-4891-8564-c51ad58bc1a8",
@@ -185,12 +136,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-23T12:46:09.890Z",
     "customer_id": "4bf00aa6-0b94-4891-8564-c51ad58bc1a8",
-    "site_address": "Tata Thermal Power Plant, Trombay, Bombay",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Tata Thermal Power Plant, Trombay, Bombay"
   },
   {
     "id": "site_1_2ed7baa3-e36d-4bb4-a856-4adc5f14b869",
@@ -200,12 +146,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-23",
     "customer_id": "2ed7baa3-e36d-4bb4-a856-4adc5f14b869",
-    "site_address": "2508, Samnvay and Mitradham, Kopri",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "2508, Samnvay and Mitradham, Kopri"
   },
   {
     "id": "site_1_ec90d0f1-5ad3-4795-ac1d-6ea5406aa590",
@@ -215,12 +156,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-23",
     "customer_id": "ec90d0f1-5ad3-4795-ac1d-6ea5406aa590",
-    "site_address": "Chembur",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Chembur"
   },
   {
     "id": "site_1_0fc94352-f54f-49b7-ae21-00d3dbc221a2",
@@ -230,12 +166,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-24T08:23:30.483Z",
     "customer_id": "0fc94352-f54f-49b7-ae21-00d3dbc221a2",
-    "site_address": "B - 2303/2304, siesta prestige, mulund",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "B - 2303/2304, siesta prestige, mulund"
   },
   {
     "id": "site_e3fa223f-7e37-4e6c-bad4-e1b891afbef8_capital_1796191133205_n61",
@@ -243,6 +174,7 @@
     "site_name": "Capital",
     "challan_id": "5dc56f85-bd13-46f0-b541-fbca0d695f32",
     "created_at": "2026-11-21",
+    "updated_at": "2026-12-02T06:10:35.694Z",
     "customer_id": "e3fa223f-7e37-4e6c-bad4-e1b891afbef8",
     "is_verified": true,
     "order_index": 1,
@@ -253,8 +185,7 @@
     "current_balance": 0,
     "opening_balance": 0,
     "debit_adjustment": 0,
-    "credit_adjustment": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "credit_adjustment": 0
   },
   {
     "id": "site_181a9bd5-707d-4011-8e65-dc5b53d5dae7_site_2_1796190625728",
@@ -264,12 +195,7 @@
     "site_name": "Site 2",
     "created_at": "2026-12-01",
     "customer_id": "181a9bd5-707d-4011-8e65-dc5b53d5dae7",
-    "site_address": "Rupesh M. Sudku 203 B, Durvankur Apt, Balkum pada no.1, near ashok nagar, behind dadlani park, pin code 400608 thane west",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Rupesh M. Sudku 203 B, Durvankur Apt, Balkum pada no.1, near ashok nagar, behind dadlani park, pin code 400608 thane west"
   },
   {
     "id": "site_884da6b6-34ba-4640-8b99-3ee615a96b52_site_2_1796190625729",
@@ -279,12 +205,7 @@
     "site_name": "Site 2",
     "created_at": "2026-12-01",
     "customer_id": "884da6b6-34ba-4640-8b99-3ee615a96b52",
-    "site_address": "B-3004, Eternia by Oberoi, Mulund",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "B-3004, Eternia by Oberoi, Mulund"
   },
   {
     "id": "site_884da6b6-34ba-4640-8b99-3ee615a96b52_site_4_1796190625729",
@@ -294,12 +215,7 @@
     "site_name": "Site 4",
     "created_at": "2026-11-26",
     "customer_id": "884da6b6-34ba-4640-8b99-3ee615a96b52",
-    "site_address": "1802, Kalpataru Sumit, Mulund",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "1802, Kalpataru Sumit, Mulund"
   },
   {
     "id": "site_884da6b6-34ba-4640-8b99-3ee615a96b52_site_3_1796190625729",
@@ -309,27 +225,18 @@
     "site_name": "Site 3",
     "created_at": "2026-11-25",
     "customer_id": "884da6b6-34ba-4640-8b99-3ee615a96b52",
-    "site_address": "C/3106, Ekta tripolis, Goregaon",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "C/3106, Ekta tripolis, Goregaon"
   },
   {
     "id": "site_9ca2a0c1-6b67-43d0-a553-ddc5828be325_1796187444165",
     "name": "Site 3",
-    "location": "Piramal",
+    "location": "Vind building 413 Piramal vaikunth",
     "is_active": true,
     "site_name": "Site 3",
-    "created_at": "2026-12-02T04:57:24.165Z",
-    "updated_at": "2026-12-02T06:10:35.694Z",
+    "created_at": "2026-12-02T07:01:19.523Z",
+    "updated_at": "2026-12-02T04:57:24.165Z",
     "customer_id": "9ca2a0c1-6b67-43d0-a553-ddc5828be325",
-    "site_address": "Piramal",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0
+    "site_address": "Piramal"
   },
   {
     "id": "site_1_75a20207-808b-47ef-bda1-ddd925848edc",
@@ -339,12 +246,7 @@
     "site_name": "Site 2",
     "created_at": "2026-12-02",
     "customer_id": "75a20207-808b-47ef-bda1-ddd925848edc",
-    "site_address": "1304 mega pearl Titwala",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "1304 mega pearl Titwala"
   },
   {
     "id": "site_75a20207-808b-47ef-bda1-ddd925848edc_site_1_1796190625729",
@@ -354,12 +256,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "75a20207-808b-47ef-bda1-ddd925848edc",
-    "site_address": "Titwala mega pearl 1109",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Titwala mega pearl 1109"
   },
   {
     "id": "site_1_6ffc9950-2582-434e-93c5-3c808df3ec8c",
@@ -369,12 +266,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-02",
     "customer_id": "6ffc9950-2582-434e-93c5-3c808df3ec8c",
-    "site_address": "T1 2502\nLAKHANI\nThane (W)",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "T1 2502\nLAKHANI\nThane (W)"
   },
   {
     "id": "site_1_64670f3d-6795-44be-b42c-d641aef520a5",
@@ -384,12 +276,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-02",
     "customer_id": "64670f3d-6795-44be-b42c-d641aef520a5",
-    "site_address": "901 H wing Sheth Avalon nr Jupiter Hospital Thane west",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "901 H wing Sheth Avalon nr Jupiter Hospital Thane west"
   },
   {
     "id": "site_5e61972f-86f5-4f58-afcb-5a769e00d849_1796190188616",
@@ -399,13 +286,9 @@
     "is_active": true,
     "site_name": "Site 2",
     "created_at": "2026-12-02T05:43:08.616Z",
-    "updated_at": "2026-12-02T06:10:35.694Z",
+    "updated_at": "2026-12-02T05:43:08.617Z",
     "customer_id": "5e61972f-86f5-4f58-afcb-5a769e00d849",
-    "site_address": "1803 dosti ambrosia Antop hill Wadala",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0
+    "site_address": "1803 dosti ambrosia Antop hill Wadala"
   },
   {
     "id": "site_1_4b442728-da8c-4537-bb2e-16cd780fbb80",
@@ -415,12 +298,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-02",
     "customer_id": "4b442728-da8c-4537-bb2e-16cd780fbb80",
-    "site_address": "Tower no 1 2701 Lakhani Thane west",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Tower no 1 2701 Lakhani Thane west"
   },
   {
     "id": "site_1_fb2df18a-4537-484b-a0bf-7ecf48bf7c31",
@@ -430,12 +308,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-02",
     "customer_id": "fb2df18a-4537-484b-a0bf-7ecf48bf7c31",
-    "site_address": "Address:  601 Eva B Rodas enclave hiranandani estate",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Address:  601 Eva B Rodas enclave hiranandani estate"
   },
   {
     "id": "site_1_851879c6-de03-4f7c-9280-63e1276340e5",
@@ -445,12 +318,7 @@
     "site_name": "Lodha Amara",
     "created_at": "2026-12-01",
     "customer_id": "851879c6-de03-4f7c-9280-63e1276340e5",
-    "site_address": "3703 building number 25 Lodha Amara",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "3703 building number 25 Lodha Amara"
   },
   {
     "id": "site_851879c6-de03-4f7c-9280-63e1276340e5_lodha_sterling_1796190625729",
@@ -460,12 +328,7 @@
     "site_name": "Lodha sterling",
     "created_at": "2026-12-01",
     "customer_id": "851879c6-de03-4f7c-9280-63e1276340e5",
-    "site_address": "B 503 Lodha sterling Kingston Thane (W)",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "B 503 Lodha sterling Kingston Thane (W)"
   },
   {
     "id": "site_1_63d1d9e9-b0ab-4efc-a9e9-48f66894b8a3",
@@ -475,12 +338,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "63d1d9e9-b0ab-4efc-a9e9-48f66894b8a3",
-    "site_address": "Chembur",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Chembur"
   },
   {
     "id": "site_1_324efc57-d52e-4c47-81db-6224c19b315a",
@@ -490,12 +348,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "324efc57-d52e-4c47-81db-6224c19b315a",
-    "site_address": "Prestige siesta  a wing. Prestige siesta yogi hill mulund West.  9833593999",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Prestige siesta  a wing. Prestige siesta yogi hill mulund West.  9833593999"
   },
   {
     "id": "site_1_ce856af6-6dff-40d1-9bb2-30ba0f9a5585",
@@ -505,12 +358,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-28",
     "customer_id": "ce856af6-6dff-40d1-9bb2-30ba0f9a5585",
-    "site_address": "401, pinnacle , Vasant Laskar lane, Mulund",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "401, pinnacle , Vasant Laskar lane, Mulund"
   },
   {
     "id": "site_1_d50b8733-30a6-4ebd-b1ed-d761dbcb39ce",
@@ -520,12 +368,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "d50b8733-30a6-4ebd-b1ed-d761dbcb39ce",
-    "site_address": "Vijay nagar soc andheri west",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Vijay nagar soc andheri west"
   },
   {
     "id": "site_1_355c2116-f70a-434b-8dae-032b1f435e74",
@@ -535,12 +378,7 @@
     "site_name": "Site 2",
     "created_at": "2026-12-01",
     "customer_id": "355c2116-f70a-434b-8dae-032b1f435e74",
-    "site_address": "E - 903, Seth zuri, Thane west",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "E - 903, Seth zuri, Thane west"
   },
   {
     "id": "site_355c2116-f70a-434b-8dae-032b1f435e74_site_1_1796190625730",
@@ -550,12 +388,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "355c2116-f70a-434b-8dae-032b1f435e74",
-    "site_address": "D-1102, Midbaya , Dadar",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "D-1102, Midbaya , Dadar"
   },
   {
     "id": "site_1_c6173f1c-02cf-4f0b-bd37-c6cae375023c",
@@ -565,12 +398,7 @@
     "site_name": "COURTYARD",
     "created_at": "2026-12-01",
     "customer_id": "c6173f1c-02cf-4f0b-bd37-c6cae375023c",
-    "site_address": "FIONA FLORENCE COURTYARD POKHRAN RD 2 FLAT NO 82",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "FIONA FLORENCE COURTYARD POKHRAN RD 2 FLAT NO 82"
   },
   {
     "id": "site_1_350feb9a-3202-4085-8b63-b40ad46683a1",
@@ -580,12 +408,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "350feb9a-3202-4085-8b63-b40ad46683a1",
-    "site_address": "1202 A1 coral heights kavesar waghbil road",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "1202 A1 coral heights kavesar waghbil road"
   },
   {
     "id": "site_1_11a4c47c-5447-4aa3-98d2-04910638ba92",
@@ -595,12 +418,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "11a4c47c-5447-4aa3-98d2-04910638ba92",
-    "site_address": "Cedar, A-wing, Room - 404, Dosti West County, Balkum, Thane",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Cedar, A-wing, Room - 404, Dosti West County, Balkum, Thane"
   },
   {
     "id": "site_1_0b192def-65a3-4a39-ac57-47fcc0632e94",
@@ -610,12 +428,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "0b192def-65a3-4a39-ac57-47fcc0632e94",
-    "site_address": "2708. 27 th floor  senon. Sanroof towar nahur West",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "2708. 27 th floor  senon. Sanroof towar nahur West"
   },
   {
     "id": "site_1_ccb079df-73c5-4693-b614-f7a256a7bac2",
@@ -625,12 +438,7 @@
     "site_name": "HUBTOWN",
     "created_at": "2026-12-01",
     "customer_id": "ccb079df-73c5-4693-b614-f7a256a7bac2",
-    "site_address": "A/904, HUBTOWN SEASONS,\nNEAR FINE ART OPP GOLDEN LAWN HOTEL\nPOSTAL COLONY\nCHEMBUR EAST",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "A/904, HUBTOWN SEASONS,\nNEAR FINE ART OPP GOLDEN LAWN HOTEL\nPOSTAL COLONY\nCHEMBUR EAST"
   },
   {
     "id": "site_1_bdf86eae-8e4d-4e59-b597-ce2858fb2b1b",
@@ -640,12 +448,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "bdf86eae-8e4d-4e59-b597-ce2858fb2b1b",
-    "site_address": "Asteria  a wing 1506.  15 th floor. 2903. 29 th floor. Pokharan road no 2 thane west",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Asteria  a wing 1506.  15 th floor. 2903. 29 th floor. Pokharan road no 2 thane west"
   },
   {
     "id": "site_1_a43ced56-e5cf-4c34-998c-837eae0b9bed",
@@ -655,12 +458,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-02",
     "customer_id": "a43ced56-e5cf-4c34-998c-837eae0b9bed",
-    "site_address": "A wing 1003 Athene Lodha paradise majiwada thane West",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "A wing 1003 Athene Lodha paradise majiwada thane West"
   },
   {
     "id": "site_1_7d283e41-a32a-43c2-af7b-f5e69eba60c0",
@@ -670,12 +468,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-02",
     "customer_id": "7d283e41-a32a-43c2-af7b-f5e69eba60c0",
-    "site_address": "B 303 giona Montana mulund",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "B 303 giona Montana mulund"
   },
   {
     "id": "site_1_d1f645b8-c99f-458c-8c7d-0f61184af69c",
@@ -685,12 +478,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-02",
     "customer_id": "d1f645b8-c99f-458c-8c7d-0f61184af69c",
-    "site_address": "2702 A wing runwal bliss Kanjurmarg east",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "2702 A wing runwal bliss Kanjurmarg east"
   },
   {
     "id": "site_0430be39-a21f-4016-a038-e2fd11c8a3f7_1796190616621",
@@ -700,14 +488,10 @@
     "is_active": true,
     "site_name": "Site 2",
     "created_at": "2026-12-02T05:50:16.621Z",
-    "updated_at": "2026-12-02T06:10:35.694Z",
+    "updated_at": "2026-12-02T05:50:16.621Z",
     "customer_id": "0430be39-a21f-4016-a038-e2fd11c8a3f7",
     "site_address": "Puri Velvetlife (Puri SeleQt) by Puri Creators is Bhaidas Bhuta Compound, Old Nagardas Road, near the Andheri East–West Subway, Andheri East, Mumbai, Maharashtra",
-    "contact_person": "Teja ram",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0
+    "contact_person": "Teja ram"
   },
   {
     "id": "site_1_c9a831cb-b50d-4575-bafb-d6f7c5b5891a",
@@ -717,12 +501,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-02",
     "customer_id": "c9a831cb-b50d-4575-bafb-d6f7c5b5891a",
-    "site_address": "403 Touchwood Apartment Vile parle east",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "403 Touchwood Apartment Vile parle east"
   },
   {
     "id": "site_1_d6f04bd2-cde4-4358-aad2-d7fc80f3291b",
@@ -732,12 +511,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-02",
     "customer_id": "d6f04bd2-cde4-4358-aad2-d7fc80f3291b",
-    "site_address": "L&T 2101 Rejuve 360 mulund",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "L&T 2101 Rejuve 360 mulund"
   },
   {
     "id": "site_1_2141f224-b02b-41b5-85f7-42a73d149f44",
@@ -747,12 +521,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "2141f224-b02b-41b5-85f7-42a73d149f44",
-    "site_address": "Kalpatru immensa",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Kalpatru immensa"
   },
   {
     "id": "site_1_2ce3bcec-2557-4a32-80e8-d0591701b12b",
@@ -762,12 +531,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "2ce3bcec-2557-4a32-80e8-d0591701b12b",
-    "site_address": "1604 ASTERIA Thane (W)",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "1604 ASTERIA Thane (W)"
   },
   {
     "id": "site_1_780a2dba-cbe2-4468-b2f6-c8fab0180055",
@@ -777,12 +541,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "780a2dba-cbe2-4468-b2f6-c8fab0180055",
-    "site_address": "Medison 2 -3003 the icon dhokali",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Medison 2 -3003 the icon dhokali"
   },
   {
     "id": "site_1_02f8b15a-8c79-43d9-90ee-ef7815bcf01a",
@@ -792,12 +551,7 @@
     "site_name": "Site 2",
     "created_at": "2026-12-01",
     "customer_id": "02f8b15a-8c79-43d9-90ee-ef7815bcf01a",
-    "site_address": "Sarashwati marathi school 1 st floor\nNear malhar talkies",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Sarashwati marathi school 1 st floor\nNear malhar talkies"
   },
   {
     "id": "site_1_7a57213d-69f9-4083-88ac-95a6279e20ed",
@@ -807,12 +561,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "7a57213d-69f9-4083-88ac-95a6279e20ed",
-    "site_address": "701, advait apartment, jambhli naka, opp Kotak mahindra bank, khila gali, Thane west",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "701, advait apartment, jambhli naka, opp Kotak mahindra bank, khila gali, Thane west"
   },
   {
     "id": "site_1_497045f3-7c3a-4ab1-a46d-42777c48465e",
@@ -822,12 +571,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "497045f3-7c3a-4ab1-a46d-42777c48465e",
-    "site_address": "Nagpur",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Nagpur"
   },
   {
     "id": "site_1_b4464f2c-5185-47c9-ad3b-461e60ae914c",
@@ -837,12 +581,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "b4464f2c-5185-47c9-ad3b-461e60ae914c",
-    "site_address": "Self pickup",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Self pickup"
   },
   {
     "id": "site_1_db67f74d-4851-4b0d-a7b4-7433b47f8777",
@@ -852,12 +591,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "db67f74d-4851-4b0d-a7b4-7433b47f8777",
-    "site_address": "1504, Chandraprabha, mulund",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "1504, Chandraprabha, mulund"
   },
   {
     "id": "site_1_3f67530f-d2e8-4c6a-981f-82d16fae8771",
@@ -867,12 +601,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "3f67530f-d2e8-4c6a-981f-82d16fae8771",
-    "site_address": "2501 reymond the adress by gs tower a",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "2501 reymond the adress by gs tower a"
   },
   {
     "id": "site_1_52e1a982-3214-4988-a80e-8481c4a6b576",
@@ -882,12 +611,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "52e1a982-3214-4988-a80e-8481c4a6b576",
-    "site_address": "Neral",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Neral"
   },
   {
     "id": "site_1_4f532aee-d7e4-4548-8c11-e860c6934836",
@@ -897,12 +621,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "4f532aee-d7e4-4548-8c11-e860c6934836",
-    "site_address": "233, 2nd floor, Bharti industries premises, bhandup",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "233, 2nd floor, Bharti industries premises, bhandup"
   },
   {
     "id": "site_1_1ed085b4-9b99-4e1c-967a-ba08cb1ce701",
@@ -912,12 +631,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "1ed085b4-9b99-4e1c-967a-ba08cb1ce701",
-    "site_address": "1303 /1304 cascade a wing Astoria LBS Marg Thane West",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "1303 /1304 cascade a wing Astoria LBS Marg Thane West"
   },
   {
     "id": "site_1_89704940-54a0-4971-a77e-548e1a1cfada",
@@ -927,12 +641,7 @@
     "site_name": "Site 2",
     "created_at": "2026-12-01",
     "customer_id": "89704940-54a0-4971-a77e-548e1a1cfada",
-    "site_address": "MahadRaigad Maharashtra",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "MahadRaigad Maharashtra"
   },
   {
     "id": "site_89704940-54a0-4971-a77e-548e1a1cfada_site_1_1796190625730",
@@ -942,12 +651,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "89704940-54a0-4971-a77e-548e1a1cfada",
-    "site_address": "Tha address by  Raymond GSA 2404. Thane West",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Tha address by  Raymond GSA 2404. Thane West"
   },
   {
     "id": "site_1_257215e8-f9cd-4145-9ac4-2ae22cf696db",
@@ -957,12 +661,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "257215e8-f9cd-4145-9ac4-2ae22cf696db",
-    "site_address": "601,Evita building, central avenue, hiranandani, powai",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "601,Evita building, central avenue, hiranandani, powai"
   },
   {
     "id": "site_1_171084b1-f4cb-458a-b474-9e3ded32ec57",
@@ -972,12 +671,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "171084b1-f4cb-458a-b474-9e3ded32ec57",
-    "site_address": "Piramal Vijit 3601/3602 Balkum Thane",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Piramal Vijit 3601/3602 Balkum Thane"
   },
   {
     "id": "site_1_0db0196e-c9fc-48fe-af6e-d8e92ca3deac",
@@ -987,12 +681,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "0db0196e-c9fc-48fe-af6e-d8e92ca3deac",
-    "site_address": "lodha villa 76 mankoli",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "lodha villa 76 mankoli"
   },
   {
     "id": "site_1_5abf691f-0900-4e6a-87cf-243928e91201",
@@ -1002,12 +691,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "5abf691f-0900-4e6a-87cf-243928e91201",
-    "site_address": "A-1002, Golden Willows, Cypress, Mulund West",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "A-1002, Golden Willows, Cypress, Mulund West"
   },
   {
     "id": "site_1_da364a5a-3f21-4c62-a04f-641e2c83142f",
@@ -1017,12 +701,7 @@
     "site_name": "Site 3",
     "created_at": "2026-12-01",
     "customer_id": "da364a5a-3f21-4c62-a04f-641e2c83142f",
-    "site_address": "Dosti vidhisa flat no 2002\nDosti vihar vartak nagar\nThane",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Dosti vidhisa flat no 2002\nDosti vihar vartak nagar\nThane"
   },
   {
     "id": "site_da364a5a-3f21-4c62-a04f-641e2c83142f_site_2_1796190625731",
@@ -1032,12 +711,7 @@
     "site_name": "Site 2",
     "created_at": "2026-12-01",
     "customer_id": "da364a5a-3f21-4c62-a04f-641e2c83142f",
-    "site_address": "Onyx 11 th floor 1109/1111 wagle estate",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Onyx 11 th floor 1109/1111 wagle estate"
   },
   {
     "id": "site_1_7b9d7dcc-3c99-4d22-9e60-07f216d8ac89",
@@ -1057,12 +731,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "50a61c89-9278-4d81-9b9a-148e768a24f7",
-    "site_address": "UADOR, RAMAKRISHNA CHEMBUR",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "UADOR, RAMAKRISHNA CHEMBUR"
   },
   {
     "id": "site_1_97e7c7ee-ea73-4784-9261-1ead4edd9cd6",
@@ -1072,12 +741,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "97e7c7ee-ea73-4784-9261-1ead4edd9cd6",
-    "site_address": "A-2401, courtyard, Thane west",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "A-2401, courtyard, Thane west"
   },
   {
     "id": "site_1_89d96de0-b529-4d13-a22b-84ac33a08cdd",
@@ -1087,12 +751,7 @@
     "site_name": "L& t rejuve",
     "created_at": "2026-12-01",
     "customer_id": "89d96de0-b529-4d13-a22b-84ac33a08cdd",
-    "site_address": "FLAT NO 303\nL & T REJUVE 360 LBS MARG\nMULUND WEST",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "FLAT NO 303\nL & T REJUVE 360 LBS MARG\nMULUND WEST"
   },
   {
     "id": "site_1_f9cb7d80-285b-431f-ba39-283cdbe1638b",
@@ -1102,12 +761,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "f9cb7d80-285b-431f-ba39-283cdbe1638b",
-    "site_address": "Bhavik system gala 10 gala 11 meghdoot ind estate\nVasai",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Bhavik system gala 10 gala 11 meghdoot ind estate\nVasai"
   },
   {
     "id": "site_1_460e07ac-3e29-4318-b5d4-ebcb59f11445",
@@ -1117,12 +771,7 @@
     "site_name": "Site 2",
     "created_at": "2026-12-01",
     "customer_id": "460e07ac-3e29-4318-b5d4-ebcb59f11445",
-    "site_address": "C 001 shreeji ville panchpakhadi",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "C 001 shreeji ville panchpakhadi"
   },
   {
     "id": "site_1_86539114-23dc-4a8e-80ef-0ad992f56ed0",
@@ -1132,12 +781,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "86539114-23dc-4a8e-80ef-0ad992f56ed0",
-    "site_address": "Ashar azire Kalwa",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Ashar azire Kalwa"
   },
   {
     "id": "site_1_d3101067-7077-4dce-b352-b1183b901f7e",
@@ -1147,12 +791,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "d3101067-7077-4dce-b352-b1183b901f7e",
-    "site_address": "Thane site",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Thane site"
   },
   {
     "id": "site_1_ef2ca60b-8ec2-4f3e-b4c4-ec352e293628",
@@ -1162,12 +801,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "ef2ca60b-8ec2-4f3e-b4c4-ec352e293628",
-    "site_address": "Inmake panel industry link road 104 ganesh compound balkum kolshet",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Inmake panel industry link road 104 ganesh compound balkum kolshet"
   },
   {
     "id": "site_1_6bd52812-fe41-4af7-8c30-bc7a74a0b09a",
@@ -1177,12 +811,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "6bd52812-fe41-4af7-8c30-bc7a74a0b09a",
-    "site_address": "201 giona seth montana mulund west",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "201 giona seth montana mulund west"
   },
   {
     "id": "site_1_f6506470-cf90-4fbd-812f-90d7951facbc",
@@ -1192,12 +821,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "f6506470-cf90-4fbd-812f-90d7951facbc",
-    "site_address": "RUNWAL ANTHORIUM T-1N603 LBS MARG MULUND WEST",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "RUNWAL ANTHORIUM T-1N603 LBS MARG MULUND WEST"
   },
   {
     "id": "site_1_0d06d359-1d05-44c8-94ce-ea35b6ac5fbd",
@@ -1207,12 +831,7 @@
     "site_name": "Site 1",
     "created_at": "2026-12-01",
     "customer_id": "0d06d359-1d05-44c8-94ce-ea35b6ac5fbd",
-    "site_address": "Self Pickup",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Self Pickup"
   },
   {
     "id": "site_1_a557b073-b7f2-4d22-9cb4-fc566d3465d4",
@@ -1222,12 +841,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-30",
     "customer_id": "a557b073-b7f2-4d22-9cb4-fc566d3465d4",
-    "site_address": "Lodha vista",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Lodha vista"
   },
   {
     "id": "site_1_4163921e-3a7e-4572-9b13-3f617ed3deaa",
@@ -1237,12 +851,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-30",
     "customer_id": "4163921e-3a7e-4572-9b13-3f617ed3deaa",
-    "site_address": "B 3004, eternia, Oberoi, Mulund",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "B 3004, eternia, Oberoi, Mulund"
   },
   {
     "id": "site_4163921e-3a7e-4572-9b13-3f617ed3deaa_site_2_1796190625731",
@@ -1252,12 +861,7 @@
     "site_name": "Site 2",
     "created_at": "2026-12-01",
     "customer_id": "4163921e-3a7e-4572-9b13-3f617ed3deaa",
-    "site_address": "B-3004, Eternia by Oberoi, Mulund",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "B-3004, Eternia by Oberoi, Mulund"
   },
   {
     "id": "site_1_79701218-ae60-4df2-988b-f894c41074ea",
@@ -1267,12 +871,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-30",
     "customer_id": "79701218-ae60-4df2-988b-f894c41074ea",
-    "site_address": "3rd floor, Prem Ashish, opp. rudraksh heritage, RHB road, Mulund west",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "3rd floor, Prem Ashish, opp. rudraksh heritage, RHB road, Mulund west"
   },
   {
     "id": "site_1_e612bcf0-3545-4fa9-8368-ace61f8d3e5b",
@@ -1282,12 +881,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-27",
     "customer_id": "e612bcf0-3545-4fa9-8368-ace61f8d3e5b",
-    "site_address": "Thane (W)",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Thane (W)"
   },
   {
     "id": "site_1_3cc7f55b-00d7-467f-a081-c2eb63e7b77e",
@@ -1297,12 +891,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-26",
     "customer_id": "3cc7f55b-00d7-467f-a081-c2eb63e7b77e",
-    "site_address": "Mumbra",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Mumbra"
   },
   {
     "id": "site_1_9be27b94-5d04-4161-93d4-5e3efa22ff27",
@@ -1312,12 +901,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-26",
     "customer_id": "9be27b94-5d04-4161-93d4-5e3efa22ff27",
-    "site_address": "Kalwa",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Kalwa"
   },
   {
     "id": "site_1_f7c9f146-e4d2-408b-b963-48a181ec4b24",
@@ -1327,12 +911,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-26",
     "customer_id": "f7c9f146-e4d2-408b-b963-48a181ec4b24",
-    "site_address": "A-4505,siesta prestige, Mulund",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "A-4505,siesta prestige, Mulund"
   },
   {
     "id": "site_1_83d48c31-f6e8-4a64-9d22-c74fc3bd9d01",
@@ -1342,12 +921,7 @@
     "site_name": "Bharat medical",
     "created_at": "2026-11-26",
     "customer_id": "83d48c31-f6e8-4a64-9d22-c74fc3bd9d01",
-    "site_address": "Opp medical 3rd floor  bhivandi",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Opp medical 3rd floor  bhivandi"
   },
   {
     "id": "site_1_77eff426-9e73-418f-ad26-5d4001afe283",
@@ -1357,12 +931,7 @@
     "site_name": "Piramal revanta ( site 1 )",
     "created_at": "2026-11-26",
     "customer_id": "77eff426-9e73-418f-ad26-5d4001afe283",
-    "site_address": "Piramal Revanta \n1401/1402\nBehind Nirmal lifestyle\nMulund west",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Piramal Revanta \n1401/1402\nBehind Nirmal lifestyle\nMulund west"
   },
   {
     "id": "site_1_fca3efe0-0489-4a4d-be59-7ba198638c14",
@@ -1372,12 +941,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-25",
     "customer_id": "fca3efe0-0489-4a4d-be59-7ba198638c14",
-    "site_address": "Vasai factory",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Vasai factory"
   },
   {
     "id": "site_1_eefd43b7-7d40-47ec-abda-a23796354f80",
@@ -1387,12 +951,7 @@
     "site_name": "Site 1",
     "created_at": "2026-11-24",
     "customer_id": "eefd43b7-7d40-47ec-abda-a23796354f80",
-    "site_address": "Charai",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Charai"
   },
   {
     "id": "site_1_9a5061c4-29e4-4ea4-b0af-db6c6429898e",
@@ -1402,11 +961,36 @@
     "site_name": "Site 1",
     "created_at": "2026-11-24",
     "customer_id": "9a5061c4-29e4-4ea4-b0af-db6c6429898e",
-    "site_address": "Thane (W)",
-    "opening_balance": 0,
-    "credit_adjustment": 0,
-    "debit_adjustment": 0,
-    "current_balance": 0,
-    "updated_at": "2026-12-02T06:10:35.694Z"
+    "site_address": "Thane (W)"
+  },
+  {
+    "id": "site_1_a2503bcd-d1b9-45a8-b020-2b99913577a5",
+    "name": "Site 1",
+    "location": "Kalptaru eteria f wing 104. 10th floor balkum kolset 9670167209",
+    "is_active": true,
+    "site_name": "Site 1",
+    "created_at": "2026-12-02",
+    "customer_id": "a2503bcd-d1b9-45a8-b020-2b99913577a5",
+    "site_address": "Kalptaru eteria f wing 104. 10th floor balkum kolset 9670167209"
+  },
+  {
+    "id": "site_1_2e1b7bef-f164-445a-876c-5cb4d3389532",
+    "name": "Site 1",
+    "location": "Dosti west county balkum plot E",
+    "is_active": true,
+    "site_name": "Site 1",
+    "created_at": "2026-12-02",
+    "customer_id": "2e1b7bef-f164-445a-876c-5cb4d3389532",
+    "site_address": "Dosti west county balkum plot E"
+  },
+  {
+    "id": "site_1_e0b26972-c0bb-4571-a083-fcc0a48e0b1e",
+    "name": "Site 1",
+    "location": "3206 TOWER A ADDRESS BY GS RAYMOND",
+    "is_active": true,
+    "site_name": "Site 1",
+    "created_at": "2026-12-02",
+    "customer_id": "e0b26972-c0bb-4571-a083-fcc0a48e0b1e",
+    "site_address": "3206 TOWER A ADDRESS BY GS RAYMOND"
   }
 ]

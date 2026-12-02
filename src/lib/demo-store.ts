@@ -17,7 +17,7 @@ import {
   QuotationItem,
   QuotationStatus,
 } from '@/types';
-import { generateId, getFinancialYear, generateChallanNumber, getTodayISO, deduplicateMaterialRates, normalizeSiteKey, sortChallansByNumber } from '@/lib/utils';
+import { generateId, getFinancialYear, generateChallanNumber, getTodayISO, deduplicateMaterialRates, deduplicateCustomerSites, normalizeSiteKey, sortChallansByNumber } from '@/lib/utils';
 import { getNextStaffPONumber } from '@/lib/po-sequence';
 import {
   saveChallanToFirebase,
@@ -54,6 +54,7 @@ function serverPost(url: string, body: unknown) {
   fetch(url, {
     method: 'POST',
     credentials: 'same-origin',
+    keepalive: true,
     headers: getAuthHeaders(),
     body: JSON.stringify(body),
   }).catch(() => {});
@@ -404,12 +405,13 @@ export function syncCustomersFromFirebase(remoteCustomers: Customer[]): void {
     } else {
       const tLocal = new Date(existing.updated_at || existing.created_at || 0).getTime();
       const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
-      const mergedSites =
+      const mergedSites = deduplicateCustomerSites(
         Array.isArray(rc.sites) && rc.sites.length > 0
           ? rc.sites
           : Array.isArray(existing.sites) && existing.sites.length > 0
           ? existing.sites
-          : [];
+          : []
+      );
 
       // Respect newest record's material_rates so deletions/edits aren't overwritten,
       // and only merge arrays when timestamps are within 1s

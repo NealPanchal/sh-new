@@ -24,7 +24,7 @@ import {
   ChevronDown,
   ArrowRight,
 } from 'lucide-react';
-import { cn, deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
+import { cn, deduplicateMaterialRates, deduplicateCustomerSites, normalizeSiteKey } from '@/lib/utils';
 import { UNIT_OPTIONS } from '@/lib/validations';
 import { Customer, CustomerSite, Quotation, QuotationItem, UnitType } from '@/types';
 import { getCurrentUser } from '@/lib/auth';
@@ -90,6 +90,8 @@ function CreateQuotationContent() {
   const [availableSites, setAvailableSites] = useState<CustomerSite[]>([]);
   const [selectedSiteId, setSelectedSiteId] = useState('');
   const [selectedSiteName, setSelectedSiteName] = useState('');
+  const [siteIncharge, setSiteIncharge] = useState('');
+  const [siteInchargePhone, setSiteInchargePhone] = useState('');
   const [showSiteModal, setShowSiteModal] = useState(false);
 
   // Charges, Discount & GST
@@ -229,28 +231,17 @@ function CreateQuotationContent() {
     );
   }, [customers, selectedCustomerId, customerName]);
 
-  // Multiple Sites derivation
+  // Multiple Sites derivation (deduplicated strictly by normalized site name)
   const customerSites: CustomerSite[] = useMemo(() => {
-    const list: CustomerSite[] = [];
-    const seen = new Set<string>();
-
+    const rawCombined: CustomerSite[] = [];
     if (matchedCustomer?.sites && Array.isArray(matchedCustomer.sites)) {
-      matchedCustomer.sites.forEach((s) => {
-        const key = (s.site_name || s.name || '').trim().toLowerCase();
-        if (key && !seen.has(key)) {
-          seen.add(key);
-          list.push(s);
-        }
-      });
+      rawCombined.push(...matchedCustomer.sites);
+    }
+    if (availableSites.length > 0) {
+      rawCombined.push(...availableSites);
     }
 
-    availableSites.forEach((s) => {
-      const key = (s.site_name || s.name || '').trim().toLowerCase();
-      if (key && !seen.has(key)) {
-        seen.add(key);
-        list.push(s);
-      }
-    });
+    const list = deduplicateCustomerSites(rawCombined);
 
     if (list.length === 0) {
       const addr = deliveryAddress || matchedCustomer?.delivery_address || '';
@@ -279,18 +270,23 @@ function CreateQuotationContent() {
 
     let sId = '';
     let sName = 'Site 1';
-    if (customer.sites && customer.sites.length > 0) {
-      setAvailableSites(customer.sites);
-      sId = customer.sites[0].id;
-      sName = customer.sites[0].site_name || 'Site 1';
+    const dedupedSites = deduplicateCustomerSites(customer.sites);
+    if (dedupedSites.length > 0) {
+      setAvailableSites(dedupedSites);
+      sId = dedupedSites[0].id;
+      sName = dedupedSites[0].site_name || 'Site 1';
       setSelectedSiteId(sId);
       setSelectedSiteName(sName);
-      setDeliveryAddress(customer.sites[0].site_address || customer.delivery_address || customer.billing_address || '');
+      setDeliveryAddress(dedupedSites[0].site_address || customer.delivery_address || customer.billing_address || '');
+      setSiteIncharge(dedupedSites[0].contact_person || (dedupedSites[0] as any).site_incharge || '');
+      setSiteInchargePhone(dedupedSites[0].phone || (dedupedSites[0] as any).incharge_phone || '');
     } else {
       setAvailableSites([]);
       setSelectedSiteId('');
       setSelectedSiteName('Site 1');
       setDeliveryAddress(customer.delivery_address || customer.billing_address || '');
+      setSiteIncharge('');
+      setSiteInchargePhone('');
     }
 
     // Auto-load material rates for selected site
@@ -298,10 +294,10 @@ function CreateQuotationContent() {
     showToast(`Loaded ${displayName} (${sName})`, 'info');
   };
 
-  // Helper to filter materials strictly for the selected site (deduplicated)
+  // Helper to filter materials strictly for the selected site (deduplicated, never mixing sites)
   const dedupedCustomerRates = useMemo(() => {
-    return deduplicateMaterialRates(matchedCustomer?.material_rates, matchedCustomer?.sites);
-  }, [matchedCustomer?.material_rates, matchedCustomer?.sites]);
+    return deduplicateMaterialRates(matchedCustomer?.material_rates, customerSites);
+  }, [matchedCustomer?.material_rates, customerSites]);
 
   const getMaterialsForSite = (siteName?: string | null, siteId?: string | null) => {
     if (!dedupedCustomerRates || dedupedCustomerRates.length === 0) return [];
@@ -310,23 +306,14 @@ function CreateQuotationContent() {
     const targetId = (siteId || '').trim();
 
     if (targetKey && targetKey !== 'all sites') {
-      const strictMatches = dedupedCustomerRates.filter((mr) => {
+      return dedupedCustomerRates.filter((mr) => {
         const mrSiteKey = normalizeSiteKey(mr.site_name);
         const mrSiteId = (mr.site_id || '').trim();
-        return (mrSiteKey && mrSiteKey === targetKey) || (targetId && mrSiteId && mrSiteId === targetId);
+        if (mrSiteKey && mrSiteKey === targetKey) return true;
+        if (targetId && mrSiteId && mrSiteId === targetId) return true;
+        if (!mrSiteKey && !mrSiteId && targetKey === 'site 1') return true;
+        return false;
       });
-
-      if (strictMatches.length > 0) {
-        return strictMatches;
-      }
-
-      const generalMatches = dedupedCustomerRates.filter((mr) => {
-        const mrSiteKey = normalizeSiteKey(mr.site_name);
-        return !mrSiteKey || mrSiteKey === 'all sites';
-      });
-      if (generalMatches.length > 0) {
-        return generalMatches;
-      }
     }
 
     return dedupedCustomerRates;
@@ -507,6 +494,8 @@ function CreateQuotationContent() {
         customer_address: deliveryAddress.trim() || undefined,
         site_id: selectedSiteId || undefined,
         site_name: selectedSiteName || undefined,
+        site_incharge: siteIncharge.trim() || undefined,
+        site_incharge_phone: siteInchargePhone.trim() || undefined,
         delivery_address: deliveryAddress.trim() || undefined,
         status: 'saved',
         total_quantity: totalQuantity,
@@ -812,16 +801,22 @@ function CreateQuotationContent() {
 
               <div className="flex flex-wrap gap-2">
                 {customerSites.map((s, idx) => {
-                  const isSelected = selectedSiteId === s.id || selectedSiteName === s.site_name;
+                  const sName = s.site_name || s.name || `Site ${idx + 1}`;
+                  const isSelected = selectedSiteId
+                    ? selectedSiteId === s.id
+                    : normalizeSiteKey(selectedSiteName) === normalizeSiteKey(sName);
+                  const sIncharge = (s.contact_person || (s as any).site_incharge || '').trim();
+                  const sPhone = (s.phone || (s as any).incharge_phone || '').trim();
                   return (
                     <button
                       key={s.id || idx}
                       type="button"
                       onClick={() => {
                         setSelectedSiteId(s.id);
-                        const sName = s.site_name || s.name || `Site ${idx + 1}`;
                         setSelectedSiteName(sName);
                         if (s.site_address) setDeliveryAddress(s.site_address);
+                        setSiteIncharge(sIncharge);
+                        setSiteInchargePhone(sPhone);
                         populateItemsForSite(sName, s.id, true);
                       }}
                       className={cn(
@@ -832,7 +827,7 @@ function CreateQuotationContent() {
                       )}
                     >
                       <Building2 size={12} />
-                      <span>{s.site_name || s.name || `Site ${idx + 1}`}</span>
+                      <span>{sName}</span>
                       {s.site_address && (
                         <span className="text-[10px] opacity-75 truncate max-w-[120px]">
                           ({s.site_address})
@@ -841,6 +836,33 @@ function CreateQuotationContent() {
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
+                <div>
+                  <label className="block text-[10px] font-bold text-surface-700 uppercase tracking-wider mb-0.5">
+                    Site Contact Person / Incharge
+                  </label>
+                  <input
+                    type="text"
+                    value={siteIncharge}
+                    onChange={(e) => setSiteIncharge(e.target.value)}
+                    placeholder="Site Contact Person Name"
+                    className="input text-xs py-1 px-2 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-surface-700 uppercase tracking-wider mb-0.5">
+                    Site Contact Number
+                  </label>
+                  <input
+                    type="text"
+                    value={siteInchargePhone}
+                    onChange={(e) => setSiteInchargePhone(e.target.value)}
+                    placeholder="Site Incharge Phone Number"
+                    className="input text-xs py-1 px-2 font-mono bg-white"
+                  />
+                </div>
               </div>
             </div>
           )}

@@ -15,7 +15,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <MobileHeader />
 
           {/* Main content area */}
-          <main className="flex-1 lg:ml-[240px] pt-13 lg:pt-0 pb-18 lg:pb-8 min-w-0">
+          <main className="flex-1 lg:ml-[240px] pt-[calc(3.25rem+env(safe-area-inset-top,0px))] lg:pt-0 pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] lg:pb-8 min-w-0">
             <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-6">
               {children}
             </div>
