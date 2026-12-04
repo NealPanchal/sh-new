@@ -114,6 +114,23 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    // Admin Bin & Activity Audit Trail (Deleted items + Who Made Changes)
+    if (searchParams.get('bin') === 'true') {
+      if (isEmployee) {
+        return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 403 });
+      }
+      const { getAllChallans, getAuditLogs } = await import('@/lib/server-accounting');
+      const deletedChallans = getAllChallans()
+        .filter((c) => c.is_deleted || c.status === 'void' || (c as any).is_cleared)
+        .sort((a, b) => new Date(b.deleted_at || b.updated_at || 0).getTime() - new Date(a.deleted_at || a.updated_at || 0).getTime())
+        .slice(0, 100);
+      const auditLogs = getAuditLogs().slice(0, 150);
+      return NextResponse.json(
+        { success: true, deletedChallans, auditLogs },
+        { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
+      );
+    }
+
     // Overall summary across all parties (Admin / Full access)
     if (summary === 'all' || customerId === 'all') {
       const summaryResult = computeAllPartiesLedgerSummary();

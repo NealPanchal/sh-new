@@ -715,27 +715,42 @@ export function generateChallanPDF({
     termsY += isA4 ? 2.8 : 2.4;
     doc.text('• Goods once sold will not be taken back or exchanged', leftX, termsY);
 
-    // 4. Receiver's Signature
+    // 4. Receiver's Signature (Sign for Delivery — Admin Only)
+    const canShowDeliverySign =
+      typeof window !== 'undefined'
+        ? (() => {
+            try {
+              const raw = localStorage.getItem('showhouse_admin_authenticated');
+              const parsed = raw ? JSON.parse(raw) : null;
+              return !parsed || parsed.role === 'admin';
+            } catch {
+              return true;
+            }
+          })()
+        : true;
+
     const termsEndDividerY = boxY + (isA4 ? 44.5 : 37.5);
-    doc.setDrawColor(215, 215, 215);
-    doc.setLineWidth(0.2);
-    doc.line(leftX, termsEndDividerY, margin + leftColWidth - 2, termsEndDividerY);
-
     const sigLineY = boxY + (isA4 ? 54.0 : 46.5);
-    doc.setDrawColor(180, 180, 180);
-    doc.setLineWidth(0.2);
-    doc.line(leftX + (isA4 ? 10 : 8), sigLineY, margin + leftColWidth - (isA4 ? 10 : 8), sigLineY);
+    if (canShowDeliverySign) {
+      doc.setDrawColor(215, 215, 215);
+      doc.setLineWidth(0.2);
+      doc.line(leftX, termsEndDividerY, margin + leftColWidth - 2, termsEndDividerY);
 
-    const receiverCenterX = leftX + (leftColWidth - (isA4 ? 5 : 4)) / 2;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(isA4 ? 7.2 : 6.2);
-    doc.setTextColor(...blackColor);
-    doc.text("RECEIVER'S SIGNATURE", receiverCenterX, sigLineY + (isA4 ? 3.4 : 3.0), { align: 'center' });
+      doc.setDrawColor(180, 180, 180);
+      doc.setLineWidth(0.2);
+      doc.line(leftX + (isA4 ? 10 : 8), sigLineY, margin + leftColWidth - (isA4 ? 10 : 8), sigLineY);
 
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(isA4 ? 6.0 : 5.2);
-    doc.setTextColor(80, 80, 80);
-    doc.text('(Goods Received)', receiverCenterX, sigLineY + (isA4 ? 6.2 : 5.7), { align: 'center' });
+      const receiverCenterX = leftX + (leftColWidth - (isA4 ? 5 : 4)) / 2;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(isA4 ? 7.2 : 6.2);
+      doc.setTextColor(...blackColor);
+      doc.text("RECEIVER'S SIGNATURE", receiverCenterX, sigLineY + (isA4 ? 3.4 : 3.0), { align: 'center' });
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(isA4 ? 6.0 : 5.2);
+      doc.setTextColor(80, 80, 80);
+      doc.text('(Sign for Delivery / Goods Received)', receiverCenterX, sigLineY + (isA4 ? 6.2 : 5.7), { align: 'center' });
+    }
 
     // ---- RIGHT COLUMN CONTENT (TOTALS & AUTHORIZED SIGNATORY) ----
     const rightX = margin + leftColWidth;

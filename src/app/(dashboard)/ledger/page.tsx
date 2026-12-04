@@ -296,7 +296,31 @@ function MasterPartyLedgerContent() {
 
   const { customers: contextCustomers, challans: contextChallans, quotations: contextQuotations, dataVersion, deleteChallan, updateChallan, createCustomer, updateCustomer } = useApp();
   const [currentUser, setCurrentUser] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState<'ledger' | 'sites' | 'credit' | 'tally'>('ledger');
+  const [activeTab, setActiveTab] = useState<'ledger' | 'sites' | 'credit' | 'tally' | 'bin'>('ledger');
+  const [binData, setBinData] = useState<{ deletedChallans: any[]; auditLogs: any[] }>({ deletedChallans: [], auditLogs: [] });
+  const [loadingBin, setLoadingBin] = useState(false);
+
+  const fetchBinData = async () => {
+    try {
+      setLoadingBin(true);
+      const token = getClientAuthToken();
+      const res = await fetch('/api/ledger?bin=true', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const d = await res.json();
+        if (d.success) {
+          setBinData({
+            deletedChallans: Array.isArray(d.deletedChallans) ? d.deletedChallans : [],
+            auditLogs: Array.isArray(d.auditLogs) ? d.auditLogs : [],
+          });
+        }
+      }
+    } catch {} finally {
+      setLoadingBin(false);
+    }
+  };
 
   // Customer & Site lists
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -823,7 +847,9 @@ function MasterPartyLedgerContent() {
             const d = await res.json();
             const mergedReturns = mergeAndCacheGoodsReturns(d.goodsReturns);
             const serverParties = Array.isArray(d?.allPartiesSummary?.parties) ? d.allPartiesSummary.parties : [];
-            setAllPartiesData(buildOverviewFromParties(serverParties, mergedReturns));
+            if (serverParties.length > 0 || !allPartiesData || allPartiesData.parties.length === 0) {
+              setAllPartiesData(buildOverviewFromParties(serverParties, mergedReturns));
+            }
           }
         } catch (err) {
           console.warn('All parties summary fetch note:', err);
@@ -1725,18 +1751,11 @@ function MasterPartyLedgerContent() {
     window.addEventListener('focus', onFocusOrVisible);
     window.addEventListener('online', onFocusOrVisible);
 
-    const autoPoll = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        fetchLedger(true);
-      }
-    }, 12000);
-
     return () => {
       window.removeEventListener('storage', onStorage);
       document.removeEventListener('visibilitychange', onFocusOrVisible);
       window.removeEventListener('focus', onFocusOrVisible);
       window.removeEventListener('online', onFocusOrVisible);
-      clearInterval(autoPoll);
       if (bcChallan) bcChallan.close();
       if (bcLedger) bcLedger.close();
     };
@@ -3102,6 +3121,18 @@ function MasterPartyLedgerContent() {
         site_name: paySiteName || undefined,
       });
 
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem('showhouse_last_ledger_sync', String(Date.now()));
+        } catch {}
+        if ('BroadcastChannel' in window) {
+          try {
+            const bc = new BroadcastChannel('showhouse_ledger_sync');
+            bc.postMessage({ type: 'LEDGER_UPDATED' });
+            bc.close();
+          } catch {}
+        }
+      }
       showToast(`Payment of ₹${numAmt.toLocaleString('en-IN')} recorded & credited to ledger!`);
       setShowPaymentModal(false);
       setPayAmount('');
@@ -3569,6 +3600,24 @@ function MasterPartyLedgerContent() {
             <ArrowLeftRight size={14} className={activeTab === 'tally' ? 'text-amber-400' : ''} />
             <span>Tally XML Sync</span>
           </button>
+
+          {isAdminUser && (
+            <button
+              onClick={() => {
+                setActiveTab('bin');
+                fetchBinData();
+              }}
+              className={cn(
+                'px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer',
+                activeTab === 'bin'
+                  ? 'bg-rose-700 text-white shadow-xs'
+                  : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
+              )}
+            >
+              <Trash2 size={14} />
+              <span>Bin &amp; Activity</span>
+            </button>
+          )}
         </div>
 
         {/* Customer Selector Dropdown & Create Ledger Button */}
@@ -3665,6 +3714,94 @@ function MasterPartyLedgerContent() {
             </button>
           </div>
           <TallyIntegrationPage />
+        </div>
+      )}
+
+      {activeTab === 'bin' && isAdminUser && (
+        <div className="bg-white p-5 rounded-xl border border-surface-200 space-y-5">
+          <div className="flex items-center justify-between border-b border-surface-100 pb-3">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveTab('ledger')}
+                className="px-2.5 py-1.5 text-xs font-bold text-[#ea580c] bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-lg flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft size={13} />
+                <span>Back to Party Ledger</span>
+              </button>
+              <h2 className="text-base font-black text-surface-950">Recycle Bin &amp; Who Made Changes</h2>
+            </div>
+            <button
+              type="button"
+              onClick={fetchBinData}
+              disabled={loadingBin}
+              className="px-3 py-1.5 text-xs font-bold text-surface-700 bg-surface-100 hover:bg-surface-200 rounded-lg flex items-center gap-1.5 border border-surface-300 cursor-pointer"
+            >
+              <RefreshCw size={13} className={loadingBin ? 'animate-spin' : ''} />
+              <span>Refresh Bin</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Deleted Challans / Bin */}
+            <div className="border border-surface-200 rounded-xl overflow-hidden">
+              <div className="bg-rose-50 px-3 py-2 border-b border-rose-200 font-bold text-xs text-rose-900 flex items-center justify-between">
+                <span>Deleted / Voided Challans (Bin)</span>
+                <span className="px-2 py-0.5 bg-white rounded-full text-[10px] border border-rose-200">
+                  {binData.deletedChallans.length}
+                </span>
+              </div>
+              <div className="max-h-96 overflow-y-auto divide-y divide-surface-100 text-xs">
+                {binData.deletedChallans.length === 0 ? (
+                  <div className="p-6 text-center text-surface-400">Bin is empty</div>
+                ) : (
+                  binData.deletedChallans.map((c: any, idx: number) => (
+                    <div key={c.id || idx} className="p-3 flex items-center justify-between gap-2 hover:bg-surface-50">
+                      <div>
+                        <div className="font-bold text-surface-900">{c.challan_number || 'CH'} — {c.customer_name || 'Party'}</div>
+                        <div className="text-[11px] text-surface-500">
+                          Date: {c.challan_date || '—'} • Deleted/Updated: {(c.deleted_at || c.updated_at || '').slice(0, 16).replace('T', ' ')}
+                        </div>
+                      </div>
+                      <div className="font-mono font-bold text-rose-700">
+                        ₹{Number(c.total_amount || 0).toLocaleString('en-IN')}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Who Made Changes (Audit Log) */}
+            <div className="border border-surface-200 rounded-xl overflow-hidden">
+              <div className="bg-zinc-900 px-3 py-2 border-b border-zinc-800 font-bold text-xs text-white flex items-center justify-between">
+                <span>Who Made Changes (Audit Trail)</span>
+                <span className="px-2 py-0.5 bg-zinc-800 rounded-full text-[10px]">
+                  {binData.auditLogs.length}
+                </span>
+              </div>
+              <div className="max-h-96 overflow-y-auto divide-y divide-surface-100 text-xs">
+                {binData.auditLogs.length === 0 ? (
+                  <div className="p-6 text-center text-surface-400">No activity logs recorded yet</div>
+                ) : (
+                  binData.auditLogs.map((log: any, idx: number) => (
+                    <div key={log.id || idx} className="p-3 space-y-1 hover:bg-surface-50">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-surface-900">{log.user_name || log.user_id || 'Admin'}</span>
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
+                          {log.action}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-surface-700">{log.reason || log.reference_no || log.entity_type}</div>
+                      <div className="text-[10px] text-surface-400 font-mono">
+                        {(log.timestamp || '').slice(0, 19).replace('T', ' ')}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

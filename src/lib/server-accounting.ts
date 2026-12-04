@@ -197,7 +197,7 @@ export function getAllCustomers(): Customer[] {
         (ch.customer_name && c.name && ch.customer_name.trim().toLowerCase() === c.name.trim().toLowerCase())
       );
       const challanSiteNames = Array.from(new Set(cChallans.map((ch) => (ch.site_name || '').trim()).filter(Boolean)));
-      
+
       const currentSites = Array.isArray(c.sites) ? [...c.sites] : [];
       let sitesUpdated = false;
 
@@ -272,7 +272,7 @@ export function saveCustomers(custs: Customer[]): void {
       }
     });
     saveCustomerSites(Array.from(allSitesMap.values()));
-  } catch {}
+  } catch { }
 }
 
 export async function saveCustomersAsync(custs: Customer[]): Promise<boolean> {
@@ -975,7 +975,7 @@ export function saveGoodsReturns(returns: GoodsReturn[]): void {
     const raw = JSON.stringify(returns, null, 2);
     const pPath = path.join(process.cwd(), 'data', 'goods_returns.json');
     fs.writeFileSync(pPath, raw, 'utf-8');
-  } catch {}
+  } catch { }
 }
 
 export function addGoodsReturn(goodsReturn: GoodsReturn): GoodsReturn {
@@ -1051,7 +1051,7 @@ export function deleteGoodsReturn(id: string): boolean {
     if (surviving.length !== manualEntries.length) {
       saveManualLedgerEntries(surviving);
     }
-  } catch {}
+  } catch { }
 
   return true;
 }
@@ -1914,22 +1914,8 @@ export interface LedgerComputationResult {
   netVerifiedSiteAdjustment: number;
   verifiedClosingBalance: number;
   is_account_settled: boolean;
-  isCleared?: boolean;
   entries: CustomerLedgerEntry[];
   sites: CustomerSite[];
-}
-
-function normalizeLedgerDateStr(raw?: string | null): string {
-  const s = (raw || '').trim();
-  if (!s) return new Date().toISOString().slice(0, 10);
-  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-  const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
-  if (dmy) {
-    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
-  }
-  const parsed = new Date(s);
-  if (!isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
-  return s.slice(0, 10);
 }
 
 export function computeCustomerLedger(
@@ -2055,6 +2041,7 @@ export function computeCustomerLedger(
     }
   });
 
+  // Keep track of already included vouchers / challans so no double entry occurs
   // Keep track of already included vouchers / challans / goods returns so no double entry occurs
   const addedChallanKeys = new Set<string>();
   const addedReturnKeys = new Set<string>();
@@ -2156,15 +2143,7 @@ export function computeCustomerLedger(
     if (c.challan_number && addedChallanKeys.has(c.challan_number.trim().toLowerCase())) return;
     if (c.reference_number && addedChallanKeys.has(c.reference_number.trim().toLowerCase())) return;
 
-    const itemsList = Array.isArray(c.items) ? c.items : [];
-    const itemsFallbackSum = itemsList.reduce((sum, it) => {
-      const a = Number(it.amount) || (Number(it.quantity) || 0) * (Number(it.rate) || 0);
-      return sum + a;
-    }, 0);
-    const amt =
-      Number(c.total_amount) ||
-      Number((c as any).subtotal_amount) ||
-      Math.round(itemsFallbackSum * 100) / 100;
+    const amt = Number(c.total_amount) || 0;
     if (amt > 0) {
       if (c.id) addedChallanKeys.add(c.id.toLowerCase());
       if (c.challan_number) addedChallanKeys.add(c.challan_number.trim().toLowerCase());
@@ -2189,8 +2168,8 @@ export function computeCustomerLedger(
       const desc = (c as any).particulars && (c as any).particulars.trim()
         ? (c as any).particulars.trim()
         : itemSummary
-        ? `${basePrefix}: ${itemSummary}`
-        : `${basePrefix} (${itemsCount} items)`;
+          ? `${basePrefix}: ${itemSummary}`
+          : `${basePrefix} (${itemsCount} items)`;
 
       const paidSum = (paymentsByChallan.get(c.id) || 0) + (paymentsByChallan.get(c.challan_number?.trim().toLowerCase()) || 0);
       const isPaid = Boolean(c.payment_status === 'paid' || (amt > 0 && paidSum >= amt));
@@ -2382,8 +2361,8 @@ export function computeCustomerLedger(
         (c) =>
           !c.is_deleted &&
           ((c.reference_number && c.reference_number.trim().toLowerCase() === `repl/${origNo}`) ||
-           (c.notes && c.notes.includes(gr.return_number)) ||
-           (Boolean((c as any).is_goods_return) && c.customer_id === gr.customer_id && (c.notes?.includes(gr.challan_number) || c.reference_number?.includes(gr.challan_number))))
+            (c.notes && c.notes.includes(gr.return_number)) ||
+            (Boolean((c as any).is_goods_return) && c.customer_id === gr.customer_id && (c.notes?.includes(gr.challan_number) || c.reference_number?.includes(gr.challan_number))))
       );
 
       rawEntries.push({
@@ -2446,11 +2425,6 @@ export function computeCustomerLedger(
     }
   });
 
-  // Normalize all dates to YYYY-MM-DD so date filters & chronological sorting never drop challans
-  rawEntries.forEach((e) => {
-    e.date = normalizeLedgerDateStr(e.date || e.created_at);
-  });
-
   // Sort raw entries chronologically downwards (oldest at top, newest at bottom)
   // On the same date/day: Debit entries first, then Credit entries below it
   rawEntries.sort((a, b) => {
@@ -2465,15 +2439,12 @@ export function computeCustomerLedger(
   });
 
   // 1. Calculate Period Opening Balance (Base opening balance + all transactions before fromDate)
-  const normFromDate = options?.fromDate ? normalizeLedgerDateStr(options.fromDate) : '';
-  const normToDate = options?.toDate ? normalizeLedgerDateStr(options.toDate) : '';
-
   let periodOpeningBalance = openingBalance;
-  if (normFromDate) {
+  if (options?.fromDate) {
     let preDebits = 0;
     let preCredits = 0;
     rawEntries.forEach((e) => {
-      if (e.date < normFromDate) {
+      if (e.date < options.fromDate!) {
         preDebits += e.debit;
         preCredits += e.credit;
       }
@@ -2483,11 +2454,11 @@ export function computeCustomerLedger(
 
   // 2. Filter by date range if provided
   let filtered = rawEntries;
-  if (normFromDate) {
-    filtered = filtered.filter((e) => e.date >= normFromDate);
+  if (options?.fromDate) {
+    filtered = filtered.filter((e) => e.date >= options.fromDate!);
   }
-  if (normToDate) {
-    filtered = filtered.filter((e) => e.date <= normToDate);
+  if (options?.toDate) {
+    filtered = filtered.filter((e) => e.date <= options.toDate!);
   }
   if (options?.typeFilter && options.typeFilter !== 'all') {
     const tf = options.typeFilter.toLowerCase();
@@ -2556,8 +2527,6 @@ export function computeCustomerLedger(
   const finalClosingBalance = Math.round(running * 100) / 100;
   const is_account_settled = finalClosingBalance <= 0;
 
-  const isExplicitlyCleared = Boolean((cust as any)?.is_cleared || (cust as any)?.cleared_at);
-
   return {
     openingBalance: periodOpeningBalance,
     totalDebit: Math.round(totalDebit * 100) / 100,
@@ -2568,7 +2537,6 @@ export function computeCustomerLedger(
     netVerifiedSiteAdjustment: 0,
     verifiedClosingBalance: finalClosingBalance,
     is_account_settled,
-    isCleared: isExplicitlyCleared,
     entries,
     sites: customerSites,
   };

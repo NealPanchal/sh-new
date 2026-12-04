@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { getPayments, addPayment, recordAuditLog, updateChallanPayment } from '@/lib/server-accounting';
-import { syncFromFirestoreIfCold } from '@/lib/server-storage';
+import { syncFromFirestoreIfCold, safeWriteDataFileAsync } from '@/lib/server-storage';
 import { PaymentRecord, PaymentMode } from '@/types';
 
 export async function GET(req: NextRequest) {
@@ -68,6 +68,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Customer party is required' }, { status: 400 });
     }
 
+    await syncFromFirestoreIfCold('payments.json', []);
     const payments = getPayments();
     const year = new Date().getFullYear();
     const seq = String(payments.length + 1).padStart(4, '0');
@@ -108,6 +109,7 @@ export async function POST(req: NextRequest) {
     };
 
     addPayment(newPayment);
+    await safeWriteDataFileAsync('payments.json', getPayments());
 
     // If payment is linked to a challan, update challan payment status
     let updatedChallan = null;

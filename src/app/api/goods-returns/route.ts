@@ -21,10 +21,45 @@ export async function GET(req: NextRequest) {
 
   try {
     const { syncFromFirestoreIfCold } = await import('@/lib/server-storage');
-    await syncFromFirestoreIfCold('goods_returns.json', []);
+    await Promise.all([
+      syncFromFirestoreIfCold('goods_returns.json', []),
+      syncFromFirestoreIfCold('manual_ledger_entries.json', []),
+    ]);
   } catch {}
 
   let list = getGoodsReturns();
+  // Reconstruct any goods return recorded in manual_ledger_entries (vch_gr_*) if missing from goods_returns.json
+  try {
+    const { getManualLedgerEntries } = await import('@/lib/server-accounting');
+    const manuals = getManualLedgerEntries();
+    const seenIds = new Set(list.map((r) => r.id));
+    const seenNums = new Set(list.map((r) => (r.return_number || '').trim().toLowerCase()).filter(Boolean));
+    manuals.forEach((m) => {
+      if ((m as any).is_deleted || (m as any).is_cleared || (m as any).cleared_at) return;
+      if (m.voucher_type !== 'goods_return' && !(m.id && m.id.startsWith('vch_gr_'))) return;
+      const rawId = m.id.replace(/^vch_gr_/, '');
+      const numL = (m.voucher_no || '').trim().toLowerCase();
+      if (seenIds.has(rawId) || (numL && seenNums.has(numL))) return;
+      seenIds.add(rawId);
+      if (numL) seenNums.add(numL);
+      list.push({
+        id: rawId,
+        return_number: m.voucher_no || 'RET',
+        challan_id: m.challan_id || '',
+        challan_number: '',
+        customer_id: m.customer_id,
+        customer_name: m.customer_name || '',
+        site_name: m.site_name || null,
+        return_date: m.date,
+        reason: m.reason || m.particulars || 'Goods Return',
+        total_return_quantity: 0,
+        total_return_amount: Number(m.credit) || 0,
+        created_by: m.created_by || 'Admin',
+        created_at: m.created_at || m.date,
+        items: [],
+      } as GoodsReturn);
+    });
+  } catch {}
   if (challanId) {
     list = list.filter((r) => r.challan_id === challanId);
   }
