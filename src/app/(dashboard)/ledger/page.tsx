@@ -440,7 +440,7 @@ function MasterPartyLedgerContent() {
   const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
   const [entryParticulars, setEntryParticulars] = useState('');
   const [entryType, setEntryType] = useState<
-    'Receipt' | 'Sales GST' | 'Payment' | 'Journal' | 'Party Challan' | 'UPI' | 'Bank Transfer' | 'Cash' | 'Cheque'
+    'Receipt' | 'Sales GST' | 'Payment' | 'Journal' | 'Party Challan' | 'UPI' | 'Bank Transfer' | 'Cash' | 'Cheque' | 'Goods Return'
   >('Receipt');
   const [entryVoucherNo, setEntryVoucherNo] = useState('');
   const [entryAmount, setEntryAmount] = useState('');
@@ -3188,6 +3188,19 @@ function MasterPartyLedgerContent() {
         if (selectedCustomer) {
           updateCustomer(selectedCustomerId, { opening_balance: 0 });
         }
+        // Immediately zero out this customer in All Parties Overview as well
+        setAllPartiesData((prev: any) => {
+          if (!prev || !Array.isArray(prev.parties)) return prev;
+          const updatedParties = prev.parties.map((p: any) =>
+            p.customerId === selectedCustomerId
+              ? { ...p, openingBalance: 0, totalDebit: 0, totalCredit: 0, closingBalance: 0 }
+              : p
+          );
+          const totalDebit = updatedParties.reduce((s: number, p: any) => s + (Number(p.totalDebit) || 0), 0);
+          const totalCredit = updatedParties.reduce((s: number, p: any) => s + (Number(p.totalCredit) || 0), 0);
+          const totalClosing = updatedParties.reduce((s: number, p: any) => s + (Number(p.closingBalance) || 0), 0);
+          return { ...prev, parties: updatedParties, totalDebit, totalCredit, totalClosing };
+        });
         showToast(`Ledger cleared to ₹0.00 for ${selectedCustomer?.name || 'Customer'}.`, 'success');
         setShowDeleteEntireLedgerModal(false);
         setLedgerData({
@@ -5948,7 +5961,7 @@ function MasterPartyLedgerContent() {
                     onChange={(e) => {
                       const val = e.target.value;
                       setEntryType(val as any);
-                      const isCr = ['UPI', 'Cash', 'Cheque', 'Bank Transfer', 'Receipt', 'Credit Adjustment'].includes(val);
+                      const isCr = ['UPI', 'Cash', 'Cheque', 'Bank Transfer', 'Receipt', 'Credit Adjustment', 'Goods Return'].includes(val);
                       setEntryDebitOrCredit(isCr ? 'credit' : 'debit');
                       if (val === 'Party Challan' || val === 'Sales GST') {
                         setEntryParticulars('To SALE GST 18%');
@@ -5962,6 +5975,8 @@ function MasterPartyLedgerContent() {
                         setEntryParticulars('By HDFC BANK-50200003880041');
                       } else if (val === 'Receipt') {
                         setEntryParticulars('By Receipt');
+                      } else if (val === 'Goods Return') {
+                        setEntryParticulars('By Goods Return');
                       } else {
                         setEntryParticulars(cleanTallyParticulars(entryParticulars, !isCr));
                       }
@@ -5974,6 +5989,7 @@ function MasterPartyLedgerContent() {
                     <option value="Bank Transfer">Bank Transfer (HDFC Bank - Credit)</option>
                     <option value="Cheque">Cheque (Receipt - Credit)</option>
                     <option value="Receipt">Generic Receipt (Credit)</option>
+                    <option value="Goods Return">Goods Return (Credit)</option>
                     <option value="Sales GST">Sales GST (Debit)</option>
                     <option value="Debit Adjustment">Debit Adjustment (+)</option>
                     <option value="Credit Adjustment">Credit Adjustment (-)</option>
