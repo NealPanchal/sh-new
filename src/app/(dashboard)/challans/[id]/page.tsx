@@ -579,12 +579,14 @@ export default function ChallanDetailPage() {
       <div className="card p-3 sm:p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Link
-              href="/challans"
-              className="p-1.5 rounded-lg text-surface-500 hover:text-surface-900 hover:bg-surface-100 transition-colors"
+            <button
+              type="button"
+              onClick={() => (typeof window !== 'undefined' && window.history.length > 1 ? router.back() : router.push('/challans'))}
+              className="p-1.5 rounded-lg text-surface-500 hover:text-surface-900 hover:bg-surface-100 transition-colors cursor-pointer"
+              title="Back to previous page"
             >
               <ArrowLeft size={18} />
-            </Link>
+            </button>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-mono font-extrabold text-base sm:text-lg text-primary-600">

@@ -113,6 +113,8 @@ export default function ChallansPage() {
     toDate: '',
   });
   const [viewMode, setViewMode] = useState<'list' | 'company' | 'creator'>('list');
+  const [selectedChallanIds, setSelectedChallanIds] = useState<Set<string>>(new Set());
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [cancelModalChallan, setCancelModalChallan] = useState<Challan | null>(null);
@@ -433,8 +435,26 @@ export default function ChallansPage() {
     const num = deleteModalChallan.challan_number;
     const id = deleteModalChallan.id;
     setDeleteModalChallan(null);
+    setSelectedChallanIds((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
     await deleteChallan(id);
     showToast(`Challan ${num} permanently deleted`, 'success');
+  };
+
+  const handleBulkDeleteChallans = async () => {
+    if (isEmp || selectedChallanIds.size === 0) return;
+    const ids = Array.from(selectedChallanIds);
+    setIsBulkDeleting(true);
+    setSelectedChallanIds(new Set());
+    try {
+      await Promise.allSettled(ids.map((id) => deleteChallan(id)));
+      showToast(`Deleted ${ids.length} selected ${ids.length === 1 ? 'challan' : 'challans'} instantly`, 'success');
+    } finally {
+      setIsBulkDeleting(false);
+    }
   };
 
   const handleExportExcel = () => {
@@ -908,12 +928,56 @@ export default function ChallansPage() {
             ))}
           </div>
 
+          {!isEmp && selectedChallanIds.size > 0 && (
+            <div className="mb-3 p-3 bg-rose-50 border border-rose-300 rounded-xl flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+              <div className="flex items-center gap-2 text-xs font-bold text-rose-900">
+                <Trash2 size={15} className="text-rose-600" />
+                <span>{selectedChallanIds.size} {selectedChallanIds.size === 1 ? 'challan' : 'challans'} selected</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedChallanIds(new Set())}
+                  className="px-2.5 py-1 text-xs font-semibold text-surface-700 bg-white hover:bg-surface-100 border border-surface-300 rounded-lg cursor-pointer"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  disabled={isBulkDeleting}
+                  onClick={handleBulkDeleteChallans}
+                  className="px-3 py-1 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 size={13} />
+                  <span>{isBulkDeleting ? 'Deleting...' : `Delete Selected (${selectedChallanIds.size})`}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Desktop Table View */}
           <div className="card hidden md:block overflow-hidden shadow-xs">
             <div className="table-container">
               <table className="table">
                 <thead>
                   <tr>
+                    {!isEmp && (
+                      <th className="w-8 text-center">
+                        <input
+                          type="checkbox"
+                          checked={challans.length > 0 && challans.every((c) => selectedChallanIds.has(c.id))}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedChallanIds(new Set(challans.map((c) => c.id)));
+                            } else {
+                              setSelectedChallanIds(new Set());
+                            }
+                          }}
+                          className="w-3.5 h-3.5 rounded accent-[#ea580c] cursor-pointer"
+                          title="Select all challans"
+                        />
+                      </th>
+                    )}
                     <th>Challan No.</th>
                     <th>Date</th>
                     <th>Customer Name</th>
@@ -931,6 +995,27 @@ export default function ChallansPage() {
                       onClick={() => router.push(`/challans/${challan.id}`)}
                       className="cursor-pointer hover:bg-surface-50 transition-colors"
                     >
+                      {!isEmp && (
+                        <td
+                          className="w-8 text-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedChallanIds.has(challan.id)}
+                            onChange={() => {
+                              setSelectedChallanIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(challan.id)) next.delete(challan.id);
+                                else next.add(challan.id);
+                                return next;
+                              });
+                            }}
+                            className="w-3.5 h-3.5 rounded accent-[#ea580c] cursor-pointer"
+                            title="Select challan for instant delete"
+                          />
+                        </td>
+                      )}
                       <td className="font-mono font-bold text-primary-600 text-xs">
                         {challan.challan_number}
                       </td>

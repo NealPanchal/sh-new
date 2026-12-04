@@ -1256,12 +1256,14 @@ function CreateChallanContent() {
       {/* Top Header */}
       <div className="flex items-center justify-between pb-2 border-b border-surface-200">
         <div className="flex items-center gap-2">
-          <Link
-            href="/challans"
-            className="p-1.5 rounded-lg text-surface-500 hover:text-surface-900 hover:bg-surface-100 transition-colors"
+          <button
+            type="button"
+            onClick={() => (typeof window !== 'undefined' && window.history.length > 1 ? router.back() : router.push('/challans'))}
+            className="p-1.5 rounded-lg text-surface-500 hover:text-surface-900 hover:bg-surface-100 transition-colors cursor-pointer"
+            title="Back to previous page"
           >
             <ArrowLeft size={18} />
-          </Link>
+          </button>
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-lg sm:text-xl font-bold text-surface-900 tracking-tight">

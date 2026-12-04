@@ -591,12 +591,14 @@ function CreateQuotationContent() {
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-surface-200">
         <div className="flex items-center gap-2">
-          <Link
-            href="/customers"
-            className="p-1.5 rounded-lg text-surface-500 hover:text-surface-900 hover:bg-surface-100 transition-colors"
+          <button
+            type="button"
+            onClick={() => (typeof window !== 'undefined' && window.history.length > 1 ? router.back() : router.push('/quotations'))}
+            className="p-1.5 rounded-lg text-surface-500 hover:text-surface-900 hover:bg-surface-100 transition-colors cursor-pointer"
+            title="Back to previous page"
           >
             <ArrowLeft size={18} />
-          </Link>
+          </button>
           <div>
             <div className="flex items-center gap-2">
               <span className="p-1.5 rounded-lg bg-blue-100 text-blue-700">

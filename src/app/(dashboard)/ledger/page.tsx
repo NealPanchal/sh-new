@@ -391,9 +391,11 @@ function MasterPartyLedgerContent() {
   const [editSiteChallanId, setEditSiteChallanId] = useState('');
   const [editSiteChallanNumber, setEditSiteChallanNumber] = useState('');
 
-  // Delete ledger entry modal state
+  // Delete ledger entry modal & multi-select instant bulk delete states
   const [entryToDelete, setEntryToDelete] = useState<CustomerLedgerEntry | null>(null);
   const [isDeletingEntry, setIsDeletingEntry] = useState(false);
+  const [selectedEntryIds, setSelectedEntryIds] = useState<Set<string>>(new Set());
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
 
   // Customer challans list for attaching & party challans view
   const [customerChallans, setCustomerChallans] = useState<
@@ -1674,7 +1676,7 @@ function MasterPartyLedgerContent() {
     }
   }, [selectedCustomer?.id, selectedCustomer?.name, selectedCustomer?.business_name]);
 
-  // Cross-tab instant sync whenever delivery status or goods returns update in another tab
+  // Cross-tab BroadcastChannel + visible 12s auto-fetch so Signed Copy / Delivered status reflects live
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onStorage = (ev: StorageEvent) => {
@@ -1684,10 +1686,64 @@ function MasterPartyLedgerContent() {
         ev.key === 'showhouse_demo_data'
       ) {
         fetchLedger(true);
+        if (selectedCustomerId && selectedCustomerId !== 'all') {
+          fetchCustomerChallans(selectedCustomerId);
+        }
       }
     };
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+
+    let bcChallan: BroadcastChannel | null = null;
+    let bcLedger: BroadcastChannel | null = null;
+    if ('BroadcastChannel' in window) {
+      try {
+        bcChallan = new BroadcastChannel('showhouse_challans_sync');
+        bcChallan.onmessage = () => {
+          fetchLedger(true);
+          if (selectedCustomerId && selectedCustomerId !== 'all') {
+            fetchCustomerChallans(selectedCustomerId);
+          }
+        };
+      } catch {}
+      try {
+        bcLedger = new BroadcastChannel('showhouse_ledger_sync');
+        bcLedger.onmessage = () => {
+          fetchLedger(true);
+          if (selectedCustomerId && selectedCustomerId !== 'all') {
+            fetchCustomerChallans(selectedCustomerId);
+          }
+        };
+      } catch {}
+    }
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        fetchLedger(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    window.addEventListener('focus', onFocusOrVisible);
+    window.addEventListener('online', onFocusOrVisible);
+
+    const autoPoll = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchLedger(true);
+      }
+    }, 12000);
+
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      window.removeEventListener('focus', onFocusOrVisible);
+      window.removeEventListener('online', onFocusOrVisible);
+      clearInterval(autoPoll);
+      if (bcChallan) bcChallan.close();
+      if (bcLedger) bcLedger.close();
+    };
+  }, [selectedCustomerId]);
+
+  useEffect(() => {
+    setSelectedEntryIds(new Set());
   }, [selectedCustomerId]);
 
   const { period1Entries, period2Entries, period1TotalDebit, period1TotalCredit, period1Closing } =
@@ -2389,8 +2445,12 @@ function MasterPartyLedgerContent() {
       const [res] = await Promise.all([ledgerDeletePromise, challanDeletePromise]);
 
       if (res.ok) {
+        setSelectedEntryIds((prev) => {
+          const next = new Set(prev);
+          next.delete(toDelete.id);
+          return next;
+        });
         showToast(`Voucher ${toDelete.reference || ''} permanently removed from ledger`, 'success');
-        await fetchLedger(true);
       } else {
         const err = await res.json().catch(() => ({}));
         showToast(err.error || 'Failed to delete ledger entry', 'error');
@@ -2400,6 +2460,110 @@ function MasterPartyLedgerContent() {
       showToast('Error deleting ledger entry', 'error');
     } finally {
       setIsDeletingEntry(false);
+    }
+  };
+
+  // Multi-Select Instant Bulk Delete for Admin
+  const handleBulkDeleteSelectedEntries = async () => {
+    if (!isAdminUser || selectedEntryIds.size === 0) return;
+    const targets = displayEntries.filter((e) => selectedEntryIds.has(e.id));
+    if (targets.length === 0) return;
+
+    try {
+      setIsBulkDeleting(true);
+      const targetIdSet = new Set(targets.map((t) => t.id));
+      const targetRefSet = new Set(targets.map((t) => t.reference).filter(Boolean));
+
+      // 1. Instant 0ms optimistic removal from UI
+      setLedgerData((prev) => {
+        const remaining = prev.entries.filter(
+          (e) => !targetIdSet.has(e.id) && (!e.reference || !targetRefSet.has(e.reference))
+        );
+        let running = prev.openingBalance || 0;
+        let totDebit = 0;
+        let totCredit = 0;
+        const recomputed = remaining.map((e) => {
+          running = Math.round((running + e.debit - e.credit) * 100) / 100;
+          totDebit += e.debit;
+          totCredit += e.credit;
+          return { ...e, running_balance: running };
+        });
+        return {
+          ...prev,
+          totalDebit: Math.round(totDebit * 100) / 100,
+          totalCredit: Math.round(totCredit * 100) / 100,
+          closingBalance: running,
+          verifiedClosingBalance: running,
+          entries: recomputed,
+        };
+      });
+      setSelectedEntryIds(new Set());
+
+      const token = getClientAuthToken();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
+
+      // 2. Record tombstones & execute parallel server deletes
+      await Promise.allSettled(
+        targets.map(async (toDelete) => {
+          const chId =
+            toDelete.challan_id ||
+            (toDelete.id.startsWith('entry_ch_') ? toDelete.id.replace(/^entry_ch_/, '') : '');
+          const isChallanLinked =
+            Boolean(chId) &&
+            (toDelete.source_type === 'challan' ||
+              toDelete.id.startsWith('entry_ch_') ||
+              toDelete.voucher_type === 'sales_gst');
+
+          recordDeletedLedgerRef(
+            toDelete.id,
+            toDelete.reference,
+            chId,
+            toDelete.manual_id,
+            toDelete.payment_id,
+            toDelete.return_id
+          );
+          removeLocalManualEntry(toDelete.id, toDelete.reference, chId, toDelete.manual_id);
+
+          if (isChallanLinked && chId) {
+            if (deleteChallan) await deleteChallan(chId);
+            setCustomerChallans((prev) =>
+              prev.filter((c) => c.id !== chId && c.challan_number !== toDelete.reference)
+            );
+          }
+
+          await Promise.allSettled([
+            fetch('/api/ledger', {
+              method: 'DELETE',
+              headers,
+              body: JSON.stringify({
+                id: toDelete.id,
+                sourceType: toDelete.source_type,
+                challanId: chId || toDelete.challan_id,
+                paymentId: toDelete.payment_id,
+                returnId: toDelete.return_id,
+                manualId: toDelete.manual_id,
+                reference: toDelete.reference,
+              }),
+            }),
+            isChallanLinked && chId
+              ? fetch(`/api/challans?id=${encodeURIComponent(chId)}`, {
+                  method: 'DELETE',
+                  headers: token ? { Authorization: `Bearer ${token}` } : {},
+                })
+              : Promise.resolve(null),
+          ]);
+        })
+      );
+
+      showToast(`Deleted ${targets.length} selected ${targets.length === 1 ? 'entry' : 'entries'} instantly!`, 'success');
+    } catch {
+      showToast('Some entries could not be deleted', 'error');
+      await fetchLedger(true);
+    } finally {
+      setIsBulkDeleting(false);
     }
   };
 
@@ -3457,19 +3621,49 @@ function MasterPartyLedgerContent() {
 
       {/* Render Alternate Tabs if active */}
       {activeTab === 'sites' && (
-        <div className="bg-white p-4 rounded-xl border border-surface-200">
+        <div className="bg-white p-4 rounded-xl border border-surface-200 space-y-3">
+          <div className="flex items-center justify-between border-b border-surface-100 pb-2 print:hidden">
+            <button
+              type="button"
+              onClick={() => setActiveTab('ledger')}
+              className="px-2.5 py-1.5 text-xs font-bold text-[#ea580c] bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-lg flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft size={13} />
+              <span>Back to Party Ledger</span>
+            </button>
+          </div>
           <SiteAccountingPage />
         </div>
       )}
 
       {activeTab === 'credit' && (
-        <div className="bg-white p-4 rounded-xl border border-surface-200">
+        <div className="bg-white p-4 rounded-xl border border-surface-200 space-y-3">
+          <div className="flex items-center justify-between border-b border-surface-100 pb-2 print:hidden">
+            <button
+              type="button"
+              onClick={() => setActiveTab('ledger')}
+              className="px-2.5 py-1.5 text-xs font-bold text-[#ea580c] bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-lg flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft size={13} />
+              <span>Back to Party Ledger</span>
+            </button>
+          </div>
           <CreditControlPage />
         </div>
       )}
 
       {activeTab === 'tally' && (
-        <div className="bg-white p-4 rounded-xl border border-surface-200">
+        <div className="bg-white p-4 rounded-xl border border-surface-200 space-y-3">
+          <div className="flex items-center justify-between border-b border-surface-100 pb-2 print:hidden">
+            <button
+              type="button"
+              onClick={() => setActiveTab('ledger')}
+              className="px-2.5 py-1.5 text-xs font-bold text-[#ea580c] bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-lg flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft size={13} />
+              <span>Back to Party Ledger</span>
+            </button>
+          </div>
           <TallyIntegrationPage />
         </div>
       )}
@@ -3810,13 +4004,18 @@ function MasterPartyLedgerContent() {
                 <span>All Parties Overview</span>
               </button>
 
-              <Link
-                href="/"
-                className="px-2.5 py-1.5 text-xs font-semibold text-surface-700 bg-surface-100 hover:bg-surface-200 rounded-lg flex items-center gap-1 transition-colors border border-surface-200 active:scale-95"
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCustomerId('all');
+                  setSiteFilter('all');
+                }}
+                className="px-2.5 py-1.5 text-xs font-semibold text-surface-700 bg-surface-100 hover:bg-surface-200 rounded-lg flex items-center gap-1 transition-colors border border-surface-200 active:scale-95 cursor-pointer"
+                title="Back to Party Ledger Overview"
               >
                 <ArrowLeft size={13} />
                 <span>Back</span>
-              </Link>
+              </button>
 
               <div className="flex items-center gap-1.5 flex-wrap">
                 {/* Party Challans Drawer/Modal Button */}
@@ -4113,6 +4312,33 @@ function MasterPartyLedgerContent() {
             </div>
           )}
 
+          {isAdminUser && selectedEntryIds.size > 0 && (
+            <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl flex flex-wrap items-center justify-between gap-2 shadow-2xs print:hidden">
+              <div className="flex items-center gap-2 text-xs font-bold text-rose-900">
+                <Trash2 size={15} className="text-rose-600" />
+                <span>{selectedEntryIds.size} {selectedEntryIds.size === 1 ? 'entry' : 'entries'} selected</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedEntryIds(new Set())}
+                  className="px-2.5 py-1 text-xs font-semibold text-surface-700 bg-white hover:bg-surface-100 border border-surface-300 rounded-lg cursor-pointer"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  disabled={isBulkDeleting}
+                  onClick={handleBulkDeleteSelectedEntries}
+                  className="px-3 py-1 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 size={13} />
+                  <span>{isBulkDeleting ? 'Deleting...' : `Delete Selected (${selectedEntryIds.size})`}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="bg-white rounded-xl border border-surface-200 shadow-2xs overflow-hidden">
             {/* Mobile Scroll Hint Banner */}
             <div className="sm:hidden px-3 py-1.5 bg-amber-50/70 border-b border-amber-200/50 flex items-center justify-between text-[11px] text-amber-800 font-medium">
@@ -4123,7 +4349,26 @@ function MasterPartyLedgerContent() {
               <table className="w-full text-xs text-left border-collapse min-w-[680px]">
                 <thead>
                   <tr className="bg-black text-white font-bold uppercase tracking-wider text-[11px]">
-                    <th className="py-2.5 px-3 text-center w-14 border border-zinc-700">Sr. No.</th>
+                    <th className="py-2.5 px-3 text-center w-16 border border-zinc-700">
+                      <div className="inline-flex items-center justify-center gap-1.5">
+                        {isAdminUser && displayEntries.length > 0 && (
+                          <input
+                            type="checkbox"
+                            checked={displayEntries.length > 0 && displayEntries.every((e) => selectedEntryIds.has(e.id))}
+                            onChange={(ev) => {
+                              if (ev.target.checked) {
+                                setSelectedEntryIds(new Set(displayEntries.map((e) => e.id)));
+                              } else {
+                                setSelectedEntryIds(new Set());
+                              }
+                            }}
+                            className="w-3.5 h-3.5 rounded accent-[#ea580c] cursor-pointer print:hidden"
+                            title="Select all entries"
+                          />
+                        )}
+                        <span>Sr.</span>
+                      </div>
+                    </th>
                     <th className="py-2.5 px-3 text-center w-24 border border-zinc-700">Date</th>
                     <th className="py-2.5 px-3 border border-zinc-700">Particulars</th>
                     <th className="py-2.5 px-3 text-center w-28 border border-zinc-700">Site</th>
@@ -4566,7 +4811,25 @@ function MasterPartyLedgerContent() {
                             )}
                           >
                             <td className="py-2 px-3 text-center font-bold text-surface-500 border border-surface-200">
-                              {idx + 2}
+                              <div className="inline-flex items-center justify-center gap-1.5">
+                                {isAdminUser && (
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedEntryIds.has(e.id)}
+                                    onChange={() => {
+                                      setSelectedEntryIds((prev) => {
+                                        const next = new Set(prev);
+                                        if (next.has(e.id)) next.delete(e.id);
+                                        else next.add(e.id);
+                                        return next;
+                                      });
+                                    }}
+                                    className="w-3.5 h-3.5 rounded accent-[#ea580c] cursor-pointer print:hidden"
+                                    title="Select entry for bulk delete"
+                                  />
+                                )}
+                                <span>{idx + 2}</span>
+                              </div>
                             </td>
                             <td className="py-2 px-3 text-center text-surface-600 whitespace-nowrap border border-surface-200">
                               {formatDateDisplay(e.date)}

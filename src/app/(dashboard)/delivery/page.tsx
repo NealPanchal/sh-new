@@ -227,6 +227,13 @@ export default function DeliveryManagementPage() {
         try {
           localStorage.setItem('showhouse_last_ledger_sync', String(Date.now()));
         } catch {}
+        if ('BroadcastChannel' in window) {
+          try {
+            const bc = new BroadcastChannel('showhouse_ledger_sync');
+            bc.postMessage({ type: 'LEDGER_UPDATED', challanId: challan.id });
+            bc.close();
+          } catch {}
+        }
         window.dispatchEvent(new Event('app-reload-data'));
       }
 
@@ -274,6 +281,13 @@ export default function DeliveryManagementPage() {
         try {
           localStorage.setItem('showhouse_last_ledger_sync', String(Date.now()));
         } catch {}
+        if ('BroadcastChannel' in window) {
+          try {
+            const bc = new BroadcastChannel('showhouse_ledger_sync');
+            bc.postMessage({ type: 'LEDGER_UPDATED', challanId: challan.id });
+            bc.close();
+          } catch {}
+        }
         window.dispatchEvent(new Event('app-reload-data'));
       }
 
@@ -381,6 +395,16 @@ export default function DeliveryManagementPage() {
         ]);
       }
       if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem('showhouse_last_ledger_sync', String(Date.now()));
+        } catch {}
+        if ('BroadcastChannel' in window) {
+          try {
+            const bc = new BroadcastChannel('showhouse_ledger_sync');
+            bc.postMessage({ type: 'LEDGER_UPDATED', challanId: challan.id });
+            bc.close();
+          } catch {}
+        }
         window.dispatchEvent(new Event('app-reload-data'));
       }
 
