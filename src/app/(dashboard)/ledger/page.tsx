@@ -2898,7 +2898,7 @@ function MasterPartyLedgerContent() {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       };
 
-      await fetch('/api/ledger', {
+      const res = await fetch('/api/ledger', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -2914,6 +2914,11 @@ function MasterPartyLedgerContent() {
           challan_id: selectedChallanForEntry || undefined,
         }),
       });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        showToast(errData.error || 'Failed to save ledger entry to server', 'error');
+      }
 
       await fetchLedger(true);
     } catch (err) {
