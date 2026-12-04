@@ -596,8 +596,8 @@ function syncDeletedIdsToStorage(deletedIds?: string[]) {
 /**
  * Fetch all challans directly from Next.js server Database API (data/challans.json)
  */
-export async function fetchChallansFromServer(): Promise<Challan[]> {
-  if (typeof window === 'undefined') return [];
+export async function fetchChallansFromServerSynced(): Promise<{ challans: Challan[]; cloudSynced: boolean }> {
+  if (typeof window === 'undefined') return { challans: [], cloudSynced: false };
   try {
     const token = getClientAuthToken();
     const headers: Record<string, string> = {};
@@ -615,13 +615,21 @@ export async function fetchChallansFromServer(): Promise<Challan[]> {
         syncDeletedIdsToStorage(data.deleted_ids);
       }
       if (data.success && Array.isArray(data.challans)) {
-        return data.challans as Challan[];
+        return {
+          challans: data.challans as Challan[],
+          cloudSynced: Boolean(data.cloud_synced),
+        };
       }
     }
   } catch (err) {
     console.warn('Failed to fetch challans from server DB:', err);
   }
-  return [];
+  return { challans: [], cloudSynced: false };
+}
+
+export async function fetchChallansFromServer(): Promise<Challan[]> {
+  const { challans } = await fetchChallansFromServerSynced();
+  return challans;
 }
 
 /**
@@ -692,7 +700,7 @@ export function subscribeToChallans(
             syncDeletedIdsToStorage(data.deleted_ids);
           }
           if (data.success && Array.isArray(data.challans)) {
-            onUpdate(data.challans, true);
+            onUpdate(data.challans, Boolean(data.cloud_synced));
           }
         }
       } catch {}

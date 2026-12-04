@@ -374,25 +374,46 @@ export default function SettingsPage() {
     }
   }, [profile]);
 
-  // Load Employee Accounts
+  // Load Employee Accounts (preserve cached accounts if server/cloud is temporarily degraded)
   useEffect(() => {
     if (mounted && !isEmployee) {
+      let hasCached = false;
+      if (typeof window !== 'undefined') {
+        try {
+          const cachedRaw = localStorage.getItem('showhouse_employee_cache');
+          if (cachedRaw) {
+            const cachedList = JSON.parse(cachedRaw);
+            if (Array.isArray(cachedList) && cachedList.length > 0) {
+              setEmployeeAccounts(cachedList);
+              hasCached = true;
+            }
+          }
+        } catch {}
+      }
+
       setLoadingAccounts(true);
       const token = getClientAuthToken();
       fetch(`/api/employees?_t=${Date.now()}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         cache: 'no-store',
+        signal: AbortSignal.timeout(12000),
       })
         .then((res) => res.json())
         .then((data) => {
-          if (data.success && Array.isArray(data.employees)) {
+          if (data.success && Array.isArray(data.employees) && data.employees.length > 0) {
             setEmployeeAccounts(data.employees);
             if (typeof window !== 'undefined') {
               localStorage.setItem('showhouse_employee_cache', JSON.stringify(data.employees));
             }
+          } else if (!hasCached) {
+            showToast('Could not load staff accounts from server. Please refresh.', 'error');
           }
         })
-        .catch(() => {})
+        .catch(() => {
+          if (!hasCached) {
+            showToast('Staff accounts fetch timed out. Please refresh.', 'error');
+          }
+        })
         .finally(() => setLoadingAccounts(false));
     }
   }, [mounted, isEmployee]);
@@ -567,6 +588,10 @@ export default function SettingsPage() {
   };
 
   const handleSaveAccounts = async () => {
+    if (!employeeAccounts || employeeAccounts.length === 0) {
+      showToast('Staff list is empty. Refresh the page before saving logins.', 'error');
+      return;
+    }
     setSavingAccounts(true);
     try {
       const token = getClientAuthToken();

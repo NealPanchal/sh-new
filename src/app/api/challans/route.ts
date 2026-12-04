@@ -211,10 +211,26 @@ async function addDeletedChallanId(id: string): Promise<void> {
   } catch {}
 }
 
-async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<{ list: any[]; deletedIds: Set<string> }> {
+let challansCache: { list: any[]; deletedIds: Set<string>; cloudSynced: boolean; ts: number } | null = null;
+const CHALLANS_CACHE_TTL_MS = 8000;
+
+function invalidateChallansCache() {
+  challansCache = null;
+}
+
+async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<{ list: any[]; deletedIds: Set<string>; cloudSynced: boolean }> {
+  if (!includeDeleted && challansCache && Date.now() - challansCache.ts < CHALLANS_CACHE_TTL_MS) {
+    return {
+      list: challansCache.list,
+      deletedIds: challansCache.deletedIds,
+      cloudSynced: challansCache.cloudSynced,
+    };
+  }
+
   const localChallans = readDb();
   const map = new Map<string, any>();
   const deletedIds = await getDeletedChallanIds();
+  let cloudSynced = false;
 
   for (const c of localChallans) {
     if (!isValidChallanEntry(c)) continue;
@@ -225,6 +241,9 @@ async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<{ li
 
   try {
     const remote = await fetchAllChallansFromFirestore();
+    if (Array.isArray(remote) && remote.length > 0) {
+      cloudSynced = true;
+    }
     for (const rc of remote) {
       if (!isValidChallanEntry(rc)) continue;
       if (deletedIds.has(rc.id)) continue;
@@ -245,7 +264,11 @@ async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<{ li
     console.warn('mergeLocalAndRemoteChallans remote note:', err);
   }
 
-  return { list: Array.from(map.values()), deletedIds };
+  const list = Array.from(map.values());
+  if (!includeDeleted && cloudSynced) {
+    challansCache = { list, deletedIds, cloudSynced, ts: Date.now() };
+  }
+  return { list, deletedIds, cloudSynced };
 }
 
 function parseMonthlyChallanParts(challanNumber?: string | null, fallbackDate?: string | null) {
@@ -499,7 +522,7 @@ export async function GET(req: NextRequest) {
   }
 
   // All challans lookup: merge local database and Cloud Firestore + repair any duplicate numbers
-  const { list: mergedList, deletedIds } = await mergeLocalAndRemoteChallans(includeDeleted);
+  const { list: mergedList, deletedIds, cloudSynced } = await mergeLocalAndRemoteChallans(includeDeleted);
   let list = await deduplicateAndRepairChallanNumbers(mergedList, true);
 
   // Global next sequential number preview for all 10 concurrent users (must see across all staff)
@@ -562,7 +585,7 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json(
-    { success: true, challans: list, deleted_ids: Array.from(deletedIds) },
+    { success: true, challans: list, deleted_ids: Array.from(deletedIds), cloud_synced: cloudSynced },
     {
       headers: {
         'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -579,6 +602,7 @@ export async function GET(req: NextRequest) {
  */
 export async function POST(req: NextRequest) {
   return withChallanWriteLock(async () => {
+  invalidateChallansCache();
   const session = getAuthenticatedSession(req);
   const operatorName = session?.name || session?.username || 'Admin SH';
   const operatorUsername = session?.username || 'adminsh';
@@ -961,6 +985,7 @@ export async function POST(req: NextRequest) {
  */
 export async function DELETE(req: NextRequest) {
   return withChallanWriteLock(async () => {
+  invalidateChallansCache();
   const session = getAuthenticatedSession(req);
   const operatorRole = session?.role || 'admin';
   const operatorUsername = session?.username || 'adminsh';

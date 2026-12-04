@@ -115,19 +115,153 @@ export const DEFAULT_EMPLOYEES: EmployeeAccount[] = [
   },
 ];
 
+const VERIFIED_STAFF_SEED: EmployeeAccount[] = [
+  {
+    id: 'emp_1',
+    name: 'Vrushank',
+    role: 'employee',
+    phone: '+91 81692 14522',
+    password: 'vrushank@sh17',
+    username: 'vrushank',
+    is_active: true,
+    is_banned: false,
+    po_prefix: 'PO VS',
+  },
+  {
+    id: 'emp_2',
+    name: 'Bhavin',
+    role: 'employee',
+    phone: '+91 98203 31717',
+    password: 'bhavin@sh26',
+    username: 'bhavin',
+    is_active: true,
+    is_banned: false,
+    po_prefix: 'PO BH',
+  },
+  {
+    id: 'emp_3',
+    name: 'Neal',
+    role: 'employee',
+    phone: '+91 79773 95952',
+    password: 'show@nov2026',
+    username: 'neal',
+    is_active: true,
+    is_banned: false,
+    po_prefix: 'PO NP',
+  },
+  {
+    id: 'emp_4',
+    name: 'Umang',
+    role: 'employee',
+    phone: '+91 84510 78170',
+    password: 'umang@sh26',
+    username: 'umang',
+    is_active: true,
+    is_banned: false,
+    po_prefix: 'PO UM',
+  },
+  {
+    id: 'emp_5',
+    name: 'Rishi',
+    role: 'employee',
+    phone: '+91 77000 03183',
+    password: 'rishi@sh26',
+    username: 'rishi',
+    is_active: true,
+    is_banned: false,
+    po_prefix: 'PO RS',
+  },
+  {
+    id: 'emp_6',
+    name: 'Ronak sir',
+    role: 'employee',
+    phone: '+91 99202 91446',
+    password: 'ronak@sh26',
+    username: 'ronak',
+    is_active: true,
+    is_banned: false,
+    po_prefix: 'PO RN',
+  },
+  {
+    id: 'emp_7',
+    name: 'Divya',
+    role: 'employee',
+    phone: '+91 91674 03210',
+    password: 'divya@25',
+    username: 'divya',
+    is_active: true,
+    is_banned: false,
+    po_prefix: 'PO DK',
+  },
+  {
+    id: 'emp_8',
+    name: 'Deepak',
+    role: 'employee',
+    phone: '+91 98670 65600',
+    password: 'deepak@sh26',
+    username: 'deepak',
+    is_active: true,
+    is_banned: false,
+    po_prefix: 'PO DP',
+  },
+  {
+    id: 'emp_9',
+    name: 'Ketan',
+    role: 'employee',
+    phone: '+91 93248 69306',
+    password: 'ketan@sh26',
+    username: 'ketan',
+    is_active: true,
+    is_banned: false,
+    po_prefix: 'PO KK',
+  },
+  {
+    id: 'emp_10',
+    name: 'Kenil',
+    role: 'employee',
+    phone: '+91 93248 69306',
+    password: 'kenil@sh26',
+    username: 'kenil',
+    is_active: true,
+    is_banned: false,
+    po_prefix: 'PO KN',
+  },
+  {
+    id: 'emp_11',
+    name: 'Jignesh',
+    role: 'employee',
+    phone: '+91 93248 69306',
+    password: 'jignesh@sh26',
+    username: 'jignesh',
+    is_active: true,
+    is_banned: false,
+    po_prefix: 'PO JG',
+  },
+];
+
+function filterValidEmployees(list: unknown): EmployeeAccount[] {
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (a): a is EmployeeAccount =>
+      Boolean(a && typeof a === 'object' && typeof (a as EmployeeAccount).username === 'string' && (a as EmployeeAccount).username.trim())
+  );
+}
+
 export function getEmployeeAccounts(): EmployeeAccount[] {
-  const accounts = safeReadDataFile<EmployeeAccount[]>('employees.json', DEFAULT_EMPLOYEES);
-  if (Array.isArray(accounts) && accounts.length > 0) {
-    return accounts;
+  const accounts = safeReadDataFile<EmployeeAccount[]>('employees.json', VERIFIED_STAFF_SEED);
+  const valid = filterValidEmployees(accounts);
+  if (valid.length > 0) {
+    return valid;
   }
-  return DEFAULT_EMPLOYEES;
+  return VERIFIED_STAFF_SEED;
 }
 
 export async function getEmployeeAccountsAsync(): Promise<EmployeeAccount[]> {
   try {
-    const accounts = await syncFromFirestoreIfCold<EmployeeAccount[]>('employees.json', DEFAULT_EMPLOYEES);
-    if (Array.isArray(accounts) && accounts.length > 0) {
-      return accounts;
+    const accounts = await syncFromFirestoreIfCold<EmployeeAccount[]>('employees.json', VERIFIED_STAFF_SEED);
+    const valid = filterValidEmployees(accounts);
+    if (valid.length > 0) {
+      return valid;
     }
   } catch (err) {
     console.warn('[employee-accounts] Async fetch error:', err);
@@ -232,8 +366,9 @@ export async function updateEmployeePasswordAsync(
 
 export async function findEmployeeByUsernameAsync(username: string): Promise<EmployeeAccount | null> {
   const clean = username.trim().toLowerCase();
+  if (!clean) return null;
 
-  // 1. Try from accounts list (synced)
+  // 1. Try from accounts list (synced / local / verified seed)
   const accounts = await getEmployeeAccountsAsync();
   const found = accounts.find((a) => a.username.trim().toLowerCase() === clean);
   if (found) return found;
@@ -245,6 +380,10 @@ export async function findEmployeeByUsernameAsync(username: string): Promise<Emp
       return doc as EmployeeAccount;
     }
   } catch {}
+
+  // 3. Fallback to verified staff seed if remote store had a partial/stale list
+  const seeded = VERIFIED_STAFF_SEED.find((a) => a.username.trim().toLowerCase() === clean);
+  if (seeded) return seeded;
 
   return null;
 }

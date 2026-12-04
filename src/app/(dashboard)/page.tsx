@@ -174,10 +174,12 @@ export default function DashboardPage() {
       return { totalChallans: 0, challansToday: 0, challansThisMonth: 0, challansLastMonth: 0, recentChallans: [] };
     }
     if (isEmp) {
-      const today = new Date().toISOString().slice(0, 10);
       const now = new Date();
+      const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
+      const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
+      const today = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}-${String(istNow.getDate()).padStart(2, '0')}`;
       const thisMonthStart = today.slice(0, 7);
-      const prevDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const prevDate = new Date(istNow.getFullYear(), istNow.getMonth() - 1, 1);
       const prevMonthStart = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
       const monthNames = [
         'January', 'February', 'March', 'April', 'May', 'June',
@@ -185,10 +187,10 @@ export default function DashboardPage() {
       ];
       return {
         totalChallans: accessibleChallans.length,
-        challansToday: accessibleChallans.filter((c) => (c.challan_date || '').startsWith(today)).length,
-        challansThisMonth: accessibleChallans.filter((c) => (c.challan_date || '').startsWith(thisMonthStart)).length,
-        challansLastMonth: accessibleChallans.filter((c) => (c.challan_date || '').startsWith(prevMonthStart)).length,
-        thisMonthName: monthNames[now.getMonth()],
+        challansToday: accessibleChallans.filter((c) => (c.challan_date || c.created_at || '').startsWith(today)).length,
+        challansThisMonth: accessibleChallans.filter((c) => (c.challan_date || c.created_at || '').startsWith(thisMonthStart)).length,
+        challansLastMonth: accessibleChallans.filter((c) => (c.challan_date || c.created_at || '').startsWith(prevMonthStart)).length,
+        thisMonthName: monthNames[istNow.getMonth()],
         lastMonthName: monthNames[prevDate.getMonth()],
         recentChallans: accessibleChallans.slice(0, 10),
       };
@@ -211,7 +213,10 @@ export default function DashboardPage() {
   }, [mounted, isLoading, accessibleChallans, search]);
 
   const monthBilledAmount = useMemo(() => {
-    const curYearMonth = new Date().toISOString().substring(0, 7);
+    const now = new Date();
+    const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
+    const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
+    const curYearMonth = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}`;
     return accessibleChallans
       .filter((c) => (c.challan_date || c.created_at || '').startsWith(curYearMonth) && c.status !== 'cancelled' && c.status !== 'void')
       .reduce((sum, c) => sum + (Number(c.total_amount) || 0), 0);
@@ -225,7 +230,10 @@ export default function DashboardPage() {
   }, [accessibleChallans]);
 
   const employeeMonthSales = useMemo(() => {
-    const curYearMonth = new Date().toISOString().substring(0, 7);
+    const now = new Date();
+    const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
+    const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
+    const curYearMonth = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}`;
     return accessibleChallans
       .filter((c) => (c.challan_date || c.created_at || '').startsWith(curYearMonth) && c.status !== 'cancelled' && c.status !== 'void')
       .reduce((sum, c) => sum + (Number(c.total_amount) || 0), 0);

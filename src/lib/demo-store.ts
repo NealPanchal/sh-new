@@ -1340,8 +1340,8 @@ export function syncFromFirebase(firebaseChallans: Challan[], authoritativeServe
     (c) => c && c.id && c.id !== 'all_challans' && !c.id.startsWith('all_') && !c.is_deleted && !deletedSet.has(c.id) && (c.challan_number || c.customer_name)
   );
 
-  // If remote is empty and we have local challans and not authoritative, DO NOT wipe local challans!
-  if (activeRemote.length === 0 && state.challans.length > 0 && !authoritativeServer) {
+  // If remote is empty and we have local challans, DO NOT wipe local challans!
+  if (activeRemote.length === 0 && state.challans.length > 0) {
     return;
   }
 
@@ -1351,15 +1351,15 @@ export function syncFromFirebase(firebaseChallans: Challan[], authoritativeServe
   // Merge local and remote safely
   const map = new Map<string, Challan>();
 
-  // 1. Keep existing local non-deleted challans (prune stale/deleted ones when authoritativeServer is true)
+  // 1. Keep existing local non-deleted challans (prune stale/deleted ones only when authoritativeServer has active cloud records)
   state.challans.forEach((c) => {
     if (!c || !c.id || c.id === 'all_challans' || c.id.startsWith('all_') || c.is_deleted || deletedSet.has(c.id) || !(c.challan_number || c.customer_name)) {
       return;
     }
-    if (authoritativeServer && !remoteIdSet.has(c.id)) {
+    if (authoritativeServer && activeRemote.length > 0 && !remoteIdSet.has(c.id)) {
       const updatedMs = new Date(c.updated_at || c.created_at || 0).getTime();
-      // Only retain missing local records if created/updated within the last 15s (in-flight write)
-      if (nowMs - updatedMs > 15000) {
+      // Retain recent local records for 2 minutes in case a cloud write is still propagating
+      if (nowMs - updatedMs > 120000) {
         return;
       }
     }

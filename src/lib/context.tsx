@@ -94,6 +94,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [toast, setToast] = useState<{ message: string; type: string } | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const lastReloadAtRef = React.useRef<number>(0);
 
   useEffect(() => {
     setCurrentUser(getCurrentUser());
@@ -111,19 +112,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setIsLoading(false);
 
     // Initial fetch from Cloud Firestore & Server Database API
-    import('@/lib/firebase-service').then(async ({ fetchChallansFromFirebase, fetchChallansFromServer }) => {
+    import('@/lib/firebase-service').then(async ({ fetchChallansFromFirebase, fetchChallansFromServerSynced }) => {
       try {
-        const [firestoreChallans, serverChallans] = await Promise.all([
+        const [firestoreChallans, serverResult] = await Promise.all([
           fetchChallansFromFirebase().catch(() => []),
-          fetchChallansFromServer().catch(() => []),
+          fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false })),
         ]);
         if (firestoreChallans.length > 0) {
           store.syncFromFirebase(firestoreChallans, false);
         }
-        if (serverChallans.length > 0) {
-          store.syncFromFirebase(serverChallans, true);
+        if (serverResult.challans.length > 0) {
+          store.syncFromFirebase(serverResult.challans, serverResult.cloudSynced);
         }
-        if (firestoreChallans.length > 0 || serverChallans.length > 0) {
+        if (firestoreChallans.length > 0 || serverResult.challans.length > 0) {
           setChallans([...store.getChallans()]);
           setDataVersion((v) => v + 1);
         }
@@ -245,10 +246,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const reloadAllData = useCallback(async () => {
+    lastReloadAtRef.current = Date.now();
     try {
       const {
         fetchChallansFromFirebase,
-        fetchChallansFromServer,
+        fetchChallansFromServerSynced,
         fetchCustomersFromFirebase,
         fetchCustomersFromServer,
         fetchQuotationsFromServer,
@@ -256,9 +258,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         fetchProfileFromFirebase,
       } = await import('@/lib/firebase-service');
 
-      const [firestoreChallans, serverChallans, fbCust, serverCust, serverQuotes, remoteProd, remoteProf] = await Promise.all([
+      const [firestoreChallans, serverResult, fbCust, serverCust, serverQuotes, remoteProd, remoteProf] = await Promise.all([
         fetchChallansFromFirebase().catch(() => []),
-        fetchChallansFromServer().catch(() => []),
+        fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false })),
         fetchCustomersFromFirebase().catch(() => []),
         fetchCustomersFromServer().catch(() => []),
         fetchQuotationsFromServer().catch(() => []),
@@ -269,10 +271,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (firestoreChallans.length > 0) {
         store.syncFromFirebase(firestoreChallans, false);
       }
-      if (serverChallans.length > 0) {
-        store.syncFromFirebase(serverChallans, true);
+      if (serverResult.challans.length > 0) {
+        store.syncFromFirebase(serverResult.challans, serverResult.cloudSynced);
       }
-      if (firestoreChallans.length > 0 || serverChallans.length > 0) {
+      if (firestoreChallans.length > 0 || serverResult.challans.length > 0) {
         setChallans([...store.getChallans()]);
       }
 
@@ -328,7 +330,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === 'undefined') return;
 
     const handleResume = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 10000) {
         reloadAllData();
       }
     };

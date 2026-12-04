@@ -383,7 +383,7 @@ export async function deleteDocFromFirestoreRest(
   if (!collection || !docId) return false;
   try {
     const url = `${BASE_FIRESTORE_URL}/${encodeURIComponent(collection)}/${encodeURIComponent(docId)}`;
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
       method: 'DELETE',
     });
     return res.ok;
@@ -402,7 +402,7 @@ export async function fetchCollectionDocsFromFirestoreRest(
   if (!collection) return [];
   try {
     const url = `${BASE_FIRESTORE_URL}/${encodeURIComponent(collection)}?pageSize=300`;
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
       method: 'GET',
       headers: { 'Content-Type': 'application/json' },
       cache: 'no-store',

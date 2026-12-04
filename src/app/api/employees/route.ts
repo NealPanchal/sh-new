@@ -16,8 +16,11 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   const session = getAuthenticatedSession(req);
-  invalidateDataCache('employees.json');
-  const accounts = await getEmployeeAccountsAsync();
+  if (req.nextUrl.searchParams.get('fresh') === 'true') {
+    invalidateDataCache('employees.json');
+  }
+  const fetched = await getEmployeeAccountsAsync();
+  const accounts = Array.isArray(fetched) && fetched.length > 0 ? fetched : getEmployeeAccounts();
 
   const noCacheHeaders = {
     'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
@@ -149,6 +152,13 @@ export async function POST(req: NextRequest) {
     if (!body || !Array.isArray(body.employees)) {
       return NextResponse.json(
         { success: false, error: 'employees array is required' },
+        { status: 400 }
+      );
+    }
+
+    if (body.employees.length === 0) {
+      return NextResponse.json(
+        { success: false, error: 'At least one active staff account is required. Refusing to wipe staff list.' },
         { status: 400 }
       );
     }

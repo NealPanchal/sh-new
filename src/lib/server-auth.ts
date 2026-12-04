@@ -530,36 +530,38 @@ export async function verifyServerCredentialsAsync(
   const cleanUser = username.trim().toLowerCase();
   const cleanPass = pass.trim();
 
-  // 1. Check Admin Credentials (synced from Cloud Firestore)
-  const adminCreds = await getAdminCredentialsAsync();
-  if (cleanUser === adminCreds.username || cleanUser === 'admin') {
-    if (cleanPass === adminCreds.password) {
-      return {
-        valid: true,
-        user: {
-          username: adminCreds.username,
-          name: 'Admin SH',
-          role: 'admin',
-        },
-      };
+  // 1. Check Admin Credentials (only hit admin store for admin/owner usernames)
+  if (cleanUser === 'adminsh' || cleanUser === 'admin' || cleanUser === 'neal') {
+    const adminCreds = await getAdminCredentialsAsync();
+    if (cleanUser === adminCreds.username || cleanUser === 'admin') {
+      if (cleanPass === adminCreds.password) {
+        return {
+          valid: true,
+          user: {
+            username: adminCreds.username,
+            name: 'Admin SH',
+            role: 'admin',
+          },
+        };
+      }
     }
-  }
 
-  // 2. Special Owner / Neal Account Check (Allow Owner to Login as Admin or Staff)
-  if (cleanUser === 'neal') {
-    const nealEmp = await findEmployeeByUsernameAsync('neal');
-    if (
-      (nealEmp?.password && cleanPass === nealEmp.password) ||
-      cleanPass === adminCreds.password
-    ) {
-      return {
-        valid: true,
-        user: {
-          username: 'neal',
-          name: 'Neal',
-          role: 'admin',
-        },
-      };
+    // 2. Special Owner / Neal Account Check (Allow Owner to Login as Admin or Staff)
+    if (cleanUser === 'neal') {
+      const nealEmp = await findEmployeeByUsernameAsync('neal');
+      if (
+        (nealEmp?.password && cleanPass === nealEmp.password) ||
+        cleanPass === adminCreds.password
+      ) {
+        return {
+          valid: true,
+          user: {
+            username: 'neal',
+            name: 'Neal',
+            role: 'admin',
+          },
+        };
+      }
     }
   }
 

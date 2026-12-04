@@ -448,6 +448,17 @@ function normalizeAndMergeWithLocal(filename: string, remoteData: any, fromCloud
     });
   }
 
+  if (filename === 'employees.json') {
+    const remoteList = Array.isArray(remoteData)
+      ? remoteData.filter((e: any) => e && typeof e === 'object' && typeof e.username === 'string' && e.username.trim())
+      : [];
+    if (remoteList.length > 0) {
+      return remoteList;
+    }
+    const localEmp = safeReadDataFile<any[]>('employees.json', []);
+    return Array.isArray(localEmp) ? localEmp : [];
+  }
+
   return remoteData;
 }
 
@@ -476,24 +487,30 @@ export async function syncFromFirestoreIfCold<T = any>(
         const rawSupaData =
           mapping.wrapAs && Array.isArray(supaDoc[mapping.wrapAs])
             ? supaDoc[mapping.wrapAs]
+            : mapping.wrapAs
+            ? null
             : supaDoc;
 
-        const supaData = normalizeAndMergeWithLocal(filename, rawSupaData, true);
+        const supaData = rawSupaData !== null ? normalizeAndMergeWithLocal(filename, rawSupaData, true) : null;
+        const isEmptyProtectedList =
+          filename === 'employees.json' && (!Array.isArray(supaData) || supaData.length === 0);
 
-        inMemoryCache.set(filename, supaData);
-        cacheTimestamps.set(filename, Date.now());
-        firestoreHydrated.add(filename);
-        try {
-          ensureDirSafe(TMP_DATA_DIR);
-          const tmpPath = path.join(TMP_DATA_DIR, filename);
-          fs.writeFileSync(tmpPath, JSON.stringify(supaData, null, 2), 'utf-8');
-        } catch {}
-        try {
-          ensureDirSafe(DATA_DIR);
-          const primaryPath = path.join(DATA_DIR, filename);
-          fs.writeFileSync(primaryPath, JSON.stringify(supaData, null, 2), 'utf-8');
-        } catch {}
-        return supaData as T;
+        if (supaData !== null && !isEmptyProtectedList) {
+          inMemoryCache.set(filename, supaData);
+          cacheTimestamps.set(filename, Date.now());
+          firestoreHydrated.add(filename);
+          try {
+            ensureDirSafe(TMP_DATA_DIR);
+            const tmpPath = path.join(TMP_DATA_DIR, filename);
+            fs.writeFileSync(tmpPath, JSON.stringify(supaData, null, 2), 'utf-8');
+          } catch {}
+          try {
+            ensureDirSafe(DATA_DIR);
+            const primaryPath = path.join(DATA_DIR, filename);
+            fs.writeFileSync(primaryPath, JSON.stringify(supaData, null, 2), 'utf-8');
+          } catch {}
+          return supaData as T;
+        }
       }
     } catch {}
 
@@ -586,7 +603,12 @@ export async function syncFromFirestoreIfCold<T = any>(
   }
 
   const localFallback = safeReadDataFile(filename, fallback);
-  inMemoryCache.set(filename, localFallback);
+  const resolvedFallback =
+    filename === 'employees.json' && (!Array.isArray(localFallback) || localFallback.length === 0)
+      ? fallback
+      : localFallback;
+  inMemoryCache.set(filename, resolvedFallback);
+  cacheTimestamps.set(filename, Date.now());
   firestoreHydrated.add(filename);
-  return localFallback;
+  return resolvedFallback;
 }
