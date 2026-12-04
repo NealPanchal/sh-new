@@ -924,7 +924,7 @@ function CreateChallanContent() {
       const totalSqft = Math.round(qty * sqftPerPc * 100) / 100;
       it.calculated_sqft = String(totalSqft);
       baseAmount = rate > 0 ? Math.round(totalSqft * rate) : 0;
-    } else if (it.unit === 'running ft' && len > 0) {
+    } else if ((it.unit === 'running ft' || (it.unit as string) === 'running meter') && len > 0) {
       const totalRft = Math.round(qty * len * 100) / 100;
       it.calculated_sqft = String(totalRft);
       baseAmount = rate > 0 ? Math.round(totalRft * rate) : 0;
@@ -2060,7 +2060,7 @@ function CreateChallanContent() {
               </div>
 
               {/* Dimensions Section for Sq.Ft & Running Ft */}
-              {(item.unit === 'sq.ft' || item.unit === 'running ft' || item.length) && (
+              {(item.unit === 'sq.ft' || item.unit === 'running ft' || (item.unit as string) === 'running meter' || item.length) && (
                 <div className="pl-7 pt-1">
                   <div className="p-2 rounded-md bg-amber-50/70 border border-amber-200/80 flex flex-wrap items-center gap-2 text-xs">
                     <span className="text-[10px] font-bold text-amber-900 uppercase tracking-wider flex items-center gap-1">

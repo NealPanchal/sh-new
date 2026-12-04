@@ -442,7 +442,7 @@ export default function EditChallanPage() {
       } else {
         it.amount = '';
       }
-    } else if (it.unit === 'running ft' && len > 0) {
+    } else if ((it.unit === 'running ft' || (it.unit as string) === 'running meter') && len > 0) {
       const totalRft = Math.round(qty * len * 100) / 100;
       it.calculated_sqft = String(totalRft);
       if (rate > 0) {
@@ -572,6 +572,7 @@ export default function EditChallanPage() {
       const updated = await updateChallan(
         challanId,
         {
+          challan_number: !isEmployeeUser && challanNumber.trim() ? challanNumber.trim() : undefined,
           challan_date: challanDate,
           pi_number: piNumber.trim() || undefined,
           customer_id: selectedCustomerId || undefined,
@@ -957,9 +958,19 @@ export default function EditChallanPage() {
               <span className="text-[10px] uppercase font-bold text-surface-500 tracking-wider block">
                 Challan # (Delivery)
               </span>
-              <span className="font-mono font-bold text-primary-700 bg-white px-2 py-0.5 rounded border border-primary-200 text-xs shadow-2xs inline-block">
-                {challanNumber || 'SH/2026-27/0001'}
-              </span>
+              {!isEmployeeUser ? (
+                <input
+                  type="text"
+                  value={challanNumber}
+                  onChange={(e) => setChallanNumber(e.target.value)}
+                  placeholder="e.g. SH/12/001"
+                  className="input text-xs font-mono font-bold bg-white text-primary-700 h-7 max-w-[170px]"
+                />
+              ) : (
+                <span className="font-mono font-bold text-primary-700 bg-white px-2 py-0.5 rounded border border-primary-200 text-xs shadow-2xs inline-block">
+                  {challanNumber || 'SH/2026-27/0001'}
+                </span>
+              )}
             </div>
 
             {/* PI No */}
@@ -1225,7 +1236,7 @@ export default function EditChallanPage() {
               </div>
 
               {/* Dimensions Section for Sq.Ft & Running Ft */}
-              {(item.unit === 'sq.ft' || item.unit === 'running ft' || item.length) && (
+              {(item.unit === 'sq.ft' || item.unit === 'running ft' || (item.unit as string) === 'running meter' || item.length) && (
                 <div className="pl-7 pt-1">
                   <div className="p-2 rounded-md bg-amber-50/70 border border-amber-200/80 flex flex-wrap items-center gap-2 text-xs">
                     <span className="text-[10px] font-bold text-amber-900 uppercase tracking-wider flex items-center gap-1">
