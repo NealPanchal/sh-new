@@ -4186,7 +4186,7 @@ function MasterPartyLedgerContent() {
                     type="button"
                     onClick={() => setShowDeleteEntireLedgerModal(true)}
                     className="px-2.5 py-1.5 text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-300 rounded-lg flex items-center gap-1.5 transition-colors shadow-2xs active:scale-95 cursor-pointer"
-                    title="Clear Outstanding & Settle Ledger (45-Day Retention)"
+                    title="Clear & Delete Entire Ledger"
                   >
                     <Trash2 size={13} />
                     <span>Clear Ledger</span>
@@ -7077,24 +7077,23 @@ function MasterPartyLedgerContent() {
       {/* ============================================================ */}
       {showDeleteEntireLedgerModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-amber-200 p-5 space-y-4 animate-in fade-in zoom-in-95">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-rose-200 p-5 space-y-4 animate-in fade-in zoom-in-95">
             <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0 border border-amber-300">
+              <div className="w-10 h-10 rounded-full bg-rose-100 text-rose-700 flex items-center justify-center shrink-0 border border-rose-300">
                 <Trash2 size={20} />
               </div>
               <div className="space-y-1">
                 <h3 className="font-bold text-sm text-surface-950">
-                  Clear Outstanding &amp; Settle Ledger?
+                  Delete &amp; Clear Entire Ledger?
                 </h3>
                 <p className="text-xs text-surface-600 leading-relaxed">
-                  Are you sure you want to clear the ledger and settle outstanding for <b className="text-surface-900">{selectedCustomer?.name || 'this customer'}</b>?
+                  Are you sure you want to permanently delete all ledger entries and reset the balance to ₹0.00 for <b className="text-surface-900">{selectedCustomer?.name || 'this customer'}</b>?
                 </p>
-                <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-[11px] text-amber-900 space-y-1 mt-2">
-                  <p className="font-bold">🛡️ 45-Day Retention Policy:</p>
-                  <ul className="list-disc pl-4 space-y-0.5 text-amber-800">
-                    <li>Ledger outstanding will be settled and reconciled to ₹0.</li>
-                    <li>Records are <b>NOT deleted immediately</b> — they are preserved in ledger history for <b>45 days</b>.</li>
-                    <li>After 45 days, settled transactions will be automatically purged by the system.</li>
+                <div className="bg-rose-50 border border-rose-200 rounded-lg p-2.5 text-[11px] text-rose-900 space-y-1 mt-2">
+                  <p className="font-bold">⚠️ Immediate Permanent Delete:</p>
+                  <ul className="list-disc pl-4 space-y-0.5 text-rose-800">
+                    <li>All ledger entries, opening balance, and site balances will be deleted immediately.</li>
+                    <li>Outstanding will be reset to ₹0.00.</li>
                   </ul>
                 </div>
               </div>
@@ -7113,10 +7112,10 @@ function MasterPartyLedgerContent() {
                 type="button"
                 onClick={handleDeleteEntireLedger}
                 disabled={isDeletingEntireLedger}
-                className="px-3.5 py-1.5 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="px-3.5 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <Trash2 size={13} />
-                <span>{isDeletingEntireLedger ? 'Clearing...' : 'Clear Ledger (Retain 45 Days)'}</span>
+                <span>{isDeletingEntireLedger ? 'Deleting...' : 'Delete & Clear Ledger'}</span>
               </button>
             </div>
           </div>
