@@ -11,7 +11,7 @@ import {
   reorderCustomerSites,
   recordAuditLog,
 } from '@/lib/server-accounting';
-import { syncFromFirestoreIfCold } from '@/lib/server-storage';
+import { syncFromFirestoreIfCold, safeWriteDataFileAsync } from '@/lib/server-storage';
 import { deduplicateCustomerSites } from '@/lib/utils';
 import { CustomerSite } from '@/types';
 
@@ -91,6 +91,7 @@ export async function POST(req: NextRequest) {
     };
 
     const saved = addOrUpdateSite(record);
+    await safeWriteDataFileAsync('customer_sites.json', getCustomerSites());
 
     recordAuditLog({
       entity_type: 'site_adjustment',
