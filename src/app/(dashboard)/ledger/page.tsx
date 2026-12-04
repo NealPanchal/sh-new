@@ -582,63 +582,61 @@ function MasterPartyLedgerContent() {
   }, [contextQuotations]);
 
   // Fetch ledger data whenever selected customer, date filters, or triggers change
+  // Uses instant client-cache computation (<10ms) + single fast /api/ledger sync (bundles goodsReturns too)
   const fetchLedger = async (silent: boolean = false) => {
     if (!selectedCustomerId) return;
     try {
-      if (!silent && (!ledgerData.entries || ledgerData.entries.length === 0)) {
-        setLoading(true);
-      }
       const token = getClientAuthToken();
       const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-
       const deletedRefs = getDeletedLedgerRefs();
 
-      // Load live goods returns (server + local cache fallback) so Credit Notes reflect immediately
-      let liveGoodsReturns: any[] = [];
-      try {
-        const retPromise = fetch('/api/goods-returns', { headers, cache: 'no-store' })
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null);
-        const retData = await Promise.race([
-          retPromise,
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
-        ]);
-        if (retData?.success && Array.isArray(retData.returns)) {
-          liveGoodsReturns = retData.returns;
-          if (typeof window !== 'undefined') {
-            try {
-              localStorage.setItem('showhouse_goods_returns_cache', JSON.stringify(liveGoodsReturns));
-            } catch {}
-          }
-        }
-      } catch {}
-      if (liveGoodsReturns.length === 0 && typeof window !== 'undefined') {
+      const readCachedGoodsReturns = (): any[] => {
+        if (typeof window === 'undefined') return [];
         try {
           const cachedRet = localStorage.getItem('showhouse_goods_returns_cache');
-          if (cachedRet) {
-            const parsedRet = JSON.parse(cachedRet);
-            if (Array.isArray(parsedRet)) liveGoodsReturns = parsedRet;
-          }
-        } catch {}
-      }
+          const parsedRet = cachedRet ? JSON.parse(cachedRet) : [];
+          return Array.isArray(parsedRet)
+            ? parsedRet.filter((gr: any) => {
+                if (!gr || gr.is_deleted || gr.is_cleared || gr.cleared_at) return false;
+                const grIdL = String(gr.id || '').trim().toLowerCase();
+                const grNumL = String(gr.return_number || '').trim().toLowerCase();
+                return !deletedRefs.has(grIdL) && !deletedRefs.has(`vch_gr_${grIdL}`) && (!grNumL || !deletedRefs.has(grNumL));
+              })
+            : [];
+        } catch {
+          return [];
+        }
+      };
 
-      // Overall Summary for Parties (merged live with client signed-copy/delivered challans & local entries)
-      if (selectedCustomerId === 'all') {
-        try {
-          let summ: any = null;
+      const mergeAndCacheGoodsReturns = (serverReturns?: any[]): any[] => {
+        const map = new Map<string, any>();
+        readCachedGoodsReturns().forEach((r) => {
+          if (r && r.id) map.set(r.id, r);
+        });
+        if (Array.isArray(serverReturns)) {
+          serverReturns.forEach((r) => {
+            if (!r || !r.id || r.is_deleted || r.is_cleared || r.cleared_at) return;
+            const idL = String(r.id).trim().toLowerCase();
+            const numL = String(r.return_number || '').trim().toLowerCase();
+            if (deletedRefs.has(idL) || deletedRefs.has(`vch_gr_${idL}`) || (numL && deletedRefs.has(numL))) return;
+            map.set(r.id, r);
+          });
+        }
+        const merged = Array.from(map.values());
+        if (merged.length > 0 && typeof window !== 'undefined') {
           try {
-            const res = await fetch('/api/ledger?summary=all', { headers, cache: 'no-store' });
-            if (res.ok) {
-              const d = await res.json();
-              if (d.success && d.allPartiesSummary) {
-                summ = d.allPartiesSummary;
-              }
-            }
-          } catch (apiErr) {
-            console.warn('All parties summary API fallback to live client data:', apiErr);
-          }
+            localStorage.setItem('showhouse_goods_returns_cache', JSON.stringify(merged));
+          } catch {}
+        }
+        return merged;
+      };
 
-          const baseParties: any[] = Array.isArray(summ?.parties) ? [...summ.parties] : [];
+      const cachedReturnsSnapshot = readCachedGoodsReturns();
+
+      // Overall Summary for Parties (instant client render + fast server reconciliation)
+      if (selectedCustomerId === 'all') {
+        const buildOverviewFromParties = (basePartiesInput: any[], returnsList: any[]) => {
+          const baseParties: any[] = [...basePartiesInput];
           const allLocalCusts = [...(customersRef.current || []), ...(contextCustomersRef.current || [])];
           const localManuals = getLocalManualEntries();
           const liveChallans = (contextChallansRef.current || []).filter(
@@ -648,7 +646,6 @@ function MasterPartyLedgerContent() {
               !deletedRefs.has(String(c.challan_number || '').trim().toLowerCase())
           );
 
-          // Ensure every registered customer exists in baseParties even if API timed out
           const seenPartyKeys = new Set<string>();
           baseParties.forEach((p) => {
             if (p.id) seenPartyKeys.add(p.id.toLowerCase());
@@ -684,7 +681,6 @@ function MasterPartyLedgerContent() {
             if (cName) seenPartyKeys.add(cName);
           });
 
-          // Merge live client signed-copy/delivered challans & local manual entries not yet in server party summary
           const enrichedParties = baseParties.map((p) => {
             const pId = (p.id || '').trim().toLowerCase();
             const pName = (p.name || '').trim().toLowerCase();
@@ -714,7 +710,9 @@ function MasterPartyLedgerContent() {
               if (chIdL) included.add(chIdL);
               if (chNumL) included.add(chNumL);
 
-              const amt = Number(c.total_amount) || 0;
+              const itemsList = Array.isArray(c.items) ? c.items : [];
+              const fallbackSum = itemsList.reduce((s: number, it: any) => s + (Number(it.amount) || (Number(it.quantity) || 0) * (Number(it.rate) || 0)), 0);
+              const amt = Number(c.total_amount) || Number(c.subtotal_amount) || Math.round(fallbackSum * 100) / 100;
               const adv = Number(c.advance_payment) || 0;
               if (amt > 0) extraDebit += amt;
               if (adv > 0) extraCredit += adv;
@@ -734,7 +732,7 @@ function MasterPartyLedgerContent() {
               extraCredit += Number(lme.credit) || 0;
             });
 
-            liveGoodsReturns.forEach((gr: any) => {
+            returnsList.forEach((gr: any) => {
               if (gr.is_deleted || gr.is_cleared || gr.cleared_at) return;
               if (!matchParty(gr.customer_id, gr.customer_name)) return;
               const grIdL = (gr.id || '').trim().toLowerCase();
@@ -793,7 +791,7 @@ function MasterPartyLedgerContent() {
           const fCredit = Math.round(filteredParties.reduce((sum: number, p: any) => sum + (Number(p.total_credit) || 0), 0) * 100) / 100;
           const fOutstanding = Math.round(filteredParties.reduce((sum: number, p: any) => sum + (Number(p.closing_balance) || 0), 0) * 100) / 100;
 
-          setAllPartiesData({
+          return {
             summary: {
               totalParties: filteredParties.length,
               totalDebit: fDebit,
@@ -803,7 +801,28 @@ function MasterPartyLedgerContent() {
               totalPayable: Math.round(filteredParties.reduce((sum: number, p: any) => sum + Math.abs(Math.min(0, Number(p.closing_balance) || 0)), 0) * 100) / 100,
             },
             parties: filteredParties,
+          };
+        };
+
+        try {
+          // 1. Instant 0ms render from local client cache so Overview never hangs on load
+          if (!allPartiesData) {
+            setAllPartiesData(buildOverviewFromParties([], cachedReturnsSnapshot));
+          }
+          setLoading(false);
+
+          // 2. Single fast server API sync (includes bundled goodsReturns)
+          const res = await fetch('/api/ledger?summary=all', {
+            headers,
+            cache: 'no-store',
+            signal: AbortSignal.timeout(9000),
           });
+          if (res.ok) {
+            const d = await res.json();
+            const mergedReturns = mergeAndCacheGoodsReturns(d.goodsReturns);
+            const serverParties = Array.isArray(d?.allPartiesSummary?.parties) ? d.allPartiesSummary.parties : [];
+            setAllPartiesData(buildOverviewFromParties(serverParties, mergedReturns));
+          }
         } catch (err) {
           console.warn('All parties summary fetch note:', err);
         } finally {
@@ -851,19 +870,8 @@ function MasterPartyLedgerContent() {
       if (typeFilter && typeFilter !== 'all') params.append('type', typeFilter);
       if (siteFilter && siteFilter !== 'all') params.append('siteName', siteFilter);
 
-      let baseLedger: any = null;
-      try {
-        const res = await fetch(`/api/ledger?${params.toString()}`, { headers });
-        if (res.ok) {
-          const d = await res.json();
-          baseLedger = d.ledger;
-        }
-      } catch (e) {
-        console.warn('Server ledger fetch note:', e);
-      }
-
-      if (!baseLedger) {
-        baseLedger = {
+      const buildSingleCustomerLedger = (inputBase: any, liveGoodsReturns: any[]) => {
+        const baseLedger = inputBase || {
           openingBalance: Number(custObj?.opening_balance) || 0,
           totalDebit: 0,
           totalCredit: 0,
@@ -872,398 +880,398 @@ function MasterPartyLedgerContent() {
           verifiedSiteCredits: 0,
           netVerifiedSiteAdjustment: 0,
           verifiedClosingBalance: 0,
+          isCleared: false,
           entries: [],
           sites: [],
         };
-      }
 
-      // Clean out any legacy synthetic 'led_*' ghosts from localStorage so deleted/cleared entries never resurrect
-      if (typeof window !== 'undefined') {
-        try {
-          const existingLocal = getLocalManualEntries();
-          const cleaned = existingLocal.filter((lme) => !String(lme.id || '').startsWith('led_'));
-          if (cleaned.length !== existingLocal.length) {
-            localStorage.setItem(LOCAL_MANUAL_ENTRIES_KEY, JSON.stringify(cleaned));
+        // Only treat customer as explicitly cleared if server explicitly flagged isCleared (never confuse empty cold cache for cleared!)
+        const isCustomerClearedZero = Boolean(baseLedger.isCleared);
+
+        // Filter out any locally tombstoned deleted entries so they never ghost back
+        let mergedEntries: CustomerLedgerEntry[] = (baseLedger.entries || []).filter((e: any) => {
+          const eIdL = String(e.id || '').trim().toLowerCase();
+          const eChL = String(e.challan_id || '').trim().toLowerCase();
+          const eRefL = String(e.reference || '').trim().toLowerCase();
+          const eManL = String(e.manual_id || '').trim().toLowerCase();
+          if (deletedRefs.has(eIdL) || (eChL && deletedRefs.has(eChL)) || (eRefL && deletedRefs.has(eRefL)) || (eManL && deletedRefs.has(eManL))) {
+            return false;
           }
-        } catch {}
-      }
+          return true;
+        });
 
-      // Merge any client-side delivered challans that are not yet in baseLedger.entries
-      const existingRefKeys = new Set(
-        (baseLedger.entries || []).map((e: any) => (e.reference || '').trim().toLowerCase())
-      );
-      const existingChallanIds = new Set(
-        (baseLedger.entries || []).map((e: any) => (e.challan_id || '').toLowerCase()).filter(Boolean)
-      );
-
-      // Filter out any locally tombstoned deleted entries so they never ghost back from degraded cloud responses
-      let mergedEntries: CustomerLedgerEntry[] = (baseLedger.entries || []).filter((e: any) => {
-        const eIdL = String(e.id || '').trim().toLowerCase();
-        const eChL = String(e.challan_id || '').trim().toLowerCase();
-        const eRefL = String(e.reference || '').trim().toLowerCase();
-        const eManL = String(e.manual_id || '').trim().toLowerCase();
-        if (deletedRefs.has(eIdL) || (eChL && deletedRefs.has(eChL)) || (eRefL && deletedRefs.has(eRefL)) || (eManL && deletedRefs.has(eManL))) {
-          return false;
-        }
-        return true;
-      });
-
-      const isCustomerClearedZero =
-        (baseLedger.entries || []).length === 0 &&
-        (Number(baseLedger.openingBalance) || 0) === 0 &&
-        (Number(baseLedger.totalDebit) || 0) === 0 &&
-        (Number(baseLedger.totalCredit) || 0) === 0;
-
-      // Merge local manual entries for this customer only if server didn't clear everything
-      const localEntries = isCustomerClearedZero ? [] : getLocalManualEntries();
-      localEntries.forEach((lme) => {
-        const lId = (lme.customer_id || '').trim().toLowerCase();
-        const lName = (lme.customer_name || '').trim().toLowerCase();
-        let matches = false;
-        if (targetId && (lId === targetId || lName === targetId)) matches = true;
-        if (targetName && (lName === targetName || lId === targetName || lName.includes(targetName) || targetName.includes(lName))) matches = true;
-
-        if (!matches) return;
-
-        // Auto-heal any legacy entry that had "To By Cash" or "Cash" with debit > 0
-        const isCashOrReceipt =
-          (lme.payment_type && ['cash', 'upi', 'cheque', 'bank transfer', 'receipt'].includes(lme.payment_type.toLowerCase())) ||
-          (lme.particulars && /by\s+(cash|upi|cheque|bank|hdfc)/i.test(lme.particulars));
-
-        if (isCashOrReceipt && Number(lme.debit) > 0 && Number(lme.credit) === 0) {
-          lme.credit = Number(lme.debit);
-          lme.debit = 0;
-          lme.particulars = cleanTallyParticulars(lme.particulars, false);
-          saveLocalManualEntry(lme);
-        }
-
-        const refKey = (lme.voucher_no || '').trim().toLowerCase();
-        const isLmeDebit = (Number(lme.debit) || 0) > 0;
-
-        // Match existing entry strictly with same debit/credit polarity so a receipt never wipes out a challan
-        const existingIdx = mergedEntries.findIndex(
-          (e: any) =>
-            (e.id && e.id === lme.id) ||
-            (lme.challan_id && e.challan_id && e.challan_id === lme.challan_id && ((Number(e.debit) > 0) === isLmeDebit)) ||
-            (refKey && e.reference && e.reference.trim().toLowerCase() === refKey && ((Number(e.debit) > 0) === isLmeDebit))
+        const existingRefKeys = new Set(
+          mergedEntries.map((e: any) => (e.reference || '').trim().toLowerCase()).filter(Boolean)
+        );
+        const existingChallanIds = new Set(
+          mergedEntries.map((e: any) => (e.challan_id || '').toLowerCase()).filter(Boolean)
         );
 
-        if (existingIdx >= 0) {
-          // Preserve user edited particulars, site, and values!
-          if (lme.particulars) {
-            mergedEntries[existingIdx].particulars = cleanTallyParticulars(lme.particulars, isLmeDebit);
-          }
-          if (lme.site_name) {
-            mergedEntries[existingIdx].site_name = lme.site_name;
-          }
-          if (lme.date) {
-            mergedEntries[existingIdx].date = toInputDateFormat(lme.date);
-          }
-          if (Number(lme.debit) > 0 || Number(lme.credit) > 0) {
-            mergedEntries[existingIdx].debit = Number(lme.debit) || 0;
-            mergedEntries[existingIdx].credit = Number(lme.credit) || 0;
-          }
-        } else {
-          mergedEntries.push({
-            id: lme.id,
-            date: toInputDateFormat(lme.date),
-            particulars: cleanTallyParticulars(lme.particulars, isLmeDebit),
-            reference: lme.voucher_no,
-            voucher_type: isLmeDebit ? 'sales_gst' : 'receipt',
-            source_type: 'manual',
-            payment_type: (lme.payment_type as any) || (isLmeDebit ? 'Sales GST' : 'Receipt'),
-            site_name: lme.site_name || undefined,
-            debit: Number(lme.debit) || 0,
-            credit: Number(lme.credit) || 0,
-            running_balance: 0,
-            challan_id: lme.challan_id || undefined,
-            replacement_challan_id: (lme as any).replacement_challan_id || undefined,
-            replacement_challan_number: (lme as any).replacement_challan_number || undefined,
-            is_paid: !isLmeDebit,
-          });
-        }
-      });
+        const localEntries = isCustomerClearedZero ? [] : getLocalManualEntries();
+        localEntries.forEach((lme) => {
+          const lId = (lme.customer_id || '').trim().toLowerCase();
+          const lName = (lme.customer_name || '').trim().toLowerCase();
+          let matches = false;
+          if (targetId && (lId === targetId || lName === targetId)) matches = true;
+          if (targetName && (lName === targetName || lId === targetName || lName.includes(targetName) || targetName.includes(lName))) matches = true;
+          if (!matches) return;
 
-      matchingContextChallans.forEach((c: any) => {
-        const vch = (c.challan_number || c.reference_number || '').trim().toLowerCase();
-        const cId = (c.id || '').toLowerCase();
-        if ((vch && existingRefKeys.has(vch)) || (cId && existingChallanIds.has(cId))) {
-          return;
-        }
-        if (!isChallanLedgerEligible(c)) return;
-        if ((cId && deletedRefs.has(cId)) || (vch && deletedRefs.has(vch))) return;
+          const lmeIdL = String(lme.id || '').trim().toLowerCase();
+          const lmeRefL = String(lme.voucher_no || '').trim().toLowerCase();
+          const lmeChL = String(lme.challan_id || '').trim().toLowerCase();
+          if (deletedRefs.has(lmeIdL) || (lmeRefL && deletedRefs.has(lmeRefL)) || (lmeChL && deletedRefs.has(lmeChL))) return;
 
-        const amt = Number(c.total_amount) || 0;
-        if (amt <= 0) return;
+          const isCashOrReceipt =
+            (lme.payment_type && ['cash', 'upi', 'cheque', 'bank transfer', 'receipt'].includes(lme.payment_type.toLowerCase())) ||
+            (lme.particulars && /by\s+(cash|upi|cheque|bank|hdfc)/i.test(lme.particulars));
 
-        if (vch) existingRefKeys.add(vch);
-        if (cId) existingChallanIds.add(cId);
-
-        const itemsCount = Array.isArray(c.items) ? c.items.length : 0;
-        let itemSummary = '';
-        if (Array.isArray(c.items) && c.items.length > 0) {
-          const itemNames = c.items
-            .map((it: any) => {
-              const name = (it.item_description || it.name || it.brand || '').trim();
-              const qty = it.quantity ? ` (${it.quantity} ${it.unit || ''})`.trim() : '';
-              return `${name}${qty}`.trim();
-            })
-            .filter(Boolean);
-          if (itemNames.length > 0) {
-            itemSummary = itemNames.slice(0, 3).join(', ') + (itemNames.length > 3 ? ` +${itemNames.length - 3} more` : '');
-          }
-        }
-        const basePrefix = c.apply_gst ? 'To SALE GST 18%' : 'To SALE';
-        const particulars = (c as any).particulars && (c as any).particulars.trim()
-          ? (c as any).particulars.trim()
-          : itemSummary
-          ? `${basePrefix}: ${itemSummary}`
-          : `${basePrefix} (${itemsCount} items)`;
-
-        mergedEntries.push({
-          id: `entry_ch_${c.id}`,
-          date: toInputDateFormat(c.challan_date || c.created_at),
-          particulars,
-          reference: c.challan_number || c.reference_number || 'CH',
-          voucher_type: 'sales_gst',
-          source_type: 'challan',
-          payment_type: 'Sales GST',
-          site_name: c.site_name || c.delivery_address || undefined,
-          debit: amt,
-          credit: 0,
-          running_balance: 0,
-          challan_id: c.id,
-          is_paid: c.payment_status === 'paid',
-          paid_amount: Number(c.paid_amount) || 0,
-          payment_status: c.payment_status || 'unpaid',
-          created_at: c.created_at || c.challan_date,
-        });
-      });
-
-      // Merge live Goods Returns not yet in baseLedger.entries so credit notes reflect immediately
-      if (!isCustomerClearedZero && Array.isArray(liveGoodsReturns) && liveGoodsReturns.length > 0) {
-        liveGoodsReturns.forEach((gr: any) => {
-          if (!gr || gr.is_deleted || gr.is_cleared || gr.cleared_at) return;
-          const grIdL = String(gr.id || '').trim().toLowerCase();
-          const grVchIdL = `vch_gr_${grIdL}`;
-          const grNumL = String(gr.return_number || '').trim().toLowerCase();
-          if (deletedRefs.has(grIdL) || deletedRefs.has(grVchIdL) || (grNumL && deletedRefs.has(grNumL))) return;
-
-          const gCustId = String(gr.customer_id || '').trim().toLowerCase();
-          const gCustName = String(gr.customer_name || '').trim().toLowerCase();
-          const matchesParty =
-            (targetId && (gCustId === targetId || gCustName === targetId)) ||
-            (targetName && (gCustName === targetName || gCustId === targetName || gCustName.includes(targetName) || targetName.includes(gCustName)));
-          if (!matchesParty) return;
-
-          if (siteFilter && siteFilter !== 'all' && gr.site_name && gr.site_name.toLowerCase() !== siteFilter.toLowerCase()) {
-            return;
+          if (isCashOrReceipt && Number(lme.debit) > 0 && Number(lme.credit) === 0) {
+            lme.credit = Number(lme.debit);
+            lme.debit = 0;
+            lme.particulars = cleanTallyParticulars(lme.particulars, false);
+            saveLocalManualEntry(lme);
           }
 
-          const alreadyPresent = mergedEntries.some(
+          const refKey = (lme.voucher_no || '').trim().toLowerCase();
+          const isLmeDebit = (Number(lme.debit) || 0) > 0;
+          const existingIdx = mergedEntries.findIndex(
             (e: any) =>
-              (e.return_id && String(e.return_id).trim().toLowerCase() === grIdL) ||
-              (e.id && (String(e.id).toLowerCase() === grVchIdL || String(e.id).toLowerCase() === grIdL)) ||
-              (grNumL && e.reference && String(e.reference).trim().toLowerCase() === grNumL)
+              (e.id && e.id === lme.id) ||
+              (lme.challan_id && e.challan_id && e.challan_id === lme.challan_id && ((Number(e.debit) > 0) === isLmeDebit)) ||
+              (refKey && e.reference && e.reference.trim().toLowerCase() === refKey && ((Number(e.debit) > 0) === isLmeDebit))
           );
-          if (alreadyPresent) return;
 
-          const amt = Number(gr.total_return_amount ?? gr.total_amount) || 0;
+          if (existingIdx >= 0) {
+            if (lme.particulars) mergedEntries[existingIdx].particulars = cleanTallyParticulars(lme.particulars, isLmeDebit);
+            if (lme.site_name) mergedEntries[existingIdx].site_name = lme.site_name;
+            if (lme.date) mergedEntries[existingIdx].date = toInputDateFormat(lme.date);
+            if (Number(lme.debit) > 0 || Number(lme.credit) > 0) {
+              mergedEntries[existingIdx].debit = Number(lme.debit) || 0;
+              mergedEntries[existingIdx].credit = Number(lme.credit) || 0;
+            }
+          } else {
+            mergedEntries.push({
+              id: lme.id,
+              date: toInputDateFormat(lme.date),
+              particulars: cleanTallyParticulars(lme.particulars, isLmeDebit),
+              reference: lme.voucher_no,
+              voucher_type: isLmeDebit ? 'sales_gst' : 'receipt',
+              source_type: 'manual',
+              payment_type: (lme.payment_type as any) || (isLmeDebit ? 'Sales GST' : 'Receipt'),
+              site_name: lme.site_name || undefined,
+              debit: Number(lme.debit) || 0,
+              credit: Number(lme.credit) || 0,
+              running_balance: 0,
+              challan_id: lme.challan_id || undefined,
+              replacement_challan_id: (lme as any).replacement_challan_id || undefined,
+              replacement_challan_number: (lme as any).replacement_challan_number || undefined,
+              is_paid: !isLmeDebit,
+            });
+          }
+        });
+
+        matchingContextChallans.forEach((c: any) => {
+          const vch = (c.challan_number || c.reference_number || '').trim().toLowerCase();
+          const cId = (c.id || '').toLowerCase();
+          if ((vch && existingRefKeys.has(vch)) || (cId && existingChallanIds.has(cId))) return;
+          if (!isChallanLedgerEligible(c)) return;
+          if ((cId && deletedRefs.has(cId)) || (vch && deletedRefs.has(vch))) return;
+
+          const itemsList = Array.isArray(c.items) ? c.items : [];
+          const itemsFallbackSum = itemsList.reduce((sum: number, it: any) => sum + (Number(it.amount) || (Number(it.quantity) || 0) * (Number(it.rate) || 0)), 0);
+          const amt = Number(c.total_amount) || Number(c.subtotal_amount) || Math.round(itemsFallbackSum * 100) / 100;
           if (amt <= 0) return;
 
+          if (vch) existingRefKeys.add(vch);
+          if (cId) existingChallanIds.add(cId);
+
+          const itemsCount = itemsList.length;
+          let itemSummary = '';
+          if (itemsList.length > 0) {
+            const itemNames = itemsList
+              .map((it: any) => {
+                const name = (it.item_description || it.name || it.brand || '').trim();
+                const qty = it.quantity ? ` (${it.quantity} ${it.unit || ''})`.trim() : '';
+                return `${name}${qty}`.trim();
+              })
+              .filter(Boolean);
+            if (itemNames.length > 0) {
+              itemSummary = itemNames.slice(0, 3).join(', ') + (itemNames.length > 3 ? ` +${itemNames.length - 3} more` : '');
+            }
+          }
+          const basePrefix = c.apply_gst ? 'To SALE GST 18%' : 'To SALE';
+          const particulars = (c as any).particulars && (c as any).particulars.trim()
+            ? (c as any).particulars.trim()
+            : itemSummary
+            ? `${basePrefix}: ${itemSummary}`
+            : `${basePrefix} (${itemsCount} items)`;
+
           mergedEntries.push({
-            id: `vch_gr_${gr.id}`,
-            date: toInputDateFormat(gr.return_date || gr.created_at),
-            particulars: `By Goods Return [${gr.challan_number || 'Challan'}]`,
-            reference: gr.return_number || 'RET',
-            voucher_type: 'goods_return',
-            source_type: 'goods_return',
-            payment_type: 'Goods Return',
-            site_name: gr.site_name || undefined,
-            debit: 0,
-            credit: amt,
+            id: `entry_ch_${c.id}`,
+            date: toInputDateFormat(c.challan_date || c.created_at),
+            particulars,
+            reference: c.challan_number || c.reference_number || 'CH',
+            voucher_type: 'sales_gst',
+            source_type: 'challan',
+            payment_type: 'Sales GST',
+            site_name: c.site_name || c.delivery_address || undefined,
+            debit: amt,
+            credit: 0,
             running_balance: 0,
-            challan_id: gr.challan_id || undefined,
-            return_id: gr.id,
-            is_paid: true,
-            reason: gr.reason || undefined,
+            challan_id: c.id,
+            is_paid: c.payment_status === 'paid',
+            paid_amount: Number(c.paid_amount) || 0,
+            payment_status: c.payment_status || 'unpaid',
+            created_at: c.created_at || c.challan_date,
           });
         });
+
+        // Merge live Goods Returns so credit notes stay permanently reflected
+        if (!isCustomerClearedZero && Array.isArray(liveGoodsReturns) && liveGoodsReturns.length > 0) {
+          liveGoodsReturns.forEach((gr: any) => {
+            if (!gr || gr.is_deleted || gr.is_cleared || gr.cleared_at) return;
+            const grIdL = String(gr.id || '').trim().toLowerCase();
+            const grVchIdL = `vch_gr_${grIdL}`;
+            const grNumL = String(gr.return_number || '').trim().toLowerCase();
+            if (deletedRefs.has(grIdL) || deletedRefs.has(grVchIdL) || (grNumL && deletedRefs.has(grNumL))) return;
+
+            const gCustId = String(gr.customer_id || '').trim().toLowerCase();
+            const gCustName = String(gr.customer_name || '').trim().toLowerCase();
+            const matchesParty =
+              (targetId && (gCustId === targetId || gCustName === targetId)) ||
+              (targetName && (gCustName === targetName || gCustId === targetName || gCustName.includes(targetName) || targetName.includes(gCustName)));
+            if (!matchesParty) return;
+
+            if (siteFilter && siteFilter !== 'all' && gr.site_name && gr.site_name.toLowerCase() !== siteFilter.toLowerCase()) {
+              return;
+            }
+
+            const alreadyPresent = mergedEntries.some(
+              (e: any) =>
+                (e.return_id && String(e.return_id).trim().toLowerCase() === grIdL) ||
+                (e.id && (String(e.id).toLowerCase() === grVchIdL || String(e.id).toLowerCase() === grIdL)) ||
+                (grNumL && e.reference && String(e.reference).trim().toLowerCase() === grNumL)
+            );
+            if (alreadyPresent) return;
+
+            const amt = Number(gr.total_return_amount ?? gr.total_amount) || 0;
+            if (amt <= 0) return;
+
+            mergedEntries.push({
+              id: `vch_gr_${gr.id}`,
+              date: toInputDateFormat(gr.return_date || gr.created_at),
+              particulars: `By Goods Return [${gr.challan_number || 'Challan'}]`,
+              reference: gr.return_number || 'RET',
+              voucher_type: 'goods_return',
+              source_type: 'goods_return',
+              payment_type: 'Goods Return',
+              site_name: gr.site_name || undefined,
+              debit: 0,
+              credit: amt,
+              running_balance: 0,
+              challan_id: gr.challan_id || undefined,
+              return_id: gr.id,
+              is_paid: true,
+              reason: gr.reason || undefined,
+            });
+          });
+        }
+
+        const hasAdvanceForRef = (refNo?: string | null, chId?: string | null) => {
+          const refL = (refNo || '').trim().toLowerCase();
+          const cidL = (chId || '').trim().toLowerCase();
+          return mergedEntries.some((me: any) => {
+            const isAdv =
+              Boolean(me.is_advance) ||
+              (me.payment_type && /advance/i.test(me.payment_type)) ||
+              (me.particulars && /advance\s*payment/i.test(me.particulars));
+            if (!isAdv) return false;
+            if (cidL && me.challan_id && String(me.challan_id).toLowerCase() === cidL) return true;
+            if (refL && me.reference && String(me.reference).trim().toLowerCase() === refL) return true;
+            return false;
+          });
+        };
+
+        const challanAdvQuotationIds = new Set<string>();
+        currentContextChallans.forEach((c: any) => {
+          if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return;
+          const cId = (c.customer_id || '').toLowerCase();
+          const cName = (c.customer_name || '').toLowerCase();
+          const matchC =
+            (targetId && (cId === targetId || cName === targetId)) ||
+            (targetName && (cName === targetName || cName.includes(targetName) || targetName.includes(cName)));
+          if (!matchC) return;
+
+          const adv = Number(c.advance_payment) || 0;
+          if (adv <= 0) return;
+          if (c.source_quotation_id) challanAdvQuotationIds.add(c.source_quotation_id);
+          if (hasAdvanceForRef(c.challan_number, c.id)) return;
+
+          mergedEntries.push({
+            id: `adv_ch_${c.id}`,
+            date: toInputDateFormat(c.challan_date || c.created_at),
+            particulars: `By Advance Payment (${c.challan_number})`,
+            reference: c.challan_number || 'CH',
+            voucher_type: 'receipt',
+            source_type: 'payment',
+            payment_type: 'Advance Payment',
+            site_name: c.site_name || c.delivery_address || undefined,
+            debit: 0,
+            credit: adv,
+            running_balance: 0,
+            challan_id: c.id,
+            is_paid: true,
+            is_advance: true,
+            paid_amount: adv,
+            payment_status: 'paid',
+            created_at: c.created_at || c.challan_date,
+          });
+        });
+
+        (contextQuotationsRef.current || []).forEach((q: any) => {
+          if (q.is_deleted || q.is_cleared || q.cleared_at) return;
+          const qId = (q.customer_id || '').toLowerCase();
+          const qName = (q.customer_name || '').toLowerCase();
+          const matchQ =
+            (targetId && (qId === targetId || qName === targetId)) ||
+            (targetName && (qName === targetName || qName.includes(targetName) || targetName.includes(qName)));
+          if (!matchQ) return;
+
+          const adv = Number(q.advance_payment) || 0;
+          if (adv <= 0) return;
+          if (challanAdvQuotationIds.has(q.id)) return;
+          if (q.status === 'converted' && q.converted_challan_id) {
+            const convC = currentContextChallans.find(
+              (c: any) => c.id === q.converted_challan_id && !c.is_deleted && c.status !== 'cancelled' && c.status !== 'void'
+            );
+            if (convC && (Number(convC.advance_payment) || 0) > 0) return;
+          }
+          if (hasAdvanceForRef(q.quotation_number, null)) return;
+
+          mergedEntries.push({
+            id: `adv_qt_${q.id}`,
+            date: toInputDateFormat(q.quotation_date || q.created_at),
+            particulars: `By Advance Payment (${q.quotation_number})`,
+            reference: q.quotation_number || 'QT',
+            voucher_type: 'receipt',
+            source_type: 'payment',
+            payment_type: 'Advance Payment',
+            site_name: q.site_name || q.delivery_address || undefined,
+            debit: 0,
+            credit: adv,
+            running_balance: 0,
+            is_paid: true,
+            is_advance: true,
+            paid_amount: adv,
+            payment_status: 'paid',
+            created_at: q.created_at || q.quotation_date,
+          });
+        });
+
+        // Merge sites from Approved / Signed-Copy / Delivered challans
+        let mergedSites = [...(baseLedger.sites || [])];
+        const existingSiteNames = new Set(
+          mergedSites.map((s: any) => (s.site_name || '').trim().toLowerCase())
+        );
+
+        matchingContextChallans.forEach((c: any) => {
+          if (!isChallanLedgerEligible(c)) return;
+
+          let siteName = (c.site_name || '').trim();
+          if (!siteName && c.delivery_address && c.delivery_address.trim()) {
+            siteName = c.delivery_address.split(',')[0].trim();
+          }
+          if (!siteName) siteName = 'General Account';
+
+          const lowerSName = siteName.toLowerCase();
+          const alreadyExists = mergedSites.some((s: any) => {
+            const existing = (s.site_name || '').trim().toLowerCase();
+            return existing === lowerSName ||
+                   (existing.length >= 4 && (lowerSName.startsWith(existing) || existing.startsWith(lowerSName))) ||
+                   (s.challan_id && s.challan_id === c.id) ||
+                   (s.challan_number && c.challan_number && s.challan_number === c.challan_number);
+          });
+
+          if (!alreadyExists && !existingSiteNames.has(lowerSName)) {
+            existingSiteNames.add(lowerSName);
+            mergedSites.push({
+              id: `site_${selectedCustomerId}_${lowerSName.replace(/[^a-z0-9]/g, '_')}_${Date.now()}`,
+              customer_id: selectedCustomerId,
+              site_name: siteName,
+              site_address: c.delivery_address || `${siteName} Site`,
+              opening_balance: 0,
+              credit_adjustment: 0,
+              debit_adjustment: Number(c.total_amount) || 0,
+              current_balance: Number(c.total_amount) || 0,
+              challan_id: c.id,
+              challan_number: c.challan_number,
+              order_index: mergedSites.length,
+              is_verified: true,
+              verified_at: new Date().toISOString(),
+              verified_by: 'Auto (Challan)',
+              is_active: true,
+              created_at: c.challan_date || new Date().toISOString(),
+            });
+          }
+        });
+
+        mergedEntries.sort((a, b) => {
+          const da = new Date(a.date).getTime() || 0;
+          const db = new Date(b.date).getTime() || 0;
+          if (da !== db) return da - db;
+          const aWeight = (a.debit || 0) > 0 ? 0 : 1;
+          const bWeight = (b.debit || 0) > 0 ? 0 : 1;
+          if (aWeight !== bWeight) return aWeight - bWeight;
+          return new Date(a.created_at || a.date).getTime() - new Date(b.created_at || b.date).getTime();
+        });
+
+        let running = baseLedger.openingBalance || 0;
+        let totDebit = 0;
+        let totCredit = 0;
+        mergedEntries = mergedEntries.map((e) => {
+          running = Math.round((running + e.debit - e.credit) * 100) / 100;
+          totDebit += e.debit;
+          totCredit += e.credit;
+          return { ...e, running_balance: running };
+        });
+
+        return {
+          ...baseLedger,
+          totalDebit: Math.round(totDebit * 100) / 100,
+          totalCredit: Math.round(totCredit * 100) / 100,
+          closingBalance: running,
+          verifiedClosingBalance: running,
+          entries: mergedEntries,
+          sites: mergedSites,
+        };
+      };
+
+      // 1. Instant 0ms render from local client cache (Signed-copy challans, Goods Returns, Manual Entries)
+      setLedgerData(buildSingleCustomerLedger(null, cachedReturnsSnapshot));
+      setLoading(false);
+
+      // 2. Single fast server API reconciliation
+      let baseLedger: any = null;
+      let serverReturns: any[] | undefined = undefined;
+      try {
+        const res = await fetch(`/api/ledger?${params.toString()}`, {
+          headers,
+          cache: 'no-store',
+          signal: AbortSignal.timeout(9000),
+        });
+        if (res.ok) {
+          const d = await res.json();
+          baseLedger = d.ledger;
+          serverReturns = d.goodsReturns;
+        }
+      } catch (e) {
+        console.warn('Server ledger fetch note:', e);
       }
 
-      // Merge unsynced Advance Payments from client Challans & Quotations so they appear immediately in green Credit
-      const hasAdvanceForRef = (refNo?: string | null, chId?: string | null) => {
-        const refL = (refNo || '').trim().toLowerCase();
-        const cidL = (chId || '').trim().toLowerCase();
-        return mergedEntries.some((me: any) => {
-          const isAdv =
-            Boolean(me.is_advance) ||
-            (me.payment_type && /advance/i.test(me.payment_type)) ||
-            (me.particulars && /advance\s*payment/i.test(me.particulars));
-          if (!isAdv) return false;
-          if (cidL && me.challan_id && String(me.challan_id).toLowerCase() === cidL) return true;
-          if (refL && me.reference && String(me.reference).trim().toLowerCase() === refL) return true;
-          return false;
-        });
-      };
-
-      const challanAdvQuotationIds = new Set<string>();
-      currentContextChallans.forEach((c: any) => {
-        if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return;
-        const cId = (c.customer_id || '').toLowerCase();
-        const cName = (c.customer_name || '').toLowerCase();
-        const matchC =
-          (targetId && (cId === targetId || cName === targetId)) ||
-          (targetName && (cName === targetName || cName.includes(targetName) || targetName.includes(cName)));
-        if (!matchC) return;
-
-        const adv = Number(c.advance_payment) || 0;
-        if (adv <= 0) return;
-        if (c.source_quotation_id) challanAdvQuotationIds.add(c.source_quotation_id);
-        if (hasAdvanceForRef(c.challan_number, c.id)) return;
-
-        mergedEntries.push({
-          id: `adv_ch_${c.id}`,
-          date: toInputDateFormat(c.challan_date || c.created_at),
-          particulars: `By Advance Payment (${c.challan_number})`,
-          reference: c.challan_number || 'CH',
-          voucher_type: 'receipt',
-          source_type: 'payment',
-          payment_type: 'Advance Payment',
-          site_name: c.site_name || c.delivery_address || undefined,
-          debit: 0,
-          credit: adv,
-          running_balance: 0,
-          challan_id: c.id,
-          is_paid: true,
-          is_advance: true,
-          paid_amount: adv,
-          payment_status: 'paid',
-          created_at: c.created_at || c.challan_date,
-        });
-      });
-
-      (contextQuotationsRef.current || []).forEach((q: any) => {
-        if (q.is_deleted || q.is_cleared || q.cleared_at) return;
-        const qId = (q.customer_id || '').toLowerCase();
-        const qName = (q.customer_name || '').toLowerCase();
-        const matchQ =
-          (targetId && (qId === targetId || qName === targetId)) ||
-          (targetName && (qName === targetName || qName.includes(targetName) || targetName.includes(qName)));
-        if (!matchQ) return;
-
-        const adv = Number(q.advance_payment) || 0;
-        if (adv <= 0) return;
-        if (challanAdvQuotationIds.has(q.id)) return;
-        if (q.status === 'converted' && q.converted_challan_id) {
-          const convC = currentContextChallans.find(
-            (c: any) => c.id === q.converted_challan_id && !c.is_deleted && c.status !== 'cancelled' && c.status !== 'void'
-          );
-          if (convC && (Number(convC.advance_payment) || 0) > 0) return;
-        }
-        if (hasAdvanceForRef(q.quotation_number, null)) return;
-
-        mergedEntries.push({
-          id: `adv_qt_${q.id}`,
-          date: toInputDateFormat(q.quotation_date || q.created_at),
-          particulars: `By Advance Payment (${q.quotation_number})`,
-          reference: q.quotation_number || 'QT',
-          voucher_type: 'receipt',
-          source_type: 'payment',
-          payment_type: 'Advance Payment',
-          site_name: q.site_name || q.delivery_address || undefined,
-          debit: 0,
-          credit: adv,
-          running_balance: 0,
-          is_paid: true,
-          is_advance: true,
-          paid_amount: adv,
-          payment_status: 'paid',
-          created_at: q.created_at || q.quotation_date,
-        });
-      });
-
-      // Merge sites strictly from Admin-approved challans
-      let mergedSites = [...(baseLedger.sites || [])];
-      const existingSiteNames = new Set(
-        mergedSites.map((s: any) => (s.site_name || '').trim().toLowerCase())
-      );
-
-      matchingContextChallans.forEach((c: any) => {
-        if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return;
-        const isApproved = Boolean(c.is_approved) || c.status === 'approved' || c.delivery_status === 'approved';
-        if (!isApproved) return;
-
-        let siteName = (c.site_name || '').trim();
-        if (!siteName && c.delivery_address && c.delivery_address.trim()) {
-          siteName = c.delivery_address.split(',')[0].trim();
-        }
-        if (!siteName) siteName = 'General Account';
-
-        const lowerSName = siteName.toLowerCase();
-        const alreadyExists = mergedSites.some((s: any) => {
-          const existing = (s.site_name || '').trim().toLowerCase();
-          return existing === lowerSName ||
-                 (existing.length >= 4 && (lowerSName.startsWith(existing) || existing.startsWith(lowerSName))) ||
-                 (s.challan_id && s.challan_id === c.id) ||
-                 (s.challan_number && c.challan_number && s.challan_number === c.challan_number);
-        });
-
-        if (!alreadyExists && !existingSiteNames.has(lowerSName)) {
-          existingSiteNames.add(lowerSName);
-          mergedSites.push({
-            id: `site_${selectedCustomerId}_${lowerSName.replace(/[^a-z0-9]/g, '_')}_${Date.now()}`,
-            customer_id: selectedCustomerId,
-            site_name: siteName,
-            site_address: c.delivery_address || `${siteName} Site`,
-            opening_balance: 0,
-            credit_adjustment: 0,
-            debit_adjustment: Number(c.total_amount) || 0,
-            current_balance: Number(c.total_amount) || 0,
-            challan_id: c.id,
-            challan_number: c.challan_number,
-            order_index: mergedSites.length,
-            is_verified: true,
-            verified_at: new Date().toISOString(),
-            verified_by: 'Auto (Challan)',
-            is_active: true,
-            created_at: c.challan_date || new Date().toISOString(),
-          });
-        }
-      });
-
-      // Recalculate entries and running balance chronologically downwards (oldest top, newest bottom)
-      // On same date: Debit first, then Credit below it
-      mergedEntries.sort((a, b) => {
-        const da = new Date(a.date).getTime() || 0;
-        const db = new Date(b.date).getTime() || 0;
-        if (da !== db) return da - db;
-        const aWeight = (a.debit || 0) > 0 ? 0 : 1;
-        const bWeight = (b.debit || 0) > 0 ? 0 : 1;
-        if (aWeight !== bWeight) return aWeight - bWeight;
-        return new Date(a.created_at || a.date).getTime() - new Date(b.created_at || b.date).getTime();
-      });
-      let running = baseLedger.openingBalance || 0;
-      let totDebit = 0;
-      let totCredit = 0;
-      mergedEntries = mergedEntries.map((e) => {
-        running = Math.round((running + e.debit - e.credit) * 100) / 100;
-        totDebit += e.debit;
-        totCredit += e.credit;
-        return { ...e, running_balance: running };
-      });
-
-      baseLedger = {
-        ...baseLedger,
-        totalDebit: Math.round(totDebit * 100) / 100,
-        totalCredit: Math.round(totCredit * 100) / 100,
-        closingBalance: running,
-        verifiedClosingBalance: running,
-        entries: mergedEntries,
-        sites: mergedSites,
-      };
-
-      setLedgerData(baseLedger);
+      const reconciledReturns = mergeAndCacheGoodsReturns(serverReturns);
+      if (baseLedger || reconciledReturns.length > 0) {
+        setLedgerData(buildSingleCustomerLedger(baseLedger, reconciledReturns));
+      }
     } catch (err) {
       console.error('Failed to load ledger:', err);
     } finally {
@@ -1652,7 +1660,7 @@ function MasterPartyLedgerContent() {
     selectedCustomer.name?.toLowerCase().includes('r k sales') ||
     selectedCustomer.id === 'cust_rk_sales';
 
-  // Synchronize fromDate to customer creation date (or 2024-02-01 for R K Sales)
+  // Show ALL history by default (do not hide challans earlier than customer.created_at)
   useEffect(() => {
     if (!selectedCustomer || !selectedCustomer.id) return;
     const isRK =
@@ -1661,12 +1669,26 @@ function MasterPartyLedgerContent() {
       (selectedCustomer.business_name && selectedCustomer.business_name.toLowerCase().includes('r k sales'));
     if (isRK) {
       setFromDate('2024-02-01');
-    } else if (selectedCustomer.created_at) {
-      setFromDate(toInputDateFormat(selectedCustomer.created_at));
     } else {
-      setFromDate(toInputDateFormat(new Date()));
+      setFromDate('');
     }
-  }, [selectedCustomer?.id, selectedCustomer?.created_at, selectedCustomer?.name, selectedCustomer?.business_name]);
+  }, [selectedCustomer?.id, selectedCustomer?.name, selectedCustomer?.business_name]);
+
+  // Cross-tab instant sync whenever delivery status or goods returns update in another tab
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onStorage = (ev: StorageEvent) => {
+      if (
+        ev.key === 'showhouse_last_ledger_sync' ||
+        ev.key === 'showhouse_goods_returns_cache' ||
+        ev.key === 'showhouse_demo_data'
+      ) {
+        fetchLedger(true);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [selectedCustomerId]);
 
   const { period1Entries, period2Entries, period1TotalDebit, period1TotalCredit, period1Closing } =
     useMemo(() => {

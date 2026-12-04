@@ -1914,8 +1914,22 @@ export interface LedgerComputationResult {
   netVerifiedSiteAdjustment: number;
   verifiedClosingBalance: number;
   is_account_settled: boolean;
+  isCleared?: boolean;
   entries: CustomerLedgerEntry[];
   sites: CustomerSite[];
+}
+
+function normalizeLedgerDateStr(raw?: string | null): string {
+  const s = (raw || '').trim();
+  if (!s) return new Date().toISOString().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  const parsed = new Date(s);
+  if (!isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
+  return s.slice(0, 10);
 }
 
 export function computeCustomerLedger(
@@ -2142,7 +2156,15 @@ export function computeCustomerLedger(
     if (c.challan_number && addedChallanKeys.has(c.challan_number.trim().toLowerCase())) return;
     if (c.reference_number && addedChallanKeys.has(c.reference_number.trim().toLowerCase())) return;
 
-    const amt = Number(c.total_amount) || 0;
+    const itemsList = Array.isArray(c.items) ? c.items : [];
+    const itemsFallbackSum = itemsList.reduce((sum, it) => {
+      const a = Number(it.amount) || (Number(it.quantity) || 0) * (Number(it.rate) || 0);
+      return sum + a;
+    }, 0);
+    const amt =
+      Number(c.total_amount) ||
+      Number((c as any).subtotal_amount) ||
+      Math.round(itemsFallbackSum * 100) / 100;
     if (amt > 0) {
       if (c.id) addedChallanKeys.add(c.id.toLowerCase());
       if (c.challan_number) addedChallanKeys.add(c.challan_number.trim().toLowerCase());
@@ -2424,6 +2446,11 @@ export function computeCustomerLedger(
     }
   });
 
+  // Normalize all dates to YYYY-MM-DD so date filters & chronological sorting never drop challans
+  rawEntries.forEach((e) => {
+    e.date = normalizeLedgerDateStr(e.date || e.created_at);
+  });
+
   // Sort raw entries chronologically downwards (oldest at top, newest at bottom)
   // On the same date/day: Debit entries first, then Credit entries below it
   rawEntries.sort((a, b) => {
@@ -2438,12 +2465,15 @@ export function computeCustomerLedger(
   });
 
   // 1. Calculate Period Opening Balance (Base opening balance + all transactions before fromDate)
+  const normFromDate = options?.fromDate ? normalizeLedgerDateStr(options.fromDate) : '';
+  const normToDate = options?.toDate ? normalizeLedgerDateStr(options.toDate) : '';
+
   let periodOpeningBalance = openingBalance;
-  if (options?.fromDate) {
+  if (normFromDate) {
     let preDebits = 0;
     let preCredits = 0;
     rawEntries.forEach((e) => {
-      if (e.date < options.fromDate!) {
+      if (e.date < normFromDate) {
         preDebits += e.debit;
         preCredits += e.credit;
       }
@@ -2453,11 +2483,11 @@ export function computeCustomerLedger(
 
   // 2. Filter by date range if provided
   let filtered = rawEntries;
-  if (options?.fromDate) {
-    filtered = filtered.filter((e) => e.date >= options.fromDate!);
+  if (normFromDate) {
+    filtered = filtered.filter((e) => e.date >= normFromDate);
   }
-  if (options?.toDate) {
-    filtered = filtered.filter((e) => e.date <= options.toDate!);
+  if (normToDate) {
+    filtered = filtered.filter((e) => e.date <= normToDate);
   }
   if (options?.typeFilter && options.typeFilter !== 'all') {
     const tf = options.typeFilter.toLowerCase();
@@ -2526,6 +2556,8 @@ export function computeCustomerLedger(
   const finalClosingBalance = Math.round(running * 100) / 100;
   const is_account_settled = finalClosingBalance <= 0;
 
+  const isExplicitlyCleared = Boolean((cust as any)?.is_cleared || (cust as any)?.cleared_at);
+
   return {
     openingBalance: periodOpeningBalance,
     totalDebit: Math.round(totalDebit * 100) / 100,
@@ -2536,6 +2568,7 @@ export function computeCustomerLedger(
     netVerifiedSiteAdjustment: 0,
     verifiedClosingBalance: finalClosingBalance,
     is_account_settled,
+    isCleared: isExplicitlyCleared,
     entries,
     sites: customerSites,
   };

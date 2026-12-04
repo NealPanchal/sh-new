@@ -8,6 +8,7 @@ import {
   computeAllPartiesLedgerSummary,
   addManualLedgerEntry,
   getManualLedgerEntries,
+  getGoodsReturns,
   deleteManualLedgerEntry,
   deleteLedgerEntry,
   deleteLedgerEntryAsync,
@@ -91,7 +92,7 @@ export async function GET(req: NextRequest) {
           parties: filteredParties,
         };
         return NextResponse.json(
-          { success: true, allPartiesSummary: filteredSummary },
+          { success: true, allPartiesSummary: filteredSummary, goodsReturns: getGoodsReturns() },
           { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
         );
       }
@@ -117,7 +118,7 @@ export async function GET(req: NextRequest) {
     if (summary === 'all' || customerId === 'all') {
       const summaryResult = computeAllPartiesLedgerSummary();
       return NextResponse.json(
-        { success: true, allPartiesSummary: summaryResult },
+        { success: true, allPartiesSummary: summaryResult, goodsReturns: getGoodsReturns() },
         { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
       );
     }
@@ -136,7 +137,7 @@ export async function GET(req: NextRequest) {
     });
 
     return NextResponse.json(
-      { success: true, ledger: result },
+      { success: true, ledger: result, goodsReturns: getGoodsReturns() },
       { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
     );
   } catch (err: any) {

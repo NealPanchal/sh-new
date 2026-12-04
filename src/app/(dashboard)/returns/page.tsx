@@ -73,13 +73,36 @@ export default function GoodsReturnsPage() {
 
       if (resReturns.ok) {
         const data = await resReturns.json();
-        const retList = data.returns || [];
-        setReturns(retList);
-        if (typeof window !== 'undefined' && Array.isArray(retList)) {
+        const serverReturns = Array.isArray(data.returns) ? data.returns : [];
+        let mergedReturns = serverReturns;
+        if (typeof window !== 'undefined') {
           try {
-            localStorage.setItem('showhouse_goods_returns_cache', JSON.stringify(retList));
+            const rawDel = localStorage.getItem('showhouse_deleted_ledger_refs');
+            const delSet = new Set<string>(
+              rawDel ? JSON.parse(rawDel).map((v: any) => String(v).trim().toLowerCase()) : []
+            );
+            const rawCached = localStorage.getItem('showhouse_goods_returns_cache');
+            const cachedReturns: any[] = rawCached ? JSON.parse(rawCached) : [];
+            const map = new Map<string, any>();
+            (Array.isArray(cachedReturns) ? cachedReturns : []).forEach((r) => {
+              if (!r || !r.id) return;
+              const idL = String(r.id).trim().toLowerCase();
+              const numL = String(r.return_number || '').trim().toLowerCase();
+              if (delSet.has(idL) || delSet.has(`vch_gr_${idL}`) || (numL && delSet.has(numL))) return;
+              map.set(r.id, r);
+            });
+            serverReturns.forEach((r: any) => {
+              if (r && r.id) map.set(r.id, r);
+            });
+            mergedReturns = Array.from(map.values()).sort(
+              (a, b) => new Date(b.return_date || b.created_at || 0).getTime() - new Date(a.return_date || a.created_at || 0).getTime()
+            );
+            if (mergedReturns.length > 0) {
+              localStorage.setItem('showhouse_goods_returns_cache', JSON.stringify(mergedReturns));
+            }
           } catch {}
         }
+        setReturns(mergedReturns);
       }
       if (resChallans.ok) {
         const data = await resChallans.json();

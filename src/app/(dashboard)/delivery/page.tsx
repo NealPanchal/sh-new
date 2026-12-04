@@ -223,6 +223,12 @@ export default function DeliveryManagementPage() {
           new Promise((r) => setTimeout(r, 4500)),
         ]);
       }
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem('showhouse_last_ledger_sync', String(Date.now()));
+        } catch {}
+        window.dispatchEvent(new Event('app-reload-data'));
+      }
 
       showToast(`Challan ${challan.challan_number} APPROVED by Admin! Added to Party Ledger & Challans. ✓`, 'success');
     } catch (err: any) {
@@ -263,6 +269,12 @@ export default function DeliveryManagementPage() {
           saveChallanToFirebase(updated).catch(() => null),
           new Promise((r) => setTimeout(r, 4500)),
         ]);
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem('showhouse_last_ledger_sync', String(Date.now()));
+        } catch {}
+        window.dispatchEvent(new Event('app-reload-data'));
       }
 
       showToast(`Challan ${challan.challan_number} marked as DELIVERED & synced to Party Ledger! 🚚`, 'success');
@@ -360,7 +372,17 @@ export default function DeliveryManagementPage() {
         updated_at: now,
       };
 
-      await updateChallan(challan.id, updatedChallanData);
+      const updated = await updateChallan(challan.id, updatedChallanData);
+      if (updated) {
+        const { saveChallanToFirebase } = await import('@/lib/firebase-service');
+        await Promise.race([
+          saveChallanToFirebase(updated).catch(() => null),
+          new Promise((r) => setTimeout(r, 3500)),
+        ]);
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('app-reload-data'));
+      }
 
       const statusLabels: Record<string, string> = {
         pending: 'Saved',
