@@ -94,8 +94,13 @@ export function isChallanApprovedForLedger(c: any): boolean {
     st === 'approved' ||
     st === 'delivered' ||
     st === 'partially_delivered' ||
+    st === 'signed_copy' ||
+    st === 'signed_copy_received' ||
+    st === 'final' ||
     dst === 'approved' ||
     dst === 'delivered' ||
+    dst === 'partially_delivered' ||
+    dst === 'signed_copy' ||
     dst === 'signed_copy_received'
   );
 }
