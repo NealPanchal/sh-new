@@ -81,7 +81,7 @@ export async function persistCustomerToServer(
       method: 'POST',
       credentials: 'same-origin',
       cache: 'no-store',
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(20000),
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
@@ -122,7 +122,7 @@ export async function persistQuotationToServer(
       method: 'POST',
       credentials: 'same-origin',
       cache: 'no-store',
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(20000),
       headers: getAuthHeaders(),
       body: JSON.stringify(quotation),
     });

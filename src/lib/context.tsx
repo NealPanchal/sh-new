@@ -338,12 +338,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('online', handleResume);
     window.addEventListener('app-reload-data', reloadAllData);
 
-    // Periodic refresh while app is actively viewed (every 8s) for instant App <-> Website sync
+    // Periodic refresh while app is actively viewed (every 30s) for App <-> Website sync without DB throttling
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') {
         reloadAllData();
       }
-    }, 8000);
+    }, 30000);
 
     return () => {
       document.removeEventListener('visibilitychange', handleResume);

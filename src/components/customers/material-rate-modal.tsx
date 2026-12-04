@@ -244,7 +244,7 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
         method: 'POST',
         credentials: 'same-origin',
         cache: 'no-store',
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(20000),
         headers,
         body: JSON.stringify(payloadToSave),
       });

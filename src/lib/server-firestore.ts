@@ -93,14 +93,27 @@ export function challanToFirestoreFields(challan: Record<string, any>): Record<s
   return fields;
 }
 
-const DEFAULT_FIRESTORE_TIMEOUT_MS = 3000;
+const DEFAULT_FIRESTORE_TIMEOUT_MS = 2500;
+let firestoreCooldownUntil = 0;
 
-function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = DEFAULT_FIRESTORE_TIMEOUT_MS) {
-  return fetch(url, {
+function isFirestoreInCooldown(): boolean {
+  return Date.now() < firestoreCooldownUntil;
+}
+
+async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = DEFAULT_FIRESTORE_TIMEOUT_MS): Promise<Response> {
+  if (isFirestoreInCooldown()) {
+    return new Response(null, { status: 429, statusText: 'Firestore cooldown active' });
+  }
+  const res = await fetch(url, {
     ...options,
     cache: 'no-store',
     signal: options.signal || AbortSignal.timeout(timeoutMs),
   });
+  if (res.status === 429) {
+    firestoreCooldownUntil = Date.now() + 60000;
+    console.warn('[Firestore REST] Quota/rate-limit (429) detected; skipping REST calls for 60s');
+  }
+  return res;
 }
 
 /**
@@ -204,12 +217,10 @@ export async function fetchAllChallansFromFirestore(): Promise<Challan[]> {
       let pageToken = '';
       for (let page = 0; page < 5; page++) {
         const url = `${BASE_FIRESTORE_URL}/challans?pageSize=500${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
-        const res = await fetch(url, {
+        const res = await fetchWithTimeout(url, {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' },
-          cache: 'no-store',
-          signal: AbortSignal.timeout(5000),
-        });
+        }, 3000);
         if (!res.ok) break;
         const data = await res.json();
         if (Array.isArray(data.documents)) {

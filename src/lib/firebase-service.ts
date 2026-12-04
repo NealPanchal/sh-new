@@ -110,7 +110,7 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
         method: 'POST',
         credentials: 'same-origin',
         cache: 'no-store',
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(20000),
         headers,
         body: JSON.stringify({ challan: data }),
       });
@@ -128,7 +128,7 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
     }
   }
 
-  // 2. Sync the authoritative challan (with unique resolved number) to Cloud Firestore (strict 2s timeout so Save never hangs)
+  // 2. Mirror the authoritative challan to Cloud Firestore non-blocking so WebChannel/quota limits never slow Save
   try {
     const docRef = doc(firestore, COLLECTIONS.CHALLANS, finalChallan.id);
     const cleanFinal = sanitizeForFirestore({
@@ -136,7 +136,7 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
       id: finalChallan.id,
       updated_at: finalChallan.updated_at || new Date().toISOString(),
     });
-    await withTimeout(setDoc(docRef, cleanFinal, { merge: true }), 2000, undefined);
+    withTimeout(setDoc(docRef, cleanFinal, { merge: true }), 1500, undefined).catch(() => {});
   } catch (err: any) {
     console.warn('Firebase saveChallan warning:', err?.message || err);
   }
@@ -334,6 +334,7 @@ export function subscribeToProfile(onUpdate: (profile: BusinessProfile) => void)
   if (typeof window !== 'undefined') {
     pollTimer = setInterval(async () => {
       try {
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
         const res = await fetch('/api/settings', { cache: 'no-store', credentials: 'same-origin' });
         if (res.ok) {
           const data = await res.json();
@@ -342,7 +343,7 @@ export function subscribeToProfile(onUpdate: (profile: BusinessProfile) => void)
           }
         }
       } catch {}
-    }, 10000);
+    }, 30000);
   }
 
   return () => {
@@ -512,11 +513,12 @@ export function subscribeToCustomers(onUpdate: (customers: Customer[]) => void):
   let pollInterval: any = null;
   if (typeof window !== 'undefined') {
     pollInterval = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       const serverCusts = await fetchCustomersFromServer().catch(() => []);
       if (serverCusts.length > 0) {
         onUpdate(serverCusts);
       }
-    }, 6000);
+    }, 25000);
   }
 
   return () => {
@@ -672,6 +674,7 @@ export function subscribeToChallans(
   let pollInterval: any = null;
   if (typeof window !== 'undefined') {
     pollInterval = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       try {
         const token = getClientAuthToken();
         const headers: Record<string, string> = {};
@@ -693,7 +696,7 @@ export function subscribeToChallans(
           }
         }
       } catch {}
-    }, 4000);
+    }, 20000);
   }
 
   return () => {

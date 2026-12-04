@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { cleanTallyParticulars } from '@/lib/utils';
-import { syncFromFirestoreIfCold } from '@/lib/server-storage';
+import { syncFromFirestoreIfCold, safeWriteDataFileAsync } from '@/lib/server-storage';
 import { deleteDocFromFirestoreRest } from '@/lib/server-firestore';
 import {
   computeCustomerLedger,
   computeAllPartiesLedgerSummary,
   addManualLedgerEntry,
+  getManualLedgerEntries,
   deleteManualLedgerEntry,
   deleteLedgerEntry,
   deleteLedgerEntryAsync,
@@ -15,6 +16,8 @@ import {
   recordAuditLog,
   ManualLedgerEntry,
 } from '@/lib/server-accounting';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -86,7 +89,10 @@ export async function GET(req: NextRequest) {
           },
           parties: filteredParties,
         };
-        return NextResponse.json({ success: true, allPartiesSummary: filteredSummary });
+        return NextResponse.json(
+          { success: true, allPartiesSummary: filteredSummary },
+          { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
+        );
       }
 
       // Check if specific customer belongs to this employee
@@ -109,7 +115,10 @@ export async function GET(req: NextRequest) {
     // Overall summary across all parties (Admin / Full access)
     if (summary === 'all' || customerId === 'all') {
       const summaryResult = computeAllPartiesLedgerSummary();
-      return NextResponse.json({ success: true, allPartiesSummary: summaryResult });
+      return NextResponse.json(
+        { success: true, allPartiesSummary: summaryResult },
+        { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
+      );
     }
 
     if (!customerId) {
@@ -125,7 +134,10 @@ export async function GET(req: NextRequest) {
       typeFilter,
     });
 
-    return NextResponse.json({ success: true, ledger: result });
+    return NextResponse.json(
+      { success: true, ledger: result },
+      { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
+    );
   } catch (err: any) {
     console.error('Error computing ledger:', err);
     return NextResponse.json({ success: false, error: err.message || 'Server error' }, { status: 500 });
@@ -186,6 +198,7 @@ export async function POST(req: NextRequest) {
     };
 
     addManualLedgerEntry(entry);
+    await safeWriteDataFileAsync('manual_ledger_entries.json', getManualLedgerEntries());
 
     // Auto-save site if provided
     if (site_name && site_name.trim() && customer_id) {
@@ -324,6 +337,7 @@ export async function PUT(req: NextRequest) {
         revision_history: revisions,
       };
       saveManualLedgerEntries(manualEntries);
+      await safeWriteDataFileAsync('manual_ledger_entries.json', manualEntries);
       updatedRecord = manualEntries[manualIdx];
     } else {
       // Create manual entry override so changes to debit/credit, amounts, and sites persist in ledger
@@ -361,6 +375,7 @@ export async function PUT(req: NextRequest) {
       };
       manualEntries.push(newEntry);
       saveManualLedgerEntries(manualEntries);
+      await safeWriteDataFileAsync('manual_ledger_entries.json', manualEntries);
       if (!updatedRecord) updatedRecord = newEntry;
     }
 
@@ -399,6 +414,7 @@ export async function PUT(req: NextRequest) {
           updated_at: now,
         };
         saveAllChallans(challans);
+        await safeWriteDataFileAsync('challans.json', challans);
         if (!updatedRecord) updatedRecord = challans[chIdx];
       }
     }
