@@ -1813,11 +1813,50 @@ export function getQuotations(): Quotation[] {
 }
 
 export function getCustomerQuotations(customerId: string): Quotation[] {
-  const cust = (state.customers || []).find((c) => c.id === customerId);
+  const cust = (state.customers || []).find(
+    (c) => c.id === customerId || c.name?.toLowerCase() === customerId?.toLowerCase()
+  );
   const cName = (cust?.name || cust?.business_name || '').trim().toLowerCase();
-  return (state.quotations || [])
-    .filter((q) => q.customer_id === customerId || (cName && q.customer_name && q.customer_name.trim().toLowerCase() === cName))
-    .sort((a, b) => new Date(b.created_at || b.quotation_date || 0).getTime() - new Date(a.created_at || a.quotation_date || 0).getTime());
+  const cidL = (customerId || '').trim().toLowerCase();
+  const matches = (state.quotations || []).filter((q) => {
+    const qCid = (q.customer_id || '').trim().toLowerCase();
+    const qName = (q.customer_name || '').trim().toLowerCase();
+    if (cidL && qCid === cidL) return true;
+    if (cust?.id && qCid === cust.id.toLowerCase()) return true;
+    if (cName && qName && (qName === cName || qName.includes(cName) || cName.includes(qName))) return true;
+    return false;
+  });
+
+  // Fallback to profile-saved quotation references if full quotations array is still syncing
+  if (cust && Array.isArray(cust.quotations) && cust.quotations.length > 0) {
+    const seen = new Set(matches.map((m) => m.id));
+    cust.quotations.forEach((pq) => {
+      if (pq.id && !seen.has(pq.id)) {
+        matches.push({
+          id: pq.id,
+          quotation_number: pq.quotation_number,
+          quotation_date: pq.quotation_date,
+          customer_id: cust.id,
+          customer_name: cust.business_name || cust.name || '',
+          customer_phone: cust.phone || '',
+          customer_address: cust.billing_address || '',
+          site_id: pq.site_id || null,
+          site_name: pq.site_name || null,
+          status: (pq.status as any) || 'draft',
+          items: [],
+          total_quantity: pq.total_quantity || 0,
+          subtotal_amount: pq.total_amount || 0,
+          total_amount: pq.total_amount || 0,
+          created_at: pq.updated_at || pq.quotation_date,
+          updated_at: pq.updated_at || pq.quotation_date,
+        } as Quotation);
+      }
+    });
+  }
+
+  return matches.sort(
+    (a, b) => new Date(b.created_at || b.quotation_date || 0).getTime() - new Date(a.created_at || a.quotation_date || 0).getTime()
+  );
 }
 
 export function syncQuotations(list: Quotation[]): void {
@@ -1969,7 +2008,10 @@ function autoSyncCustomerMaterialRates(
   persistCustomerToServer(state.customers[custIdx], true).catch(() => {});
 }
 
-export function createQuotation(data: Partial<Quotation>, items: Partial<QuotationItem>[]): Quotation {
+export function createQuotation(
+  data: Partial<Quotation> & { skipServerSync?: boolean },
+  items: Partial<QuotationItem>[]
+): Quotation {
   const now = new Date().toISOString();
   const qId = generateId();
   const qNumber = data.quotation_number || peekNextQuotationNumber(data.quotation_date || now);
@@ -2062,7 +2104,41 @@ export function createQuotation(data: Partial<Quotation>, items: Partial<Quotati
   };
 
   if (!state.quotations) state.quotations = [];
-  state.quotations.push(quotation);
+  state.quotations.unshift(quotation);
+
+  // Save quotation reference onto customer's profile immediately as well
+  if (quotation.customer_id || quotation.customer_name) {
+    const custIdx = state.customers.findIndex(
+      (c) =>
+        (quotation.customer_id && c.id === quotation.customer_id) ||
+        (quotation.customer_name &&
+          (c.name?.trim().toLowerCase() === quotation.customer_name.trim().toLowerCase() ||
+           c.business_name?.trim().toLowerCase() === quotation.customer_name.trim().toLowerCase()))
+    );
+    if (custIdx !== -1) {
+      const cust = state.customers[custIdx];
+      const existingProfileQuotes = Array.isArray(cust.quotations) ? [...cust.quotations] : [];
+      const summary = {
+        id: quotation.id,
+        quotation_number: quotation.quotation_number,
+        quotation_date: quotation.quotation_date,
+        site_id: quotation.site_id || null,
+        site_name: quotation.site_name || null,
+        total_amount: Number(quotation.total_amount) || 0,
+        total_quantity: Number(quotation.total_quantity) || 0,
+        status: quotation.status || 'draft',
+        updated_at: now,
+      };
+      const qPIdx = existingProfileQuotes.findIndex((pq) => pq.id === quotation.id);
+      if (qPIdx >= 0) existingProfileQuotes[qPIdx] = summary;
+      else existingProfileQuotes.unshift(summary);
+      state.customers[custIdx] = {
+        ...cust,
+        quotations: existingProfileQuotes,
+        updated_at: now,
+      };
+    }
+  }
   saveState(state);
 
   // Auto-sync quoted materials to customer's permanent agreed material_rates & save site
@@ -2101,13 +2177,19 @@ export function createQuotation(data: Partial<Quotation>, items: Partial<Quotati
     }
   }
 
-  // Dual sync quotation to server API (with auth)
-  serverPost('/api/quotations', quotation);
+  // Dual sync quotation to server API (unless caller handles awaited persistence directly)
+  if (!data.skipServerSync) {
+    serverPost('/api/quotations', quotation);
+  }
 
   return quotation;
 }
 
-export function updateQuotation(id: string, data: Partial<Quotation>, items?: Partial<QuotationItem>[]): Quotation | null {
+export function updateQuotation(
+  id: string,
+  data: Partial<Quotation> & { skipServerSync?: boolean },
+  items?: Partial<QuotationItem>[]
+): Quotation | null {
   if (!state.quotations) state.quotations = [];
   const idx = state.quotations.findIndex((q) => q.id === id);
   if (idx === -1) return null;
@@ -2247,7 +2329,44 @@ export function updateQuotation(id: string, data: Partial<Quotation>, items?: Pa
     }
   }
 
-  serverPost('/api/quotations', updatedQ);
+  // Update quotation summary on customer's profile as well
+  if (updatedQ.customer_id || updatedQ.customer_name) {
+    const cIdx = state.customers.findIndex(
+      (c) =>
+        (updatedQ.customer_id && c.id === updatedQ.customer_id) ||
+        (updatedQ.customer_name &&
+          (c.name?.trim().toLowerCase() === updatedQ.customer_name.trim().toLowerCase() ||
+           c.business_name?.trim().toLowerCase() === updatedQ.customer_name.trim().toLowerCase()))
+    );
+    if (cIdx !== -1) {
+      const cust = state.customers[cIdx];
+      const existingProfileQuotes = Array.isArray(cust.quotations) ? [...cust.quotations] : [];
+      const summary = {
+        id: updatedQ.id,
+        quotation_number: updatedQ.quotation_number,
+        quotation_date: updatedQ.quotation_date,
+        site_id: updatedQ.site_id || null,
+        site_name: updatedQ.site_name || null,
+        total_amount: Number(updatedQ.total_amount) || 0,
+        total_quantity: Number(updatedQ.total_quantity) || 0,
+        status: updatedQ.status || 'draft',
+        updated_at: updatedQ.updated_at || new Date().toISOString(),
+      };
+      const qPIdx = existingProfileQuotes.findIndex((pq) => pq.id === updatedQ.id);
+      if (qPIdx >= 0) existingProfileQuotes[qPIdx] = summary;
+      else existingProfileQuotes.unshift(summary);
+      state.customers[cIdx] = {
+        ...cust,
+        quotations: existingProfileQuotes,
+        updated_at: new Date().toISOString(),
+      };
+      saveState(state);
+    }
+  }
+
+  if (!data.skipServerSync) {
+    serverPost('/api/quotations', updatedQ);
+  }
 
   return state.quotations[idx];
 }
@@ -2255,7 +2374,17 @@ export function updateQuotation(id: string, data: Partial<Quotation>, items?: Pa
 export function deleteQuotation(id: string): boolean {
   if (!state.quotations) return false;
   const initialLen = state.quotations.length;
+  const target = state.quotations.find((q) => q.id === id);
   state.quotations = state.quotations.filter((q) => q.id !== id);
+  if (target?.customer_id) {
+    const cIdx = state.customers.findIndex((c) => c.id === target.customer_id);
+    if (cIdx !== -1 && Array.isArray(state.customers[cIdx].quotations)) {
+      state.customers[cIdx] = {
+        ...state.customers[cIdx],
+        quotations: state.customers[cIdx].quotations!.filter((pq) => pq.id !== id),
+      };
+    }
+  }
   saveState(state);
   return state.quotations.length < initialLen;
 }

@@ -34,8 +34,8 @@ interface AppContextType {
   getCustomerQuotations: (customerId: string) => Quotation[];
   getQuotation: (id: string) => Quotation | undefined;
   peekNextQuotationNumber: (targetDate?: Date | string) => string;
-  createQuotation: (data: Partial<Quotation>, items: Partial<QuotationItem>[]) => Quotation;
-  updateQuotation: (id: string, data: Partial<Quotation>, items?: Partial<QuotationItem>[]) => Quotation | null;
+  createQuotation: (data: Partial<Quotation> & { skipServerSync?: boolean }, items: Partial<QuotationItem>[]) => Quotation;
+  updateQuotation: (id: string, data: Partial<Quotation> & { skipServerSync?: boolean }, items?: Partial<QuotationItem>[]) => Quotation | null;
   deleteQuotation: (id: string) => boolean;
 
   // Products
@@ -573,20 +573,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [dataVersion, challans, getChallansFn]);
 
-  const createQuotationFn = useCallback((data: Partial<Quotation>, items: Partial<QuotationItem>[]) => {
+  const createQuotationFn = useCallback((data: Partial<Quotation> & { skipServerSync?: boolean }, items: Partial<QuotationItem>[]) => {
     const user = getCurrentUser();
+    const { skipServerSync, ...restData } = data;
     const q = store.createQuotation(
       {
-        ...data,
-        prepared_by: data.prepared_by || user?.name || user?.username || 'Staff',
-        created_by: data.created_by || user?.username || 'admin',
+        ...restData,
+        skipServerSync: true,
+        prepared_by: restData.prepared_by || user?.name || user?.username || 'Staff',
+        created_by: restData.created_by || user?.username || 'admin',
       },
       items
     );
     setQuotations([...store.getQuotations()]);
+    setCustomers([...store.getCustomers()]);
     setDataVersion((v) => v + 1);
 
-    if (typeof window !== 'undefined' && q) {
+    if (!skipServerSync && typeof window !== 'undefined' && q) {
       try {
         const { getClientAuthToken } = require('@/lib/auth');
         const token = getClientAuthToken();
@@ -606,12 +609,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return q;
   }, []);
 
-  const updateQuotationFn = useCallback((id: string, data: Partial<Quotation>, items?: Partial<QuotationItem>[]) => {
-    const q = store.updateQuotation(id, data, items);
+  const updateQuotationFn = useCallback((id: string, data: Partial<Quotation> & { skipServerSync?: boolean }, items?: Partial<QuotationItem>[]) => {
+    const { skipServerSync, ...restData } = data;
+    const q = store.updateQuotation(id, { ...restData, skipServerSync: true }, items);
     setQuotations([...store.getQuotations()]);
+    setCustomers([...store.getCustomers()]);
     setDataVersion((v) => v + 1);
 
-    if (typeof window !== 'undefined' && q) {
+    if (!skipServerSync && typeof window !== 'undefined' && q) {
       try {
         const { getClientAuthToken } = require('@/lib/auth');
         const token = getClientAuthToken();

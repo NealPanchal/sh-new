@@ -351,7 +351,7 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
   const parsedAdvance = parseFloat(advancePayment) || 0;
   const balanceDue = Math.max(0, Math.round((totalAmount - parsedAdvance) * 100) / 100);
 
-  const handleSave = (andShareWhatsApp = false, andDownloadPDF = false) => {
+  const handleSave = async (andShareWhatsApp = false, andDownloadPDF = false) => {
     const validItems = items.filter((it) => it.item_description.trim() && parseFloat(it.quantity) > 0);
     if (validItems.length === 0) {
       showToast('Please add at least one item with description and quantity', 'error');
@@ -402,11 +402,21 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
 
     let saved: Quotation | null = null;
     if (editQuotation) {
-      saved = updateQuotation(editQuotation.id, quotationData, quotationItems);
-      showToast(`Quotation ${quotationData.quotation_number} updated successfully!`, 'success');
+      saved = updateQuotation(editQuotation.id, { ...quotationData, skipServerSync: true }, quotationItems);
+      if (saved) {
+        const { persistQuotationToServer } = await import('@/lib/demo-store');
+        await persistQuotationToServer(saved).catch(() => {});
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event('app-reload-data'));
+      }
+      showToast(`Quotation ${quotationData.quotation_number} updated & saved to profile!`, 'success');
     } else {
-      saved = createQuotation(quotationData, quotationItems);
-      showToast(`Quotation ${saved.quotation_number} created successfully!`, 'success');
+      saved = createQuotation({ ...quotationData, skipServerSync: true }, quotationItems);
+      if (saved) {
+        const { persistQuotationToServer } = await import('@/lib/demo-store');
+        await persistQuotationToServer(saved).catch(() => {});
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event('app-reload-data'));
+      }
+      showToast(`Quotation ${saved.quotation_number} saved to Quotations & Profile!`, 'success');
     }
 
     if (saved && andShareWhatsApp) {

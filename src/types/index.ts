@@ -270,6 +270,17 @@ export interface Customer {
   is_credit_blocked?: boolean;
   credit_block_reason?: string;
   sites?: CustomerSite[];
+  quotations?: Array<{
+    id: string;
+    quotation_number: string;
+    quotation_date: string;
+    site_id?: string | null;
+    site_name?: string | null;
+    total_amount: number;
+    total_quantity: number;
+    status: string;
+    updated_at: string;
+  }>;
   tally_ledger_name?: string;
   created_at: string;
   updated_at: string;

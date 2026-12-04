@@ -76,10 +76,19 @@ export default function CustomerDetailPage() {
     () => getCustomerChallans(customerId),
     [getCustomerChallans, customerId, allChallans, dataVersion]
   );
-  const quotations = useMemo(
-    () => getCustomerQuotations(customerId),
-    [getCustomerQuotations, customerId, allQuotations, dataVersion]
-  );
+  const [fetchedProfileQuotations, setFetchedProfileQuotations] = useState<Quotation[]>([]);
+
+  const quotations = useMemo(() => {
+    const base = getCustomerQuotations(customerId);
+    const map = new Map<string, Quotation>();
+    base.forEach((q) => map.set(q.id, q));
+    fetchedProfileQuotations.forEach((q) => {
+      if (q?.id) map.set(q.id, q);
+    });
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.created_at || b.quotation_date || 0).getTime() - new Date(a.created_at || a.quotation_date || 0).getTime()
+    );
+  }, [getCustomerQuotations, customerId, allQuotations, dataVersion, fetchedProfileQuotations]);
 
   const displayedChallans = useMemo(() => {
     if (activeChallanSiteFilter === 'all') return challans;
@@ -95,19 +104,23 @@ export default function CustomerDetailPage() {
     if (!customerId) return;
     const fetchQuotations = async () => {
       try {
-        const res = await fetch(`/api/quotations?customerId=${encodeURIComponent(customerId)}&_t=${Date.now()}`, {
+        const token = typeof window !== 'undefined' ? localStorage.getItem('showhouse_admin_token') : null;
+        const cNameParam = customer?.name || customer?.business_name ? `&customerName=${encodeURIComponent(customer.name || customer.business_name || '')}` : '';
+        const res = await fetch(`/api/quotations?customerId=${encodeURIComponent(customerId)}${cNameParam}&_t=${Date.now()}`, {
           cache: 'no-store',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
         if (res.ok) {
           const data = await res.json();
           if (data?.success && Array.isArray(data.quotations)) {
             store.syncQuotations(data.quotations);
+            setFetchedProfileQuotations(data.quotations);
           }
         }
       } catch { }
     };
     fetchQuotations();
-  }, [customerId]);
+  }, [customerId, customer?.name, customer?.business_name, dataVersion]);
 
   const materialRates: CustomerMaterialRate[] = useMemo(() => {
     return deduplicateMaterialRates(customer?.material_rates, customer?.sites);

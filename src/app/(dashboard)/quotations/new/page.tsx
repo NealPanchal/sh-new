@@ -542,10 +542,17 @@ function CreateQuotationContent() {
         amount: it.amount,
       }));
 
-      const saved = createQuotation(quotationData, quotationItems);
+      const saved = createQuotation({ ...quotationData, skipServerSync: true }, quotationItems);
       const { persistQuotationToServer } = await import('@/lib/demo-store');
-      await persistQuotationToServer(saved).catch(() => {});
-      showToast(`Quotation ${saved.quotation_number} generated successfully!`, 'success');
+      const syncRes = await persistQuotationToServer(saved).catch(() => ({ success: false }));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('app-reload-data'));
+      }
+      if (!syncRes.success) {
+        showToast(`Quotation ${saved.quotation_number} saved locally; cloud sync retrying...`, 'info');
+      } else {
+        showToast(`Quotation ${saved.quotation_number} saved to Quotations & Customer Profile!`, 'success');
+      }
 
       if (action === 'whatsapp') {
         shareQuotationViaWhatsApp({

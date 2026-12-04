@@ -1027,6 +1027,15 @@ export function addGoodsReturn(goodsReturn: GoodsReturn): GoodsReturn {
   return goodsReturn;
 }
 
+export async function addGoodsReturnAsync(goodsReturn: GoodsReturn): Promise<GoodsReturn> {
+  const saved = addGoodsReturn(goodsReturn);
+  await Promise.all([
+    safeWriteDataFileAsync('goods_returns.json', getGoodsReturns()),
+    safeWriteDataFileAsync('manual_ledger_entries.json', getManualLedgerEntries()),
+  ]);
+  return saved;
+}
+
 export function deleteGoodsReturn(id: string): boolean {
   const returns = getGoodsReturns();
   const idx = returns.findIndex((r) => r.id === id);
@@ -2032,8 +2041,9 @@ export function computeCustomerLedger(
     }
   });
 
-  // Keep track of already included vouchers / challans so no double entry occurs
+  // Keep track of already included vouchers / challans / goods returns so no double entry occurs
   const addedChallanKeys = new Set<string>();
+  const addedReturnKeys = new Set<string>();
 
   // 1. Manual Ledger Entries (processed first so manual overrides & admin edits take precedence)
   manualEntries.forEach((mle) => {
@@ -2084,13 +2094,21 @@ export function computeCustomerLedger(
       ? mle.revision_history[mle.revision_history.length - 1]
       : null;
 
+    if (mle.voucher_type === 'goods_return' || (mle.id && mle.id.startsWith('vch_gr_'))) {
+      if (mle.voucher_no) addedReturnKeys.add(mle.voucher_no.trim().toLowerCase());
+      if (mle.id) addedReturnKeys.add(mle.id.replace(/^vch_gr_/, '').trim().toLowerCase());
+    }
+
     rawEntries.push({
       date: mle.date,
       particulars: formattedParticulars,
       reference: mle.voucher_no,
-      voucher_type: isDebit ? 'sales_gst' : 'receipt',
-      source_type: 'manual',
+      voucher_type: mle.voucher_type === 'goods_return' || (mle.id && mle.id.startsWith('vch_gr_')) ? 'goods_return' : (isDebit ? 'sales_gst' : 'receipt'),
+      source_type: mle.voucher_type === 'goods_return' || (mle.id && mle.id.startsWith('vch_gr_')) ? 'goods_return' : 'manual',
       manual_id: mle.id,
+      return_id: mle.id && mle.id.startsWith('vch_gr_') ? mle.id.replace(/^vch_gr_/, '') : undefined,
+      replacement_challan_id: (mle as any).replacement_challan_id,
+      replacement_challan_number: (mle as any).replacement_challan_number,
       payment_type: mle.payment_type || (isDebit ? 'Sales GST' : 'Receipt'),
       site_name: mle.site_name,
       debit: Number(mle.debit) || 0,
@@ -2324,6 +2342,15 @@ export function computeCustomerLedger(
     }
     if (options?.siteId && gr.site_id && gr.site_id !== options.siteId) return;
     if (options?.siteName && gr.site_name && gr.site_name.toLowerCase() !== options.siteName.toLowerCase()) return;
+
+    // Skip if already included via manual credit note vch_gr_* so we never double-count
+    const grIdL = (gr.id || '').trim().toLowerCase();
+    const grNumL = (gr.return_number || '').trim().toLowerCase();
+    if ((grIdL && addedReturnKeys.has(grIdL)) || (grNumL && addedReturnKeys.has(grNumL))) {
+      return;
+    }
+    if (grIdL) addedReturnKeys.add(grIdL);
+    if (grNumL) addedReturnKeys.add(grNumL);
 
     const amt = Number(gr.total_return_amount) || 0;
     if (amt > 0) {

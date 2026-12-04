@@ -593,6 +593,35 @@ function MasterPartyLedgerContent() {
 
       const deletedRefs = getDeletedLedgerRefs();
 
+      // Load live goods returns (server + local cache fallback) so Credit Notes reflect immediately
+      let liveGoodsReturns: any[] = [];
+      try {
+        const retPromise = fetch('/api/goods-returns', { headers, cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        const retData = await Promise.race([
+          retPromise,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
+        ]);
+        if (retData?.success && Array.isArray(retData.returns)) {
+          liveGoodsReturns = retData.returns;
+          if (typeof window !== 'undefined') {
+            try {
+              localStorage.setItem('showhouse_goods_returns_cache', JSON.stringify(liveGoodsReturns));
+            } catch {}
+          }
+        }
+      } catch {}
+      if (liveGoodsReturns.length === 0 && typeof window !== 'undefined') {
+        try {
+          const cachedRet = localStorage.getItem('showhouse_goods_returns_cache');
+          if (cachedRet) {
+            const parsedRet = JSON.parse(cachedRet);
+            if (Array.isArray(parsedRet)) liveGoodsReturns = parsedRet;
+          }
+        } catch {}
+      }
+
       // Overall Summary for Parties (merged live with client signed-copy/delivered challans & local entries)
       if (selectedCustomerId === 'all') {
         try {
@@ -703,6 +732,21 @@ function MasterPartyLedgerContent() {
               if (vNoL) included.add(vNoL);
               extraDebit += Number(lme.debit) || 0;
               extraCredit += Number(lme.credit) || 0;
+            });
+
+            liveGoodsReturns.forEach((gr: any) => {
+              if (gr.is_deleted || gr.is_cleared || gr.cleared_at) return;
+              if (!matchParty(gr.customer_id, gr.customer_name)) return;
+              const grIdL = (gr.id || '').trim().toLowerCase();
+              const grVchIdL = `vch_gr_${grIdL}`;
+              const grNumL = (gr.return_number || '').trim().toLowerCase();
+              if (deletedRefs.has(grIdL) || deletedRefs.has(grVchIdL) || (grNumL && deletedRefs.has(grNumL))) return;
+              if (included.has(grIdL) || included.has(grVchIdL) || (grNumL && included.has(grNumL))) return;
+              if (grIdL) included.add(grIdL);
+              if (grNumL) included.add(grNumL);
+              const grAmt = Number(gr.total_return_amount ?? gr.total_amount) || 0;
+              if (grAmt > 0) extraCredit += grAmt;
+              if (gr.site_name) siteSet.add(gr.site_name);
             });
 
             const total_debit = Math.round(((Number(p.total_debit) || 0) + extraDebit) * 100) / 100;
@@ -995,6 +1039,57 @@ function MasterPartyLedgerContent() {
           created_at: c.created_at || c.challan_date,
         });
       });
+
+      // Merge live Goods Returns not yet in baseLedger.entries so credit notes reflect immediately
+      if (!isCustomerClearedZero && Array.isArray(liveGoodsReturns) && liveGoodsReturns.length > 0) {
+        liveGoodsReturns.forEach((gr: any) => {
+          if (!gr || gr.is_deleted || gr.is_cleared || gr.cleared_at) return;
+          const grIdL = String(gr.id || '').trim().toLowerCase();
+          const grVchIdL = `vch_gr_${grIdL}`;
+          const grNumL = String(gr.return_number || '').trim().toLowerCase();
+          if (deletedRefs.has(grIdL) || deletedRefs.has(grVchIdL) || (grNumL && deletedRefs.has(grNumL))) return;
+
+          const gCustId = String(gr.customer_id || '').trim().toLowerCase();
+          const gCustName = String(gr.customer_name || '').trim().toLowerCase();
+          const matchesParty =
+            (targetId && (gCustId === targetId || gCustName === targetId)) ||
+            (targetName && (gCustName === targetName || gCustId === targetName || gCustName.includes(targetName) || targetName.includes(gCustName)));
+          if (!matchesParty) return;
+
+          if (siteFilter && siteFilter !== 'all' && gr.site_name && gr.site_name.toLowerCase() !== siteFilter.toLowerCase()) {
+            return;
+          }
+
+          const alreadyPresent = mergedEntries.some(
+            (e: any) =>
+              (e.return_id && String(e.return_id).trim().toLowerCase() === grIdL) ||
+              (e.id && (String(e.id).toLowerCase() === grVchIdL || String(e.id).toLowerCase() === grIdL)) ||
+              (grNumL && e.reference && String(e.reference).trim().toLowerCase() === grNumL)
+          );
+          if (alreadyPresent) return;
+
+          const amt = Number(gr.total_return_amount ?? gr.total_amount) || 0;
+          if (amt <= 0) return;
+
+          mergedEntries.push({
+            id: `vch_gr_${gr.id}`,
+            date: toInputDateFormat(gr.return_date || gr.created_at),
+            particulars: `By Goods Return [${gr.challan_number || 'Challan'}]`,
+            reference: gr.return_number || 'RET',
+            voucher_type: 'goods_return',
+            source_type: 'goods_return',
+            payment_type: 'Goods Return',
+            site_name: gr.site_name || undefined,
+            debit: 0,
+            credit: amt,
+            running_balance: 0,
+            challan_id: gr.challan_id || undefined,
+            return_id: gr.id,
+            is_paid: true,
+            reason: gr.reason || undefined,
+          });
+        });
+      }
 
       // Merge unsynced Advance Payments from client Challans & Quotations so they appear immediately in green Credit
       const hasAdvanceForRef = (refNo?: string | null, chId?: string | null) => {

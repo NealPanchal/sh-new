@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import {
   getGoodsReturns,
-  addGoodsReturn,
+  addGoodsReturnAsync,
   getAllChallans,
   recordAuditLog,
 } from '@/lib/server-accounting';
+import { syncFromFirestoreIfCold, safeWriteDataFileAsync } from '@/lib/server-storage';
 import { GoodsReturn, GoodsReturnItem } from '@/types';
 
 export async function GET(req: NextRequest) {
@@ -66,9 +67,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'At least one item must be returned' }, { status: 400 });
     }
 
+    // Hydrate cold serverless caches first so challans and previous returns are never missed
+    await Promise.all([
+      syncFromFirestoreIfCold('challans.json', []),
+      syncFromFirestoreIfCold('goods_returns.json', []),
+      syncFromFirestoreIfCold('manual_ledger_entries.json', []),
+    ]).catch(() => {});
+
     // Fetch original challan to verify delivered quantities and rates
     const challans = getAllChallans();
-    const originalChallan = challans.find((c) => c.id === challan_id);
+    const originalChallan = challans.find(
+      (c) =>
+        c.id === challan_id ||
+        (challan_number && c.challan_number && c.challan_number.trim().toLowerCase() === String(challan_number).trim().toLowerCase())
+    );
     if (!originalChallan) {
       return NextResponse.json({ success: false, error: 'Original challan not found in database' }, { status: 404 });
     }
@@ -156,12 +168,12 @@ export async function POST(req: NextRequest) {
       items: validatedItems,
     };
 
-    addGoodsReturn(newReturn);
+    await addGoodsReturnAsync(newReturn);
 
     // Update original challan with return tracking
     try {
       const { saveAllChallans } = await import('@/lib/server-accounting');
-      const challanIdx = challans.findIndex((c) => c.id === challan_id);
+      const challanIdx = challans.findIndex((c) => c.id === originalChallan.id);
       if (challanIdx >= 0) {
         const orig = challans[challanIdx];
         const prevRetAmt = Number((orig as any).returned_amount) || 0;
@@ -174,6 +186,7 @@ export async function POST(req: NextRequest) {
         (orig as any).last_return_date = newReturn.return_date;
         challans[challanIdx] = orig;
         saveAllChallans(challans);
+        await safeWriteDataFileAsync('challans.json', challans);
       }
     } catch (e) {
       console.error('Error updating challan with return tracking:', e);
@@ -296,6 +309,7 @@ export async function POST(req: NextRequest) {
 
           allChallans.unshift(replacementChallan);
           saveAllChallans(allChallans);
+          await safeWriteDataFileAsync('challans.json', allChallans);
 
           // Update matching credit note manual entry with new replacement challan details
           try {
@@ -306,6 +320,7 @@ export async function POST(req: NextRequest) {
               (manualEntries[mIdx] as any).replacement_challan_id = replacementChallan.id;
               (manualEntries[mIdx] as any).replacement_challan_number = replacementChallan.challan_number;
               saveManualLedgerEntries(manualEntries);
+              await safeWriteDataFileAsync('manual_ledger_entries.json', manualEntries);
             }
           } catch {}
 

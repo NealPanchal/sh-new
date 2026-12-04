@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { getAllQuotations, saveQuotationsAsync, getAllCustomers } from '@/lib/server-accounting';
 import { syncFromFirestoreIfCold, invalidateDataCache } from '@/lib/server-storage';
-import { deleteDocFromFirestoreRest } from '@/lib/server-firestore';
+import { saveDocToFirestoreRest, deleteDocFromFirestoreRest } from '@/lib/server-firestore';
 import { Quotation } from '@/types';
 import { deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
 
@@ -10,11 +10,14 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   const session = getAuthenticatedSession(req);
-  invalidateDataCache('quotations.json');
+  const { searchParams } = new URL(req.url);
+  if (searchParams.get('fresh') === 'true') {
+    invalidateDataCache('quotations.json');
+  }
   await syncFromFirestoreIfCold<Quotation[]>('quotations.json', []);
 
-  const { searchParams } = new URL(req.url);
   const customerId = searchParams.get('customerId');
+  const customerName = (searchParams.get('customerName') || '').toLowerCase().trim();
   const siteId = searchParams.get('siteId');
   const search = (searchParams.get('search') || '').toLowerCase().trim();
 
@@ -62,8 +65,17 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  if (customerId) {
-    list = list.filter((q) => q.customer_id === customerId);
+  if (customerId || customerName) {
+    const cidL = (customerId || '').trim().toLowerCase();
+    list = list.filter((q) => {
+      const qCid = (q.customer_id || '').trim().toLowerCase();
+      const qName = (q.customer_name || '').trim().toLowerCase();
+      if (cidL && qCid === cidL) return true;
+      if (customerName && qName && (qName === customerName || qName.includes(customerName) || customerName.includes(qName))) {
+        return true;
+      }
+      return false;
+    });
   }
 
   if (siteId && siteId !== 'all') {
@@ -96,6 +108,12 @@ export async function POST(req: NextRequest) {
   const operatorUsername = session?.username || 'admin';
 
   try {
+    // Hydrate quotations and customers BEFORE reading so cold containers never overwrite recent records
+    await Promise.all([
+      syncFromFirestoreIfCold<Quotation[]>('quotations.json', []),
+      syncFromFirestoreIfCold('customers.json', []),
+    ]).catch(() => {});
+
     const body = await req.json();
     const incoming: Quotation | Quotation[] = body.quotation || body.quotations || body;
 
@@ -130,19 +148,61 @@ export async function POST(req: NextRequest) {
     await saveQuotationsAsync(current);
     invalidateDataCache('quotations.json');
 
-    // Auto-sync quoted items into customer's material_rates
+    // Sync individual quotation doc to Firestore non-blockingly
+    const savedQuoteList: Quotation[] = Array.isArray(incoming) ? incoming : [incoming];
+    savedQuoteList.forEach((sq) => {
+      if (sq?.id) saveDocToFirestoreRest('quotations', sq.id, sq).catch(() => {});
+    });
+
+    // Auto-sync quoted items AND quotation reference onto customer's profile
     try {
-      const qList: Quotation[] = Array.isArray(incoming) ? incoming : [incoming];
+      const qList: Quotation[] = savedQuoteList;
       const { getAllCustomers, saveCustomersAsync } = await import('@/lib/server-accounting');
       const allCusts = getAllCustomers();
       let custsChanged = false;
 
       qList.forEach((q) => {
-        if (!q.customer_id || !Array.isArray(q.items) || q.items.length === 0) return;
-        const cIdx = allCusts.findIndex((c) => c.id === q.customer_id);
+        const cIdx = allCusts.findIndex(
+          (c) =>
+            (q.customer_id && c.id === q.customer_id) ||
+            (q.customer_name &&
+              (c.name?.trim().toLowerCase() === q.customer_name.trim().toLowerCase() ||
+               c.business_name?.trim().toLowerCase() === q.customer_name.trim().toLowerCase()))
+        );
         if (cIdx === -1) return;
 
         const cust = allCusts[cIdx];
+        // Save quotation reference onto customer profile
+        const existingProfileQuotes = Array.isArray(cust.quotations) ? [...cust.quotations] : [];
+        const profileQuoteSummary = {
+          id: q.id,
+          quotation_number: q.quotation_number,
+          quotation_date: q.quotation_date,
+          site_id: q.site_id || null,
+          site_name: q.site_name || null,
+          total_amount: Number(q.total_amount) || 0,
+          total_quantity: Number(q.total_quantity) || 0,
+          status: q.status || 'draft',
+          updated_at: q.updated_at || new Date().toISOString(),
+        };
+        const qProfileIdx = existingProfileQuotes.findIndex(
+          (pq) => pq.id === q.id || pq.quotation_number === q.quotation_number
+        );
+        if (qProfileIdx >= 0) {
+          existingProfileQuotes[qProfileIdx] = profileQuoteSummary;
+        } else {
+          existingProfileQuotes.unshift(profileQuoteSummary);
+        }
+
+        if (!Array.isArray(q.items) || q.items.length === 0) {
+          allCusts[cIdx] = {
+            ...cust,
+            quotations: existingProfileQuotes,
+            updated_at: new Date().toISOString(),
+          };
+          custsChanged = true;
+          return;
+        }
         const existingRates = Array.isArray(cust.material_rates) ? [...cust.material_rates] : [];
         const rateMap = new Map<string, any>();
         const getRateKey = (mr: any) => {
@@ -244,6 +304,7 @@ export async function POST(req: NextRequest) {
 
         allCusts[cIdx] = {
           ...cust,
+          quotations: existingProfileQuotes,
           material_rates: deduplicateMaterialRates(Array.from(rateMap.values()), cust.sites),
           updated_at: new Date().toISOString(),
         };
@@ -287,12 +348,35 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ success: false, error: 'Quotation ID required' }, { status: 400 });
   }
 
+  await Promise.all([
+    syncFromFirestoreIfCold<Quotation[]>('quotations.json', []),
+    syncFromFirestoreIfCold('customers.json', []),
+  ]).catch(() => {});
+
   const current = getAllQuotations();
+  const targetQuote = current.find((q) => q.id === id);
   const filtered = current.filter((q) => q.id !== id);
 
   await saveQuotationsAsync(filtered);
   invalidateDataCache('quotations.json');
   deleteDocFromFirestoreRest('quotations', id).catch(() => {});
+
+  if (targetQuote?.customer_id) {
+    try {
+      const { getAllCustomers, saveCustomersAsync } = await import('@/lib/server-accounting');
+      const allCusts = getAllCustomers();
+      const cIdx = allCusts.findIndex((c) => c.id === targetQuote.customer_id);
+      if (cIdx !== -1 && Array.isArray(allCusts[cIdx].quotations)) {
+        allCusts[cIdx] = {
+          ...allCusts[cIdx],
+          quotations: allCusts[cIdx].quotations!.filter((pq) => pq.id !== id),
+          updated_at: new Date().toISOString(),
+        };
+        await saveCustomersAsync(allCusts);
+        invalidateDataCache('customers.json');
+      }
+    } catch {}
+  }
 
   return NextResponse.json({ success: true, remaining: filtered.length });
 }

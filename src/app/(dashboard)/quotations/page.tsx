@@ -25,13 +25,17 @@ import { QuotationViewModal } from '@/components/quotations/quotation-view-modal
 import { QuotationModal } from '@/components/quotations/quotation-modal';
 
 export default function QuotationsPage() {
-  const { quotations, deleteQuotation, profile, showToast, customers } = useApp();
+  const { quotations, deleteQuotation, profile, showToast, customers, reloadAllData } = useApp();
   const [search, setSearch] = useState('');
   const [viewingQuotation, setViewingQuotation] = useState<Quotation | null>(null);
   const [editingQuotation, setEditingQuotation] = useState<Quotation | null>(null);
   const [showQuotationModal, setShowQuotationModal] = useState(false);
   const currentUser = useMemo(() => getCurrentUser(), []);
   const isEmp = currentUser?.role === 'employee';
+
+  React.useEffect(() => {
+    reloadAllData().catch(() => {});
+  }, [reloadAllData]);
 
   const handleEdit = (q: Quotation) => {
     setViewingQuotation(null);

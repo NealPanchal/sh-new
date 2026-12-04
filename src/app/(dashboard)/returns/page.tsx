@@ -73,7 +73,13 @@ export default function GoodsReturnsPage() {
 
       if (resReturns.ok) {
         const data = await resReturns.json();
-        setReturns(data.returns || []);
+        const retList = data.returns || [];
+        setReturns(retList);
+        if (typeof window !== 'undefined' && Array.isArray(retList)) {
+          try {
+            localStorage.setItem('showhouse_goods_returns_cache', JSON.stringify(retList));
+          } catch {}
+        }
       }
       if (resChallans.ok) {
         const data = await resChallans.json();
@@ -174,16 +180,17 @@ export default function GoodsReturnsPage() {
       return;
     }
 
-    const itemsToReturn = Object.entries(selectedItems)
-      .filter(([_, it]) => it.selected && it.return_quantity > 0)
-      .map(([origId, it]) => ({
-        original_item_id: origId,
-        description: it.description,
-        delivered_quantity: it.delivered_quantity,
-        return_quantity: Number(it.return_quantity),
-        rate: it.rate,
-        unit: it.unit,
-      }));
+      const itemsToReturn = Object.entries(selectedItems)
+        .filter(([_, it]) => it.selected && it.return_quantity > 0)
+        .map(([origId, it]) => ({
+          original_item_id: origId,
+          item_description: it.description,
+          description: it.description,
+          delivered_quantity: it.delivered_quantity,
+          return_quantity: Number(it.return_quantity),
+          rate: it.rate,
+          unit: it.unit,
+        }));
 
     if (itemsToReturn.length === 0) {
       setSubmitError('Please select at least one item to return with a quantity greater than zero');
@@ -232,16 +239,37 @@ export default function GoodsReturnsPage() {
         return;
       }
 
+      // Persist goods return into local cache so Party Ledger & Overview show it immediately
+      if (data.returnRecord && typeof window !== 'undefined') {
+        try {
+          const raw = localStorage.getItem('showhouse_goods_returns_cache');
+          const cached = raw ? JSON.parse(raw) : [];
+          const next = Array.isArray(cached)
+            ? [data.returnRecord, ...cached.filter((r: any) => r.id !== data.returnRecord.id)]
+            : [data.returnRecord];
+          localStorage.setItem('showhouse_goods_returns_cache', JSON.stringify(next));
+        } catch {}
+      }
+      if (data.replacementChallan && typeof window !== 'undefined') {
+        try {
+          const { syncFromFirebase } = await import('@/lib/demo-store');
+          syncFromFirebase([data.replacementChallan], false);
+        } catch {}
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('app-reload-data'));
+      }
+
       setIsModalOpen(false);
       setSelectedChallanId('');
       setReturnRemarks('');
       await fetchInitialData();
 
       if (data.replacementChallan?.id) {
-        showToast(`✓ Goods return recorded! Replacement challan ${data.replacementChallan.challan_number} created automatically.`, 'success');
+        showToast(`✓ Goods return recorded! Replacement challan ${data.replacementChallan.challan_number} created and synced to Party Ledger.`, 'success');
         router.push(`/challans/${data.replacementChallan.id}`);
       } else {
-        showToast('✓ Goods return recorded and credited to party ledger in RED!', 'success');
+        showToast('✓ Goods return recorded and credited to party ledger!', 'success');
       }
     } catch (err: any) {
       setSubmitError(err.message || 'Network error recording goods return');
@@ -268,11 +296,11 @@ export default function GoodsReturnsPage() {
 
   // Overall Stats
   const totalReturnValue = useMemo(() => {
-    return returns.reduce((acc, r) => acc + (Number(r.total_amount) || 0), 0);
+    return returns.reduce((acc, r) => acc + (Number(r.total_return_amount ?? r.total_amount) || 0), 0);
   }, [returns]);
 
   const totalReturnQty = useMemo(() => {
-    return returns.reduce((acc, r) => acc + (Number(r.total_quantity) || 0), 0);
+    return returns.reduce((acc, r) => acc + (Number(r.total_return_quantity ?? r.total_quantity) || 0), 0);
   }, [returns]);
 
   const uniqueCustomers = useMemo(() => {
