@@ -15,6 +15,7 @@ import {
   ArrowDownLeft,
   Filter,
   User,
+  UserPlus,
   CheckCircle2,
   AlertCircle,
   Plus,
@@ -161,6 +162,61 @@ interface LocalManualEntry {
 }
 
 const LOCAL_MANUAL_ENTRIES_KEY = 'showhouse_manual_ledger_entries';
+const LOCAL_DELETED_LEDGER_REFS_KEY = 'showhouse_deleted_ledger_refs';
+
+function getDeletedLedgerRefs(): Set<string> {
+  const refs = new Set<string>();
+  if (typeof window === 'undefined') return refs;
+  try {
+    const rawDelLedger = localStorage.getItem(LOCAL_DELETED_LEDGER_REFS_KEY);
+    if (rawDelLedger) {
+      const parsed = JSON.parse(rawDelLedger);
+      if (Array.isArray(parsed)) parsed.forEach((v) => v && refs.add(String(v).trim().toLowerCase()));
+    }
+    const rawDelChallans = localStorage.getItem('showhouse_deleted_challans');
+    if (rawDelChallans) {
+      const parsedCh = JSON.parse(rawDelChallans);
+      if (Array.isArray(parsedCh)) parsedCh.forEach((v) => v && refs.add(String(v).trim().toLowerCase()));
+    }
+  } catch {}
+  return refs;
+}
+
+function recordDeletedLedgerRef(...identifiers: Array<string | undefined | null>) {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(LOCAL_DELETED_LEDGER_REFS_KEY);
+    const arr: string[] = raw ? JSON.parse(raw) : [];
+    const set = new Set(Array.isArray(arr) ? arr.map((v) => String(v).trim().toLowerCase()) : []);
+    identifiers.forEach((id) => {
+      const clean = (id || '').trim().toLowerCase();
+      if (clean) {
+        set.add(clean);
+        if (clean.startsWith('entry_ch_')) set.add(clean.replace(/^entry_ch_/, ''));
+      }
+    });
+    localStorage.setItem(LOCAL_DELETED_LEDGER_REFS_KEY, JSON.stringify(Array.from(set)));
+  } catch {}
+}
+
+function isChallanLedgerEligible(c: any): boolean {
+  if (!c || c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') {
+    return false;
+  }
+  const st = String(c.status || '').toLowerCase();
+  const dst = String(c.delivery_status || '').toLowerCase();
+  return Boolean(
+    c.is_approved ||
+    c.is_delivered ||
+    c.signed_copy_received ||
+    st === 'approved' ||
+    st === 'delivered' ||
+    st === 'partially_delivered' ||
+    dst === 'approved' ||
+    dst === 'delivered' ||
+    dst === 'signed_copy_received'
+  );
+}
 
 function getLocalManualEntries(): LocalManualEntry[] {
   if (typeof window === 'undefined') return [];
@@ -238,7 +294,7 @@ function MasterPartyLedgerContent() {
   const searchParams = useSearchParams();
   const paramParty = searchParams.get('party') || searchParams.get('customerId') || searchParams.get('customer');
 
-  const { customers: contextCustomers, challans: contextChallans, quotations: contextQuotations, deleteChallan, updateChallan, updateCustomer } = useApp();
+  const { customers: contextCustomers, challans: contextChallans, quotations: contextQuotations, dataVersion, deleteChallan, updateChallan, createCustomer, updateCustomer } = useApp();
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [activeTab, setActiveTab] = useState<'ledger' | 'sites' | 'credit' | 'tally'>('ledger');
 
@@ -365,6 +421,22 @@ function MasterPartyLedgerContent() {
   const [entrySiteName, setEntrySiteName] = useState('');
   const [selectedChallanForEntry, setSelectedChallanForEntry] = useState('');
   const [entryDebitOrCredit, setEntryDebitOrCredit] = useState<'debit' | 'credit'>('debit');
+
+  // Create Ledger Modal state (search existing customer or create new customer & ledger entry)
+  const [showCreateLedgerModal, setShowCreateLedgerModal] = useState(false);
+  const [createLedgerSearch, setCreateLedgerSearch] = useState('');
+  const [createLedgerCustName, setCreateLedgerCustName] = useState('');
+  const [createLedgerPhone, setCreateLedgerPhone] = useState('');
+  const [createLedgerSite, setCreateLedgerSite] = useState('');
+  const [createLedgerOpeningBal, setCreateLedgerOpeningBal] = useState('');
+  const [createLedgerAddTx, setCreateLedgerAddTx] = useState(true);
+  const [createLedgerEffect, setCreateLedgerEffect] = useState<'debit' | 'credit'>('debit');
+  const [createLedgerType, setCreateLedgerType] = useState<'Party Challan' | 'Cash' | 'UPI' | 'Bank Transfer' | 'Cheque' | 'Journal'>('Party Challan');
+  const [createLedgerDate, setCreateLedgerDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [createLedgerVoucher, setCreateLedgerVoucher] = useState('');
+  const [createLedgerAmount, setCreateLedgerAmount] = useState('');
+  const [createLedgerParticulars, setCreateLedgerParticulars] = useState('To Opening / Direct Ledger Entry');
+  const [isCreatingLedger, setIsCreatingLedger] = useState(false);
 
   const [showUnverifyModal, setShowUnverifyModal] = useState(false);
   const [unverifyTargetSite, setUnverifyTargetSite] = useState<CustomerSite | null>(null);
@@ -519,53 +591,175 @@ function MasterPartyLedgerContent() {
       const token = getClientAuthToken();
       const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
-      // Overall Summary for Parties
+      const deletedRefs = getDeletedLedgerRefs();
+
+      // Overall Summary for Parties (merged live with client signed-copy/delivered challans & local entries)
       if (selectedCustomerId === 'all') {
         try {
-          const res = await fetch('/api/ledger?summary=all', { headers });
-          if (res.ok) {
-            const d = await res.json();
-            if (d.success && d.allPartiesSummary) {
-              let summ = d.allPartiesSummary;
-              if (currentUser?.role === 'employee') {
-                const uName = (currentUser.name || '').toLowerCase().trim();
-                const uUser = (currentUser.username || '').toLowerCase().trim();
-                const uId = (currentUser.id || '').toLowerCase().trim();
-                const myCusts = (customersRef.current || []).filter((c) => {
-                  const cr = (c.created_by || '').toLowerCase().trim();
-                  const crN = (c.creator_name || '').toLowerCase().trim();
-                  const uid = (c.user_id || '').toLowerCase().trim();
-                  return (
-                    (uUser && (cr === uUser || uid === uUser)) ||
-                    (uName && (cr.includes(uName) || crN.includes(uName) || uid.includes(uName))) ||
-                    (uId && uid === uId)
-                  );
-                });
-                const myCustIds = new Set(myCusts.map((c) => c.id));
-                const myCustNames = new Set(myCusts.map((c) => (c.name || c.business_name || '').toLowerCase().trim()));
-                const filteredParties = (summ.parties || []).filter((p: any) =>
-                  myCustIds.has(p.id) ||
-                  (p.name && myCustNames.has(p.name.toLowerCase().trim())) ||
-                  (p.business_name && myCustNames.has(p.business_name.toLowerCase().trim()))
-                );
-                const fDebit = filteredParties.reduce((sum: number, p: any) => sum + (Number(p.total_debit) || 0), 0);
-                const fCredit = filteredParties.reduce((sum: number, p: any) => sum + (Number(p.total_credit) || 0), 0);
-                summ = {
-                  summary: {
-                    totalParties: filteredParties.length,
-                    totalDebit: fDebit,
-                    totalCredit: fCredit,
-                    totalOutstanding: fDebit - fCredit,
-                    totalReceivable: filteredParties.reduce((sum: number, p: any) => sum + Math.max(0, Number(p.closing_balance) || 0), 0),
-                    totalPayable: filteredParties.reduce((sum: number, p: any) => sum + Math.abs(Math.min(0, Number(p.closing_balance) || 0)), 0),
-                  },
-                  parties: filteredParties,
-                };
+          let summ: any = null;
+          try {
+            const res = await fetch('/api/ledger?summary=all', { headers, cache: 'no-store' });
+            if (res.ok) {
+              const d = await res.json();
+              if (d.success && d.allPartiesSummary) {
+                summ = d.allPartiesSummary;
               }
-              setAllPartiesData(summ);
             }
+          } catch (apiErr) {
+            console.warn('All parties summary API fallback to live client data:', apiErr);
           }
-          
+
+          const baseParties: any[] = Array.isArray(summ?.parties) ? [...summ.parties] : [];
+          const allLocalCusts = [...(customersRef.current || []), ...(contextCustomersRef.current || [])];
+          const localManuals = getLocalManualEntries();
+          const liveChallans = (contextChallansRef.current || []).filter(
+            (c: any) =>
+              isChallanLedgerEligible(c) &&
+              !deletedRefs.has(String(c.id || '').trim().toLowerCase()) &&
+              !deletedRefs.has(String(c.challan_number || '').trim().toLowerCase())
+          );
+
+          // Ensure every registered customer exists in baseParties even if API timed out
+          const seenPartyKeys = new Set<string>();
+          baseParties.forEach((p) => {
+            if (p.id) seenPartyKeys.add(p.id.toLowerCase());
+            if (p.name) seenPartyKeys.add(p.name.trim().toLowerCase());
+            if (p.business_name) seenPartyKeys.add(p.business_name.trim().toLowerCase());
+          });
+
+          allLocalCusts.forEach((c) => {
+            const cId = (c.id || '').trim().toLowerCase();
+            const cName = (c.name || '').trim().toLowerCase();
+            const cBiz = (c.business_name || '').trim().toLowerCase();
+            if ((cId && seenPartyKeys.has(cId)) || (cName && seenPartyKeys.has(cName)) || (cBiz && seenPartyKeys.has(cBiz))) {
+              return;
+            }
+            const op = Math.round((Number(c.opening_balance) || 0) * 100) / 100;
+            baseParties.push({
+              id: c.id,
+              name: c.name || c.business_name || 'Party',
+              business_name: c.business_name || c.name || 'Party',
+              contact_person: c.contact_person || '',
+              phone: c.phone || '',
+              is_architect: Boolean(c.is_architect || c.customer_type === 'architect'),
+              credit_status: c.credit_status || 'credit',
+              sites_count: Array.isArray(c.sites) ? c.sites.length : 0,
+              sites: Array.isArray(c.sites) ? c.sites.map((s) => s.site_name).filter(Boolean) : [],
+              opening_balance: op,
+              total_debit: 0,
+              total_credit: 0,
+              closing_balance: op,
+              included_refs: [],
+            });
+            if (cId) seenPartyKeys.add(cId);
+            if (cName) seenPartyKeys.add(cName);
+          });
+
+          // Merge live client signed-copy/delivered challans & local manual entries not yet in server party summary
+          const enrichedParties = baseParties.map((p) => {
+            const pId = (p.id || '').trim().toLowerCase();
+            const pName = (p.name || '').trim().toLowerCase();
+            const pBiz = (p.business_name || '').trim().toLowerCase();
+            const included = new Set<string>(
+              Array.isArray(p.included_refs) ? p.included_refs.map((r: any) => String(r).trim().toLowerCase()) : []
+            );
+
+            const matchParty = (rId?: string | null, rName?: string | null) => {
+              const idL = (rId || '').trim().toLowerCase();
+              const nameL = (rName || '').trim().toLowerCase();
+              if (pId && idL && pId === idL) return true;
+              if (pName && (nameL === pName || idL === pName || (nameL && (nameL.includes(pName) || pName.includes(nameL))))) return true;
+              if (pBiz && (nameL === pBiz || idL === pBiz || (nameL && (nameL.includes(pBiz) || pBiz.includes(nameL))))) return true;
+              return false;
+            };
+
+            let extraDebit = 0;
+            let extraCredit = 0;
+            const siteSet = new Set<string>(Array.isArray(p.sites) ? p.sites : []);
+
+            liveChallans.forEach((c: any) => {
+              if (!matchParty(c.customer_id, c.customer_name)) return;
+              const chIdL = (c.id || '').trim().toLowerCase();
+              const chNumL = (c.challan_number || c.reference_number || '').trim().toLowerCase();
+              if ((chIdL && included.has(chIdL)) || (chNumL && included.has(chNumL))) return;
+              if (chIdL) included.add(chIdL);
+              if (chNumL) included.add(chNumL);
+
+              const amt = Number(c.total_amount) || 0;
+              const adv = Number(c.advance_payment) || 0;
+              if (amt > 0) extraDebit += amt;
+              if (adv > 0) extraCredit += adv;
+              if (c.site_name) siteSet.add(c.site_name);
+            });
+
+            localManuals.forEach((lme: any) => {
+              if (!matchParty(lme.customer_id, lme.customer_name)) return;
+              const mIdL = (lme.id || '').trim().toLowerCase();
+              const vNoL = (lme.voucher_no || '').trim().toLowerCase();
+              const lChL = (lme.challan_id || '').trim().toLowerCase();
+              if (deletedRefs.has(mIdL) || (vNoL && deletedRefs.has(vNoL)) || (lChL && deletedRefs.has(lChL))) return;
+              if ((mIdL && included.has(mIdL)) || (vNoL && included.has(vNoL)) || (lChL && included.has(lChL))) return;
+              if (mIdL) included.add(mIdL);
+              if (vNoL) included.add(vNoL);
+              extraDebit += Number(lme.debit) || 0;
+              extraCredit += Number(lme.credit) || 0;
+            });
+
+            const total_debit = Math.round(((Number(p.total_debit) || 0) + extraDebit) * 100) / 100;
+            const total_credit = Math.round(((Number(p.total_credit) || 0) + extraCredit) * 100) / 100;
+            const opening_balance = Math.round((Number(p.opening_balance) || 0) * 100) / 100;
+            const closing_balance = Math.round((opening_balance + total_debit - total_credit) * 100) / 100;
+
+            return {
+              ...p,
+              sites: Array.from(siteSet),
+              sites_count: siteSet.size,
+              opening_balance,
+              total_debit,
+              total_credit,
+              closing_balance,
+            };
+          });
+
+          let filteredParties = enrichedParties;
+          if (currentUser?.role === 'employee') {
+            const uName = (currentUser.name || '').toLowerCase().trim();
+            const uUser = (currentUser.username || '').toLowerCase().trim();
+            const uId = (currentUser.id || '').toLowerCase().trim();
+            const myCusts = (customersRef.current || []).filter((c) => {
+              const cr = (c.created_by || '').toLowerCase().trim();
+              const crN = (c.creator_name || '').toLowerCase().trim();
+              const uid = (c.user_id || '').toLowerCase().trim();
+              return (
+                (uUser && (cr === uUser || uid === uUser)) ||
+                (uName && (cr.includes(uName) || crN.includes(uName) || uid.includes(uName))) ||
+                (uId && uid === uId)
+              );
+            });
+            const myCustIds = new Set(myCusts.map((c) => c.id));
+            const myCustNames = new Set(myCusts.map((c) => (c.name || c.business_name || '').toLowerCase().trim()));
+            filteredParties = enrichedParties.filter((p: any) =>
+              myCustIds.has(p.id) ||
+              (p.name && myCustNames.has(p.name.toLowerCase().trim())) ||
+              (p.business_name && myCustNames.has(p.business_name.toLowerCase().trim()))
+            );
+          }
+
+          const fDebit = Math.round(filteredParties.reduce((sum: number, p: any) => sum + (Number(p.total_debit) || 0), 0) * 100) / 100;
+          const fCredit = Math.round(filteredParties.reduce((sum: number, p: any) => sum + (Number(p.total_credit) || 0), 0) * 100) / 100;
+          const fOutstanding = Math.round(filteredParties.reduce((sum: number, p: any) => sum + (Number(p.closing_balance) || 0), 0) * 100) / 100;
+
+          setAllPartiesData({
+            summary: {
+              totalParties: filteredParties.length,
+              totalDebit: fDebit,
+              totalCredit: fCredit,
+              totalOutstanding: fOutstanding,
+              totalReceivable: Math.round(filteredParties.reduce((sum: number, p: any) => sum + Math.max(0, Number(p.closing_balance) || 0), 0) * 100) / 100,
+              totalPayable: Math.round(filteredParties.reduce((sum: number, p: any) => sum + Math.abs(Math.min(0, Number(p.closing_balance) || 0)), 0) * 100) / 100,
+            },
+            parties: filteredParties,
+          });
         } catch (err) {
           console.warn('All parties summary fetch note:', err);
         } finally {
@@ -586,14 +780,12 @@ function MasterPartyLedgerContent() {
       const targetId = (selectedCustomerId || '').trim().toLowerCase();
       const targetName = (custName || '').trim().toLowerCase();
 
-      // Find all matching APPROVED challans from local contextChallans
+      // Find all matching APPROVED or DELIVERED/SIGNED-COPY challans from local contextChallans
       const matchingContextChallans = currentContextChallans.filter((c: any) => {
-        if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return false;
-        // Approval Gate: Only challans with Approved delivery status enter the ledger
-        const isApproved = Boolean(c.is_approved) || c.status === 'approved' || c.delivery_status === 'approved';
-        if (!isApproved) return false;
-        const isApprovedOrDelivered = c.status === 'approved' || Boolean(c.is_approved) || c.status === 'delivered' || c.delivery_status === 'delivered' || Boolean(c.is_delivered);
-        if (!isApprovedOrDelivered) return false;
+        if (!isChallanLedgerEligible(c)) return false;
+        const cIdL = String(c.id || '').trim().toLowerCase();
+        const cNumL = String(c.challan_number || c.reference_number || '').trim().toLowerCase();
+        if ((cIdL && deletedRefs.has(cIdL)) || (cNumL && deletedRefs.has(cNumL))) return false;
 
         const cId = (c.customer_id || '').toLowerCase();
         const cName = (c.customer_name || '').toLowerCase();
@@ -660,7 +852,17 @@ function MasterPartyLedgerContent() {
         (baseLedger.entries || []).map((e: any) => (e.challan_id || '').toLowerCase()).filter(Boolean)
       );
 
-      let mergedEntries = [...(baseLedger.entries || [])];
+      // Filter out any locally tombstoned deleted entries so they never ghost back from degraded cloud responses
+      let mergedEntries: CustomerLedgerEntry[] = (baseLedger.entries || []).filter((e: any) => {
+        const eIdL = String(e.id || '').trim().toLowerCase();
+        const eChL = String(e.challan_id || '').trim().toLowerCase();
+        const eRefL = String(e.reference || '').trim().toLowerCase();
+        const eManL = String(e.manual_id || '').trim().toLowerCase();
+        if (deletedRefs.has(eIdL) || (eChL && deletedRefs.has(eChL)) || (eRefL && deletedRefs.has(eRefL)) || (eManL && deletedRefs.has(eManL))) {
+          return false;
+        }
+        return true;
+      });
 
       const isCustomerClearedZero =
         (baseLedger.entries || []).length === 0 &&
@@ -744,12 +946,8 @@ function MasterPartyLedgerContent() {
         if ((vch && existingRefKeys.has(vch)) || (cId && existingChallanIds.has(cId))) {
           return;
         }
-        if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return;
-
-        // Delivery Approval Gate:
-        // Only challans approved in Delivery Status by Admin enter the party ledger.
-        const isApproved = Boolean(c.is_approved) || c.status === 'approved' || c.delivery_status === 'approved';
-        if (!isApproved) return;
+        if (!isChallanLedgerEligible(c)) return;
+        if ((cId && deletedRefs.has(cId)) || (vch && deletedRefs.has(vch))) return;
 
         const amt = Number(c.total_amount) || 0;
         if (amt <= 0) return;
@@ -1000,10 +1198,12 @@ function MasterPartyLedgerContent() {
       const targetName = custName.toLowerCase();
 
       // Immediate pre-population from in-memory contextChallans so UI is NEVER empty
+      const deletedChRefs = getDeletedLedgerRefs();
       const localMatches = currentContextChallans.filter((c: any) => {
-        if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return false;
-        const isApproved = Boolean(c.is_approved) || c.status === 'approved' || c.delivery_status === 'approved';
-        if (!isApproved) return false;
+        if (!isChallanLedgerEligible(c)) return false;
+        const cidL = String(c.id || '').trim().toLowerCase();
+        const cnumL = String(c.challan_number || '').trim().toLowerCase();
+        if ((cidL && deletedChRefs.has(cidL)) || (cnumL && deletedChRefs.has(cnumL))) return false;
 
         const cId = (c.customer_id || '').toLowerCase();
         const cName = (c.customer_name || '').toLowerCase();
@@ -1073,13 +1273,20 @@ function MasterPartyLedgerContent() {
     }
   };
 
-  // Only trigger on actual filter / customer changes - NEVER on fluctuating array references
+  // Only trigger on actual filter / customer changes or live context updates (Signed Copy / Delete)
   useEffect(() => {
     fetchLedger();
     if (selectedCustomerId) {
       fetchCustomerChallans(selectedCustomerId);
     }
   }, [selectedCustomerId, fromDate, toDate, typeFilter, siteFilter]);
+
+  useEffect(() => {
+    if (dataVersion > 0 && selectedCustomerId) {
+      fetchLedger(true);
+      fetchCustomerChallans(selectedCustomerId);
+    }
+  }, [dataVersion]);
 
   // Selected customer object
   const selectedCustomer = useMemo<Customer>(() => {
@@ -2000,12 +2207,32 @@ function MasterPartyLedgerContent() {
         };
       });
 
-      // 2. Client context deletion only if this row is itself a challan invoice entry (not an advance receipt)
+      // 2. Determine linked challan ID and persist deletion tombstones so deleted entries never resurrect
       const chId =
         toDelete.challan_id ||
         (toDelete.id.startsWith('entry_ch_') ? toDelete.id.replace(/^entry_ch_/, '') : '');
-      if (chId && deleteChallan && (toDelete.source_type === 'challan' || toDelete.id.startsWith('entry_ch_'))) {
-        await deleteChallan(chId);
+      const isChallanLinked =
+        Boolean(chId) &&
+        (toDelete.source_type === 'challan' ||
+          toDelete.id.startsWith('entry_ch_') ||
+          toDelete.voucher_type === 'sales_gst');
+
+      recordDeletedLedgerRef(
+        toDelete.id,
+        toDelete.reference,
+        chId,
+        toDelete.manual_id,
+        toDelete.payment_id,
+        toDelete.return_id
+      );
+
+      if (isChallanLinked && chId) {
+        if (deleteChallan) {
+          await deleteChallan(chId);
+        }
+        setCustomerChallans((prev) =>
+          prev.filter((c) => c.id !== chId && c.challan_number !== toDelete.reference)
+        );
       }
 
       // Remove from local persistence cleanly across id, voucher reference, challan id, and manual id
@@ -2013,14 +2240,14 @@ function MasterPartyLedgerContent() {
 
       setEntryToDelete(null);
 
-      // 3. API deletion call
+      // 3. API deletion calls (both /api/ledger AND /api/challans if challan-linked)
       const token = getClientAuthToken();
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       };
 
-      const res = await fetch('/api/ledger', {
+      const ledgerDeletePromise = fetch('/api/ledger', {
         method: 'DELETE',
         headers,
         body: JSON.stringify({
@@ -2034,6 +2261,16 @@ function MasterPartyLedgerContent() {
         }),
       });
 
+      const challanDeletePromise =
+        isChallanLinked && chId
+          ? fetch(`/api/challans?id=${encodeURIComponent(chId)}`, {
+              method: 'DELETE',
+              headers: token ? { Authorization: `Bearer ${token}` } : {},
+            }).catch(() => null)
+          : Promise.resolve(null);
+
+      const [res] = await Promise.all([ledgerDeletePromise, challanDeletePromise]);
+
       if (res.ok) {
         showToast(`Voucher ${toDelete.reference || ''} permanently removed from ledger`, 'success');
         await fetchLedger(true);
@@ -2046,6 +2283,148 @@ function MasterPartyLedgerContent() {
       showToast('Error deleting ledger entry', 'error');
     } finally {
       setIsDeletingEntry(false);
+    }
+  };
+
+  // Create New Party Ledger (or Select Existing Customer & Add Opening/First Entry)
+  const handleCreateNewLedger = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const rawName = (createLedgerCustName || createLedgerSearch || '').trim();
+    if (!rawName) {
+      showToast('Please enter or select a customer / party name', 'error');
+      return;
+    }
+
+    const txAmount = createLedgerAddTx ? parseFloat(createLedgerAmount) || 0 : 0;
+    const openBal = parseFloat(createLedgerOpeningBal) || 0;
+    if (createLedgerAddTx && createLedgerAmount && txAmount <= 0) {
+      showToast('Please enter a valid positive transaction amount', 'error');
+      return;
+    }
+
+    try {
+      setIsCreatingLedger(true);
+      const token = getClientAuthToken();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
+
+      // Check if an existing customer matches by exact name/business_name
+      const lowerName = rawName.toLowerCase();
+      let targetCust =
+        customers.find(
+          (c) =>
+            (c.name && c.name.trim().toLowerCase() === lowerName) ||
+            (c.business_name && c.business_name.trim().toLowerCase() === lowerName)
+        ) ||
+        (contextCustomers || []).find(
+          (c) =>
+            (c.name && c.name.trim().toLowerCase() === lowerName) ||
+            (c.business_name && c.business_name.trim().toLowerCase() === lowerName)
+        );
+
+      if (!targetCust) {
+        const newCustId = `cust_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+        const custRes = await fetch('/api/customers', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            id: newCustId,
+            name: rawName,
+            business_name: rawName,
+            contact_person: rawName,
+            phone: createLedgerPhone.trim() || '',
+            opening_balance: openBal,
+            sites: createLedgerSite.trim()
+              ? [{ site_name: createLedgerSite.trim(), site_address: createLedgerSite.trim(), is_active: true }]
+              : [],
+          }),
+        }).catch(() => null);
+
+        const custJson = custRes ? await custRes.json().catch(() => null) : null;
+        if (custRes?.ok && custJson?.customer) {
+          targetCust = custJson.customer as Customer;
+        } else {
+          targetCust = createCustomer({
+            id: newCustId,
+            name: rawName,
+            business_name: rawName,
+            contact_person: rawName,
+            phone: createLedgerPhone.trim() || '',
+            opening_balance: openBal,
+          });
+        }
+
+        if (targetCust) {
+          const added = targetCust;
+          setCustomers((prev) =>
+            prev.some((p) => p.id === added.id) ? prev : [...prev, added]
+          );
+        }
+      }
+
+      if (!targetCust) {
+        showToast('Could not resolve customer record', 'error');
+        return;
+      }
+
+      if (createLedgerAddTx && txAmount > 0) {
+        const isDebit = createLedgerEffect === 'debit';
+        const vchNo = createLedgerVoucher.trim() || `LED/${new Date().getFullYear().toString().slice(-2)}/${Math.floor(100 + Math.random() * 899)}`;
+        const formattedPart = cleanTallyParticulars(
+          createLedgerParticulars.trim() || (isDebit ? `To ${createLedgerType}` : `By ${createLedgerType}`),
+          isDebit
+        );
+        const manualId = `mle_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+
+        saveLocalManualEntry({
+          id: manualId,
+          customer_id: targetCust.id,
+          customer_name: targetCust.name || targetCust.business_name || rawName,
+          date: createLedgerDate,
+          particulars: formattedPart,
+          payment_type: createLedgerType,
+          voucher_no: vchNo,
+          debit: isDebit ? txAmount : 0,
+          credit: !isDebit ? txAmount : 0,
+          site_name: createLedgerSite.trim() || undefined,
+          created_at: new Date().toISOString(),
+        });
+
+        await fetch('/api/ledger', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            id: manualId,
+            customer_id: targetCust.id,
+            customer_name: targetCust.name || targetCust.business_name || rawName,
+            date: createLedgerDate,
+            particulars: formattedPart,
+            payment_type: createLedgerType,
+            voucher_no: vchNo,
+            debit: isDebit ? txAmount : 0,
+            credit: !isDebit ? txAmount : 0,
+            site_name: createLedgerSite.trim() || undefined,
+          }),
+        }).catch(() => null);
+      }
+
+      setShowCreateLedgerModal(false);
+      setCreateLedgerSearch('');
+      setCreateLedgerCustName('');
+      setCreateLedgerPhone('');
+      setCreateLedgerSite('');
+      setCreateLedgerOpeningBal('');
+      setCreateLedgerAmount('');
+      setCreateLedgerVoucher('');
+      setSelectedCustomerId(targetCust.id);
+      setSiteFilter('all');
+      showToast(`Ledger opened for ${targetCust.name || rawName}!`, 'success');
+    } catch {
+      showToast('Failed to create party ledger', 'error');
+    } finally {
+      setIsCreatingLedger(false);
     }
   };
 
@@ -2911,8 +3290,20 @@ function MasterPartyLedgerContent() {
           </button>
         </div>
 
-        {/* Customer Selector Dropdown */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Customer Selector Dropdown & Create Ledger Button */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setCreateLedgerDate(toInputDateFormat(new Date()));
+              setShowCreateLedgerModal(true);
+            }}
+            className="px-3 py-1.5 text-xs font-bold text-white bg-[#ea580c] hover:bg-[#c2410c] rounded-lg flex items-center gap-1.5 transition-colors shadow-xs active:scale-95 cursor-pointer"
+            title="Search existing customer or create a new party ledger & entry"
+          >
+            <UserPlus size={13} />
+            <span>Create Ledger</span>
+          </button>
           <label className="text-xs font-bold text-surface-600 flex items-center gap-1">
             <User size={13} className="text-[#ea580c]" />
             <span className="hidden md:inline">Party:</span>
@@ -3288,10 +3679,10 @@ function MasterPartyLedgerContent() {
       {/* PRIMARY TAB: LEDGER ACCOUNT (FOR SINGLE SELECTED PARTY) */}
       {activeTab === 'ledger' && selectedCustomerId !== 'all' && (
         <div className="space-y-4">
-          {/* Top Header Section (Matching Photo) */}
+          {/* Top Header Section (Non-overlapping action bar above company masthead) */}
           <div className="bg-white p-5 rounded-xl border border-surface-200 shadow-2xs relative print:border-none print:shadow-none print:p-0">
-            {/* Action Buttons: Responsive for Mobile & Desktop */}
-            <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 mb-3 sm:mb-0 sm:absolute sm:top-4 sm:right-4 print:hidden">
+            {/* Action Buttons: Clean top row so it never overlaps Company Masthead */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-surface-100 print:hidden">
               <button
                 type="button"
                 onClick={() => setSelectedCustomerId('all')}
@@ -5136,6 +5527,265 @@ function MasterPartyLedgerContent() {
                   className="btn-primary py-1.5 px-4 text-xs font-bold bg-[#ea580c] hover:bg-[#c2410c] text-white cursor-pointer"
                 >
                   Record Entry
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* MODAL: CREATE PARTY LEDGER (SEARCH OR NEW CUSTOMER)          */}
+      {/* ============================================================ */}
+      {showCreateLedgerModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full border border-surface-200 p-4 sm:p-5 space-y-4 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto my-auto">
+            <div className="flex items-center justify-between pb-2 border-b border-surface-100">
+              <h3 className="font-bold text-sm text-surface-900 flex items-center gap-2">
+                <div className="p-1.5 bg-orange-100 text-[#ea580c] rounded-md">
+                  <UserPlus size={16} />
+                </div>
+                <div>
+                  <div>Create Party Ledger &amp; Direct Entry</div>
+                  <div className="text-[11px] font-normal text-surface-500">
+                    Search existing customer or enter a new party name
+                  </div>
+                </div>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowCreateLedgerModal(false)}
+                className="p-1.5 text-surface-400 hover:text-surface-700 rounded-lg hover:bg-surface-100 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateNewLedger} className="space-y-3 text-xs">
+              {/* Search Existing Customers */}
+              <div className="space-y-1.5">
+                <label className="font-bold text-surface-700 flex items-center gap-1.5">
+                  <Search size={12} className="text-[#ea580c]" />
+                  <span>Search Customer / Enter Party Name *</span>
+                </label>
+                <input
+                  type="text"
+                  value={createLedgerSearch || createLedgerCustName}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCreateLedgerSearch(val);
+                    setCreateLedgerCustName(val);
+                  }}
+                  placeholder="Type customer name to search or create new..."
+                  className="input text-xs w-full font-bold"
+                  required
+                />
+                {createLedgerSearch.trim().length > 0 && (
+                  <div className="max-h-36 overflow-y-auto border border-surface-200 rounded-lg divide-y divide-surface-100 bg-surface-50">
+                    {visibleCustomers
+                      .filter((c) => {
+                        const q = createLedgerSearch.trim().toLowerCase();
+                        return (
+                          (c.name || '').toLowerCase().includes(q) ||
+                          (c.business_name || '').toLowerCase().includes(q) ||
+                          (c.phone || '').includes(q)
+                        );
+                      })
+                      .slice(0, 6)
+                      .map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            const cTitle = c.name || c.business_name || '';
+                            setCreateLedgerSearch(cTitle);
+                            setCreateLedgerCustName(cTitle);
+                            setCreateLedgerPhone(c.phone || '');
+                            setCreateLedgerOpeningBal(String(c.opening_balance || ''));
+                          }}
+                          className="w-full text-left px-3 py-2 hover:bg-orange-50 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                        >
+                          <div>
+                            <div className="font-bold text-surface-900">{c.business_name || c.name}</div>
+                            {c.phone && <div className="text-[10px] text-surface-500 font-mono">{c.phone}</div>}
+                          </div>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-white border border-surface-200 text-[#ea580c]">
+                            Select
+                          </span>
+                        </button>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="space-y-1">
+                  <label className="font-bold text-surface-700">Phone (Optional)</label>
+                  <input
+                    type="text"
+                    value={createLedgerPhone}
+                    onChange={(e) => setCreateLedgerPhone(e.target.value)}
+                    placeholder="+91 98..."
+                    className="input text-xs w-full font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-bold text-surface-700">Site Name (Optional)</label>
+                  <input
+                    type="text"
+                    value={createLedgerSite}
+                    onChange={(e) => setCreateLedgerSite(e.target.value)}
+                    placeholder="e.g. Hiranandani"
+                    className="input text-xs w-full"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-bold text-surface-700">Opening Bal. (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={createLedgerOpeningBal}
+                    onChange={(e) => setCreateLedgerOpeningBal(e.target.value)}
+                    placeholder="0.00"
+                    className="input text-xs w-full font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-surface-100 space-y-2.5">
+                <label className="flex items-center gap-2 font-bold text-surface-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={createLedgerAddTx}
+                    onChange={(e) => setCreateLedgerAddTx(e.target.checked)}
+                    className="rounded border-surface-300 text-[#ea580c]"
+                  />
+                  <span>Add direct Debit / Credit entry immediately</span>
+                </label>
+
+                {createLedgerAddTx && (
+                  <div className="p-3 bg-surface-50 border border-surface-200 rounded-xl space-y-2.5">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateLedgerEffect('debit');
+                          setCreateLedgerType('Party Challan');
+                          setCreateLedgerParticulars(cleanTallyParticulars(createLedgerParticulars, true));
+                        }}
+                        className={cn(
+                          'py-1.5 px-2.5 rounded-lg text-xs font-bold border flex items-center justify-center gap-1 cursor-pointer',
+                          createLedgerEffect === 'debit'
+                            ? 'bg-rose-50 border-rose-500 text-rose-700'
+                            : 'bg-white border-surface-200 text-surface-600'
+                        )}
+                      >
+                        <ArrowUpRight size={13} />
+                        <span>Debit (+) Receivable</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateLedgerEffect('credit');
+                          setCreateLedgerType('Cash');
+                          setCreateLedgerParticulars(cleanTallyParticulars(createLedgerParticulars, false));
+                        }}
+                        className={cn(
+                          'py-1.5 px-2.5 rounded-lg text-xs font-bold border flex items-center justify-center gap-1 cursor-pointer',
+                          createLedgerEffect === 'credit'
+                            ? 'bg-emerald-50 border-emerald-500 text-emerald-700'
+                            : 'bg-white border-surface-200 text-surface-600'
+                        )}
+                      >
+                        <ArrowDownLeft size={13} />
+                        <span>Credit (-) Received</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <label className="font-bold text-surface-700">Date</label>
+                        <input
+                          type="date"
+                          value={createLedgerDate}
+                          onChange={(e) => setCreateLedgerDate(e.target.value)}
+                          className="input text-xs w-full"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="font-bold text-surface-700">Amount (₹)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={createLedgerAmount}
+                          onChange={(e) => setCreateLedgerAmount(e.target.value)}
+                          placeholder="0.00"
+                          className="input text-xs w-full font-mono font-bold"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <label className="font-bold text-surface-700">Voucher / Ref No.</label>
+                        <input
+                          type="text"
+                          value={createLedgerVoucher}
+                          onChange={(e) => setCreateLedgerVoucher(e.target.value)}
+                          placeholder="Auto if blank"
+                          className="input text-xs w-full font-mono"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="font-bold text-surface-700">Mode / Type</label>
+                        <select
+                          value={createLedgerType}
+                          onChange={(e) => {
+                            const v = e.target.value as any;
+                            setCreateLedgerType(v);
+                            const isCr = ['Cash', 'UPI', 'Bank Transfer', 'Cheque'].includes(v);
+                            setCreateLedgerEffect(isCr ? 'credit' : 'debit');
+                          }}
+                          className="input text-xs w-full font-bold"
+                        >
+                          <option value="Party Challan">Party Challan (Debit)</option>
+                          <option value="Cash">Cash Receipt (Credit)</option>
+                          <option value="UPI">UPI (Credit)</option>
+                          <option value="Bank Transfer">Bank Transfer (Credit)</option>
+                          <option value="Cheque">Cheque (Credit)</option>
+                          <option value="Journal">Journal</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="font-bold text-surface-700">Particulars</label>
+                      <input
+                        type="text"
+                        value={createLedgerParticulars}
+                        onChange={(e) => setCreateLedgerParticulars(e.target.value)}
+                        placeholder="e.g. To SALE GST 18% or By UPI"
+                        className="input text-xs w-full"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-3 border-t border-surface-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateLedgerModal(false)}
+                  className="btn-secondary py-1.5 px-3 text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreatingLedger}
+                  className="btn-primary py-1.5 px-4 text-xs font-bold bg-[#ea580c] hover:bg-[#c2410c] text-white cursor-pointer disabled:opacity-50"
+                >
+                  {isCreatingLedger ? 'Creating...' : 'Create & Open Ledger'}
                 </button>
               </div>
             </form>

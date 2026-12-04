@@ -35,7 +35,12 @@ import {
 } from '@/types';
 
 const SEED_DATA_DIR = path.join(process.cwd(), 'data');
-const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL ||
+  process.env.AWS_LAMBDA_FUNCTION_NAME ||
+  process.env.CLOUDFLARE ||
+  process.env.CF_PAGES
+);
 const DATA_DIR = IS_SERVERLESS ? path.join('/tmp', 'showhouse-data') : SEED_DATA_DIR;
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 
@@ -74,16 +79,24 @@ const memoryFileCache = new Map<string, FileCacheEntry<any>>();
 
 /**
  * Strict Ledger Entry Gate:
- * Only Challans whose Delivery Status is Approved by Admin enter Customer Sites / Ledger Sales Debits.
+ * Challans approved via Signed Copy Received OR marked Delivered enter Customer Sites / Ledger Sales Debits immediately.
  */
 export function isChallanApprovedForLedger(c: any): boolean {
   if (!c || c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') {
     return false;
   }
+  const st = String(c.status || '').toLowerCase();
+  const dst = String(c.delivery_status || '').toLowerCase();
   return Boolean(
     c.is_approved ||
-    c.status === 'approved' ||
-    c.delivery_status === 'approved'
+    c.is_delivered ||
+    c.signed_copy_received ||
+    st === 'approved' ||
+    st === 'delivered' ||
+    st === 'partially_delivered' ||
+    dst === 'approved' ||
+    dst === 'delivered' ||
+    dst === 'signed_copy_received'
   );
 }
 
@@ -1272,16 +1285,21 @@ export function deleteLedgerEntry(
   if (sourceType === 'manual' || manualId || (entryId && entryId.startsWith('mle_'))) {
     const idToDelete = manualId || entryId!;
     const ok = deleteManualLedgerEntry(idToDelete, syntheticRef);
-    if (ok) {
+    // If this manual entry was a sales/challan override, also void the linked challan so it does not resurface
+    let voidedLinkedChallan = false;
+    if (challanId) {
+      voidedLinkedChallan = deleteChallanRecord(challanId, user);
+    }
+    if (ok || voidedLinkedChallan) {
       recordAuditLog({
-        entity_type: 'site_adjustment',
+        entity_type: voidedLinkedChallan ? 'challan' : 'site_adjustment',
         entity_id: idToDelete,
         user_id: user,
         user_name: user,
         action: 'DELETE_LEDGER_ENTRY',
         reason: `Deleted manual ledger entry: ${idToDelete}`,
       });
-      return { success: true, deletedType: 'manual' };
+      return { success: true, deletedType: voidedLinkedChallan ? 'challan' : 'manual' };
     }
   }
 
@@ -1319,19 +1337,20 @@ export function deleteLedgerEntry(
     }
   }
 
-  // 4. Challan Entry (also remove any linked manual override so it doesn't ghost back)
+  // 4. Challan Entry (also remove any linked manual override and persist tombstone even if already deleted on /api/challans)
   if (sourceType === 'challan' || challanId || (entryId && entryId.startsWith('entry_ch_'))) {
     const idToDelete = challanId || entryId!.replace(/^entry_ch_/, '');
-    deleteManualLedgerEntry(idToDelete, syntheticRef);
-    const ok = deleteChallanRecord(idToDelete, user);
-    if (ok) {
+    const deletedManual = deleteManualLedgerEntry(idToDelete, syntheticRef);
+    const deletedChallan = deleteChallanRecord(idToDelete, user);
+    const deletedByRef = !deletedChallan && syntheticRef ? deleteChallanRecord(syntheticRef, user) : false;
+    if (deletedManual || deletedChallan || deletedByRef || idToDelete) {
       recordAuditLog({
         entity_type: 'challan',
-        entity_id: idToDelete,
+        entity_id: idToDelete || syntheticRef || '',
         user_id: user,
         user_name: user,
         action: 'DELETE_LEDGER_ENTRY',
-        reason: `Deleted/voided challan entry from ledger: ${idToDelete}`,
+        reason: `Deleted/voided challan entry from ledger: ${idToDelete || syntheticRef}`,
       });
       return { success: true, deletedType: 'challan' };
     }
@@ -2522,6 +2541,7 @@ export function computeAllPartiesLedgerSummary(): {
     total_credit: number;
     closing_balance: number;
     last_activity_date?: string;
+    included_refs?: string[];
   }>;
 } {
   const allCusts = getAllCustomers();
@@ -2552,6 +2572,14 @@ export function computeAllPartiesLedgerSummary(): {
 
     const siteNames = (l.sites || []).map((s) => s.site_name).filter(Boolean);
     const lastEntry = l.entries && l.entries.length > 0 ? l.entries[l.entries.length - 1] : undefined;
+    const includedRefs = Array.from(
+      new Set(
+        (l.entries || [])
+          .flatMap((e) => [e.challan_id, e.reference, e.manual_id])
+          .filter((v): v is string => Boolean(v && String(v).trim()))
+          .map((v) => String(v).trim().toLowerCase())
+      )
+    );
 
     return {
       id: c.id,
@@ -2568,6 +2596,7 @@ export function computeAllPartiesLedgerSummary(): {
       total_credit: cr,
       closing_balance: bal,
       last_activity_date: lastEntry?.date,
+      included_refs: includedRefs,
     };
   });
 

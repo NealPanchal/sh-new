@@ -118,12 +118,22 @@ const challanSchema = z.object({
   sgst_amount: z.coerce.number().nullish(),
   apply_additional_9: z.boolean().nullish(),
   additional_9_amount: z.coerce.number().nullish(),
+  delivery_status: z.string().nullish(),
+  is_approved: z.boolean().nullish(),
+  signed_copy_received: z.boolean().nullish(),
+  signed_copy_at: z.string().nullish(),
+  is_cleared: z.boolean().nullish(),
+  cleared_at: z.string().nullish(),
+  payment_status: z.enum(['paid', 'partial', 'unpaid']).nullish(),
+  paid_amount: z.coerce.number().nullish(),
+  paid_at: z.string().nullish(),
+  particulars: z.string().nullish(),
   is_deleted: z.boolean().nullish(),
   deleted_at: z.string().nullish(),
   created_at: z.string().nullish(),
   updated_at: z.string().nullish(),
   items: z.array(challanItemSchema).max(500).nullish(),
-});
+}).passthrough();
 
 function createTimestampedBackup(data: any[]): void {
   try {

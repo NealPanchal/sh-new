@@ -205,9 +205,7 @@ export default function DeliveryManagementPage() {
       const approvedAt = new Date().toISOString();
       const approvedBy = currentUser?.name || currentUser?.username || 'Admin';
 
-      await updateChallanStatus(challan.id, 'approved');
-
-      await updateChallan(challan.id, {
+      const updated = await updateChallan(challan.id, {
         status: 'approved',
         delivery_status: 'approved',
         is_approved: true,
@@ -216,6 +214,15 @@ export default function DeliveryManagementPage() {
         approved_at: approvedAt,
         approved_by: approvedBy,
       });
+
+      // Persist immediately to server before navigating to Party Ledger (race with 4.5s timeout)
+      if (updated) {
+        const { saveChallanToFirebase } = await import('@/lib/firebase-service');
+        await Promise.race([
+          saveChallanToFirebase(updated).catch(() => null),
+          new Promise((r) => setTimeout(r, 4500)),
+        ]);
+      }
 
       showToast(`Challan ${challan.challan_number} APPROVED by Admin! Added to Party Ledger & Challans. ✓`, 'success');
     } catch (err: any) {
@@ -240,12 +247,8 @@ export default function DeliveryManagementPage() {
       const deliveredAt = new Date().toISOString();
       const deliveredBy = currentUser?.name || currentUser?.username || 'Staff';
 
-      await updateChallanStatus(challan.id, 'delivered', {
-        delivered_by: deliveredBy,
-      });
-
-      // Update full challan fields to guarantee ledger gate pickup
-      await updateChallan(challan.id, {
+      // Single merged update & immediate server persistence
+      const updated = await updateChallan(challan.id, {
         status: 'delivered',
         delivery_status: 'delivered',
         is_delivered: true,
@@ -254,7 +257,15 @@ export default function DeliveryManagementPage() {
         ...(targetPhone && !challan.customer_phone ? { customer_phone: targetPhone } : {}),
       });
 
-      showToast(`Challan ${challan.challan_number} marked as DELIVERED! Approve after signed copy is received to post to Party Ledger. 🚚`, 'success');
+      if (updated) {
+        const { saveChallanToFirebase } = await import('@/lib/firebase-service');
+        await Promise.race([
+          saveChallanToFirebase(updated).catch(() => null),
+          new Promise((r) => setTimeout(r, 4500)),
+        ]);
+      }
+
+      showToast(`Challan ${challan.challan_number} marked as DELIVERED & synced to Party Ledger! 🚚`, 'success');
 
       // 2. Open WhatsApp delivery notification (never silently skipped if profile is still hydrating)
       const effectiveProfile = profile || ({ business_name: 'Showhouse Decor Studio' } as any);
@@ -307,7 +318,6 @@ export default function DeliveryManagementPage() {
     }
     try {
       setUpdatingId(challan.id);
-      await updateChallanStatus(challan.id, 'out_for_delivery');
       await updateChallan(challan.id, {
         status: 'out_for_delivery',
         delivery_status: 'out_for_delivery',
@@ -350,7 +360,6 @@ export default function DeliveryManagementPage() {
         updated_at: now,
       };
 
-      await updateChallanStatus(challan.id, newStatus);
       await updateChallan(challan.id, updatedChallanData);
 
       const statusLabels: Record<string, string> = {

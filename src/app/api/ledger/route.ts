@@ -29,17 +29,18 @@ export async function GET(req: NextRequest) {
   const fromDate = searchParams.get('fromDate') || undefined;
   const toDate = searchParams.get('toDate') || undefined;
   const typeFilter = searchParams.get('type') || undefined;
+  const forceFresh = searchParams.get('fresh') === 'true';
 
   try {
     await Promise.all([
-      syncFromFirestoreIfCold('manual_ledger_entries.json', [], true),
-      syncFromFirestoreIfCold('payments.json', [], true),
-      syncFromFirestoreIfCold('customers.json', [], true),
-      syncFromFirestoreIfCold('challans.json', [], true),
-      syncFromFirestoreIfCold('quotations.json', [], true),
-      syncFromFirestoreIfCold('goods_returns.json', [], true),
-      syncFromFirestoreIfCold('site_adjustments.json', [], true),
-      syncFromFirestoreIfCold('customer_sites.json', [], true),
+      syncFromFirestoreIfCold('manual_ledger_entries.json', [], forceFresh),
+      syncFromFirestoreIfCold('payments.json', [], forceFresh),
+      syncFromFirestoreIfCold('customers.json', [], forceFresh),
+      syncFromFirestoreIfCold('challans.json', [], forceFresh),
+      syncFromFirestoreIfCold('quotations.json', [], forceFresh),
+      syncFromFirestoreIfCold('goods_returns.json', [], forceFresh),
+      syncFromFirestoreIfCold('site_adjustments.json', [], forceFresh),
+      syncFromFirestoreIfCold('customer_sites.json', [], forceFresh),
     ]);
 
     const session = getAuthenticatedSession(req);
@@ -486,14 +487,14 @@ export async function DELETE(req: NextRequest) {
 
   try {
     await Promise.all([
-      syncFromFirestoreIfCold('manual_ledger_entries.json', [], true),
-      syncFromFirestoreIfCold('payments.json', [], true),
-      syncFromFirestoreIfCold('customers.json', [], true),
-      syncFromFirestoreIfCold('challans.json', [], true),
-      syncFromFirestoreIfCold('quotations.json', [], true),
-      syncFromFirestoreIfCold('goods_returns.json', [], true),
-      syncFromFirestoreIfCold('site_adjustments.json', [], true),
-      syncFromFirestoreIfCold('customer_sites.json', [], true),
+      syncFromFirestoreIfCold('manual_ledger_entries.json', [], false),
+      syncFromFirestoreIfCold('payments.json', [], false),
+      syncFromFirestoreIfCold('customers.json', [], false),
+      syncFromFirestoreIfCold('challans.json', [], false),
+      syncFromFirestoreIfCold('quotations.json', [], false),
+      syncFromFirestoreIfCold('goods_returns.json', [], false),
+      syncFromFirestoreIfCold('site_adjustments.json', [], false),
+      syncFromFirestoreIfCold('customer_sites.json', [], false),
     ]);
 
     const { searchParams } = new URL(req.url);
@@ -572,6 +573,22 @@ export async function DELETE(req: NextRequest) {
         { success: false, error: 'Ledger entry could not be matched or was already removed.' },
         { status: 404 }
       );
+    }
+
+    if (res.deletedType === 'challan') {
+      const deadChId = String(targetChallanId || (targetId ? targetId.replace(/^entry_ch_/, '') : '')).trim();
+      if (deadChId) {
+        try {
+          const { fetchDocFromSupabase, saveDocToSupabase } = await import('@/lib/server-supabase');
+          const doc = await fetchDocFromSupabase('challans', 'deleted_ids');
+          const ids = new Set<string>(Array.isArray(doc?.ids) ? doc.ids.map(String) : []);
+          ids.add(deadChId);
+          await saveDocToSupabase('challans', 'deleted_ids', {
+            ids: Array.from(ids),
+            updated_at: new Date().toISOString(),
+          });
+        } catch {}
+      }
     }
 
     return NextResponse.json({ success: true, deletedType: res.deletedType });
