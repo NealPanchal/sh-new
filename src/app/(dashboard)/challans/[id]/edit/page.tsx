@@ -582,8 +582,8 @@ export default function EditChallanPage() {
           site_id: siteId || undefined,
           site_name: siteName || undefined,
           reference_number: referenceNumber.trim(),
-          prepared_by: createdBy.trim() || employeeList[0] || 'Neal',
-          created_by: createdBy.trim() || employeeList[0] || 'Neal',
+          prepared_by: isEmployeeUser ? (getCurrentUser()?.name || getCurrentUser()?.username || createdBy) : (createdBy.trim() || employeeList[0] || 'Neal'),
+          created_by: isEmployeeUser ? (getCurrentUser()?.name || getCurrentUser()?.username || createdBy) : (createdBy.trim() || employeeList[0] || 'Neal'),
           total_quantity: totalQuantity,
           discount_percent: overallDiscountType === 'percent' && Number(overallDiscountValue) > 0 ? Number(overallDiscountValue) : null,
           discount_amount: overallDiscountAmount > 0 ? overallDiscountAmount : null,
@@ -906,38 +906,46 @@ export default function EditChallanPage() {
             />
           </div>
 
-          {/* Billed By / Created By Dropdown */}
+          {/* Billed By / Created By */}
           <div className="sm:col-span-3">
             <div className="flex items-center justify-between mb-1.5">
               <label className="text-xs font-semibold text-surface-700">Billed / Created By</label>
-              <Link
-                href="/settings"
-                className="text-[11px] text-primary-600 hover:text-primary-700 font-medium hover:underline"
-                title="Configure employees in settings"
-              >
-                Settings ↗
-              </Link>
+              {!isEmployeeUser && (
+                <Link
+                  href="/settings"
+                  className="text-[11px] text-primary-600 hover:text-primary-700 font-medium hover:underline"
+                  title="Configure employees in settings"
+                >
+                  Settings ↗
+                </Link>
+              )}
             </div>
-            <select
-              value={createdBy}
-              onChange={(e) => {
-                const newC = e.target.value;
-                setCreatedBy(newC);
-                if (!referenceNumber) {
-                  try {
-                    const next = getNextStaffPONumber(newC);
-                    setReferenceNumber(next);
-                  } catch {}
-                }
-              }}
-              className="input text-xs font-semibold text-surface-900 bg-white cursor-pointer h-9 w-full"
-            >
-              {employeeList.map((emp) => (
+            {isEmployeeUser ? (
+              <div className="input text-xs font-semibold text-surface-800 bg-surface-100 border-surface-200 h-9 w-full flex items-center px-3 cursor-not-allowed select-none">
+                {getCurrentUser()?.name || getCurrentUser()?.username || createdBy}
+              </div>
+            ) : (
+              <select
+                value={createdBy}
+                onChange={(e) => {
+                  const newC = e.target.value;
+                  setCreatedBy(newC);
+                  if (!referenceNumber) {
+                    try {
+                      const next = getNextStaffPONumber(newC);
+                      setReferenceNumber(next);
+                    } catch {}
+                  }
+                }}
+                className="input text-xs font-semibold text-surface-900 bg-white cursor-pointer h-9 w-full"
+              >
+                {employeeList.map((emp) => (
                 <option key={emp} value={emp}>
                   {emp}
                 </option>
               ))}
             </select>
+            )}
           </div>
         </div>
 

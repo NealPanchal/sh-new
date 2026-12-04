@@ -526,7 +526,7 @@ function CreateQuotationContent() {
         additional_9_amount: additional9Amount,
         total_amount: totalAmount,
         notes: notes.trim() || null,
-        prepared_by: preparedBy.trim() || 'Vrushank',
+        prepared_by: currentUser?.role === 'employee' ? (currentUser.name || currentUser.username || preparedBy) : (preparedBy.trim() || 'Vrushank'),
         created_by: currentUser?.username || 'admin',
       };
 
@@ -687,13 +687,19 @@ function CreateQuotationContent() {
             {/* Prepared By */}
             <div>
               <label className="label text-[11px] font-bold text-surface-700">Prepared By</label>
-              <input
-                type="text"
-                className="input text-xs font-semibold border-surface-300"
-                value={preparedBy}
-                onChange={(e) => setPreparedBy(e.target.value)}
-                placeholder="Staff name"
-              />
+              {currentUser?.role === 'employee' ? (
+                <div className="input text-xs font-semibold text-surface-800 bg-surface-100 border-surface-200 flex items-center px-3 cursor-not-allowed select-none">
+                  {currentUser.name || currentUser.username}
+                </div>
+              ) : (
+                <input
+                  type="text"
+                  className="input text-xs font-semibold border-surface-300"
+                  value={preparedBy}
+                  onChange={(e) => setPreparedBy(e.target.value)}
+                  placeholder="Staff name"
+                />
+              )}
             </div>
           </div>
 

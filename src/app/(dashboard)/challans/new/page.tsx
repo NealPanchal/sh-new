@@ -1162,8 +1162,8 @@ function CreateChallanContent() {
           site_incharge: siteIncharge.trim() || undefined,
           site_incharge_phone: siteInchargePhone.trim() || undefined,
           reference_number: referenceNumber.trim() || getNextStaffPONumber(createdBy),
-          prepared_by: createdBy.trim() || employeeList[0] || 'Neal',
-          created_by: createdBy.trim() || employeeList[0] || 'Neal',
+          prepared_by: currentUser?.role === 'employee' ? (currentUser.name || currentUser.username || createdBy) : (createdBy.trim() || employeeList[0] || 'Neal'),
+          created_by: currentUser?.role === 'employee' ? (currentUser.name || currentUser.username || createdBy) : (createdBy.trim() || employeeList[0] || 'Neal'),
           status,
           total_quantity: totalQuantity,
           discount_percent: overallDiscountType === 'percent' && Number(overallDiscountValue) > 0 ? Number(overallDiscountValue) : null,
@@ -1743,29 +1743,37 @@ function CreateChallanContent() {
             />
           </div>
 
-          {/* Billed By / Created By Dropdown */}
+          {/* Billed By / Created By */}
           <div className="sm:col-span-3">
             <div className="flex items-center justify-between mb-1.5">
               <label className="text-xs font-semibold text-surface-700">Billed / Created By</label>
-              <Link
-                href="/settings"
-                className="text-[11px] text-primary-600 hover:text-primary-700 font-medium hover:underline"
-                title="Configure employees in settings"
-              >
-                Settings ↗
-              </Link>
+              {currentUser?.role !== 'employee' && (
+                <Link
+                  href="/settings"
+                  className="text-[11px] text-primary-600 hover:text-primary-700 font-medium hover:underline"
+                  title="Configure employees in settings"
+                >
+                  Settings ↗
+                </Link>
+              )}
             </div>
-            <select
-              value={createdBy}
-              onChange={(e) => handleCreatorChange(e.target.value)}
-              className="input text-xs font-semibold text-surface-900 bg-white cursor-pointer h-9 w-full"
-            >
-              {employeeList.map((emp) => (
-                <option key={emp} value={emp}>
-                  {emp}
-                </option>
-              ))}
-            </select>
+            {currentUser?.role === 'employee' ? (
+              <div className="input text-xs font-semibold text-surface-800 bg-surface-100 border-surface-200 h-9 w-full flex items-center px-3 cursor-not-allowed select-none">
+                {currentUser.name || currentUser.username}
+              </div>
+            ) : (
+              <select
+                value={createdBy}
+                onChange={(e) => handleCreatorChange(e.target.value)}
+                className="input text-xs font-semibold text-surface-900 bg-white cursor-pointer h-9 w-full"
+              >
+                {employeeList.map((emp) => (
+                  <option key={emp} value={emp}>
+                    {emp}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
 
