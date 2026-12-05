@@ -158,7 +158,7 @@ export default function DashboardPage() {
     };
 
     fetchAccounting();
-  }, []);
+  }, [dataVersion]);
 
   const accessibleChallans = useMemo(() => {
     if (!mounted || isLoading) return [];

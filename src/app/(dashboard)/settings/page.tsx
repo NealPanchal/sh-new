@@ -1139,29 +1139,30 @@ export default function SettingsPage() {
     let syncedCust = 0;
     let syncedCh = 0;
 
-    for (const c of custList || []) {
-      if (!c || !(c.name || c.business_name)) continue;
-      try {
-        const res = await fetch('/api/customers', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(c),
-        });
-        if (res.ok) syncedCust++;
-      } catch {}
+    if (Array.isArray(custList) && custList.length > 0) {
+      const res = await fetch('/api/customers', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'bulk_sync', customers: custList }),
+      });
+      if (res.ok) {
+        const d = await res.json().catch(() => ({}));
+        syncedCust = d.total ?? custList.length;
+      }
     }
 
-    for (const ch of challanList || []) {
-      if (!ch || !ch.id || !(ch.challan_number || ch.customer_name)) continue;
-      try {
-        const res = await fetch('/api/challans', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ challan: ch }),
-        });
-        if (res.ok) syncedCh++;
-      } catch {}
+    if (Array.isArray(challanList) && challanList.length > 0) {
+      const res = await fetch('/api/challans', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'bulk_sync', challans: challanList }),
+      });
+      if (res.ok) {
+        const d = await res.json().catch(() => ({}));
+        syncedCh = d.total ?? challanList.length;
+      }
     }
+
     return { syncedCust, syncedCh };
   };
 

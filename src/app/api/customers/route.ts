@@ -93,6 +93,49 @@ export async function POST(req: NextRequest) {
   try {
     await syncFromFirestoreIfCold('customers.json', [], true);
     const body = await req.json();
+
+    // Fast non-destructive bulk merge from a device/backup into server DB
+    if (body && body.action === 'bulk_sync' && Array.isArray(body.customers)) {
+      if (session?.role === 'employee') {
+        return NextResponse.json({ success: false, error: 'Only Admins can bulk-sync customers.' }, { status: 403 });
+      }
+      const customers = getAllCustomers();
+      const map = new Map<string, Customer>();
+      for (const c of customers) {
+        if (c && c.id) map.set(c.id, c);
+      }
+      let addedOrUpdated = 0;
+      for (const incoming of body.customers) {
+        if (!incoming || !incoming.id || !(incoming.name || incoming.business_name)) continue;
+        const existing = map.get(incoming.id);
+        if (!existing) {
+          map.set(incoming.id, incoming);
+          addedOrUpdated++;
+        } else {
+          const tExist = new Date(existing.updated_at || existing.created_at || 0).getTime();
+          const tInc = new Date(incoming.updated_at || incoming.created_at || 0).getTime();
+          // Preserve richer material_rates & sites non-destructively
+          const mergedRates = deduplicateMaterialRates(
+            [...(existing.material_rates || []), ...(incoming.material_rates || [])],
+            [...(existing.sites || []), ...(incoming.sites || [])]
+          );
+          const mergedSites = deduplicateCustomerSites([...(existing.sites || []), ...(incoming.sites || [])]);
+          const newer = tInc > tExist ? incoming : existing;
+          map.set(incoming.id, {
+            ...newer,
+            ...(mergedSites.length > 0 ? { sites: mergedSites } : {}),
+            ...(mergedRates.length > 0 ? { material_rates: mergedRates } : {}),
+          });
+          if (tInc > tExist || mergedRates.length > (existing.material_rates?.length || 0)) {
+            addedOrUpdated++;
+          }
+        }
+      }
+      const mergedList = Array.from(map.values());
+      await saveCustomersAsync(mergedList);
+      return NextResponse.json({ success: true, total: mergedList.length, synced: addedOrUpdated });
+    }
+
     const {
       id,
       name,

@@ -736,6 +736,41 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, restored: true, challan: restoredRecord });
     }
 
+    // Admin fast bulk-sync: non-destructively merges device challans into Supabase all_challans
+    if (body && body.action === 'bulk_sync' && Array.isArray(body.challans)) {
+      if (operatorRole !== 'admin') {
+        return NextResponse.json(
+          { success: false, error: 'Only Administrators can bulk-sync challans.' },
+          { status: 403 }
+        );
+      }
+      const { list: existingList, deletedIds } = await mergeLocalAndRemoteChallans(true);
+      const map = new Map<string, any>();
+      for (const c of existingList) {
+        if (c && c.id) map.set(c.id, c);
+      }
+      let mergedCount = 0;
+      for (const rawCh of body.challans) {
+        if (!rawCh || !rawCh.id || !(rawCh.challan_number || rawCh.customer_name)) continue;
+        if (deletedIds.has(rawCh.id) || rawCh.is_deleted) continue;
+        const existing = map.get(rawCh.id);
+        if (!existing) {
+          map.set(rawCh.id, rawCh);
+          mergedCount++;
+        } else {
+          const tExist = new Date(existing.updated_at || existing.created_at || 0).getTime();
+          const tInc = new Date(rawCh.updated_at || rawCh.created_at || 0).getTime();
+          if (tInc > tExist) {
+            map.set(rawCh.id, rawCh);
+            mergedCount++;
+          }
+        }
+      }
+      const finalMerged = Array.from(map.values());
+      await safeWriteDataFileAsync('challans.json', finalMerged);
+      return NextResponse.json({ success: true, total: finalMerged.length, synced: mergedCount });
+    }
+
     if (!body || !body.challan) {
       return NextResponse.json(
         { success: false, error: 'Request body must contain challan payload' },
