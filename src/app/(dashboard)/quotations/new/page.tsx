@@ -424,6 +424,7 @@ function CreateQuotationContent() {
 
   // Save Quotation Handler (Save only, Save + WhatsApp, Save + PDF)
   const handleSaveQuotation = async (action: 'save' | 'whatsapp' | 'pdf' | 'challan') => {
+    if (isSaving) return;
     if (!validateForm()) return;
 
     try {

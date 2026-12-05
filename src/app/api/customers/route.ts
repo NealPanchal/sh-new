@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { getAllCustomers, saveCustomers, saveCustomersAsync, recordAuditLog } from '@/lib/server-accounting';
 import { syncFromFirestoreIfCold } from '@/lib/server-storage';
+import { fetchDocFromSupabase } from '@/lib/server-supabase';
 import { Customer } from '@/types';
 import { deduplicateMaterialRates, deduplicateCustomerSites } from '@/lib/utils';
 
@@ -259,6 +260,20 @@ export async function POST(req: NextRequest) {
     } else {
       customers.push(record);
     }
+
+    // Non-destructively merge latest cloud all_customers before saving so concurrent Lambdas never drop customers
+    try {
+      const supaDoc = await fetchDocFromSupabase('customers', 'all_customers').catch(() => null);
+      if (supaDoc && Array.isArray(supaDoc.list)) {
+        const currentIds = new Set(customers.map((c) => c.id));
+        for (const existingC of supaDoc.list) {
+          if (existingC?.id && existingC.id !== record.id && !currentIds.has(existingC.id)) {
+            customers.push(existingC);
+            currentIds.add(existingC.id);
+          }
+        }
+      }
+    } catch {}
 
     await saveCustomersAsync(customers);
 

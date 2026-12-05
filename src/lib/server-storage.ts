@@ -295,6 +295,30 @@ export function safeReadDataFile<T = any>(filename: string, fallback: T): T {
 }
 
 /**
+ * Returns true if the given filename has been hydrated from cloud storage in this runtime.
+ */
+export function isDataFileHydrated(filename: string): boolean {
+  return firestoreHydrated.has(filename);
+}
+
+/**
+ * Reads runtime-written /tmp cache ONLY (never static Git-bundled seed files in data/).
+ */
+export function readRuntimeTmpDataFile<T = any>(filename: string, fallback: T): T {
+  if (!filename) return fallback;
+  try {
+    const tmpPath = path.join(TMP_DATA_DIR, filename);
+    if (fs.existsSync(tmpPath)) {
+      const raw = fs.readFileSync(tmpPath, 'utf-8');
+      if (raw.trim()) {
+        return JSON.parse(raw) as T;
+      }
+    }
+  } catch {}
+  return fallback;
+}
+
+/**
  * Invalidate memory cache key
  */
 export function invalidateDataCache(filename: string): void {

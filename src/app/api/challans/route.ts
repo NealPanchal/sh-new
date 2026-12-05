@@ -10,7 +10,14 @@ import {
   saveChallanToFirestoreRest,
   deleteChallanFromFirestoreRest,
 } from '@/lib/server-firestore';
-import { safeReadDataFile, safeWriteDataFile, safeWriteDataFileAsync } from '@/lib/server-storage';
+import {
+  safeReadDataFile,
+  safeWriteDataFile,
+  safeWriteDataFileAsync,
+  syncFromFirestoreIfCold,
+  readRuntimeTmpDataFile,
+  isDataFileHydrated,
+} from '@/lib/server-storage';
 import { sortChallansByNumber } from '@/lib/utils';
 import {
   recordAuditLog,
@@ -268,36 +275,17 @@ async function recordIssuedSequence(challanNumber: string, fallbackDate?: string
   } catch {}
 }
 
-let challansCache: { list: any[]; deletedIds: Set<string>; cloudSynced: boolean; ts: number } | null = null;
-const CHALLANS_CACHE_TTL_MS = 8000;
-
 function invalidateChallansCache() {
-  challansCache = null;
+  // No cross-request memory caching on multi-Lambda serverless (reads always fetch authoritative Supabase state)
 }
 
 async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<{ list: any[]; deletedIds: Set<string>; cloudSynced: boolean }> {
-  if (!includeDeleted && challansCache && Date.now() - challansCache.ts < CHALLANS_CACHE_TTL_MS) {
-    return {
-      list: challansCache.list,
-      deletedIds: challansCache.deletedIds,
-      cloudSynced: challansCache.cloudSynced,
-    };
-  }
-
-  const localChallans = readDb();
   const map = new Map<string, any>();
   const deletedIds = await getDeletedChallanIds();
   let cloudSynced = false;
 
-  for (const c of localChallans) {
-    if (!isValidChallanEntry(c)) continue;
-    if (!includeDeleted && (c.is_deleted || deletedIds.has(c.id))) continue;
-    if (includeDeleted && deletedIds.has(c.id) && !c.is_deleted) continue;
-    map.set(c.id, c);
-  }
-
   try {
-    // Always inspect deleted markers remotely so soft-deleted challans propagate to all Lambdas & browsers
+    // Authoritative cloud read first (Supabase + Firestore fallback) so old Git seed files never resurrect
     const remote = await fetchAllChallansFromFirestore(true);
     if (Array.isArray(remote) && remote.length > 0) {
       cloudSynced = true;
@@ -329,10 +317,34 @@ async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<{ li
     console.warn('mergeLocalAndRemoteChallans remote note:', err);
   }
 
-  const list = Array.from(map.values());
-  if (!includeDeleted && cloudSynced) {
-    challansCache = { list, deletedIds, cloudSynced, ts: Date.now() };
+  // Only fall back to Git-bundled data/challans.json if cloud returned zero records;
+  // otherwise only overlay newer runtime writes from /tmp (never resurrect deleted Git test records).
+  const localChallans = cloudSynced ? readRuntimeTmpDataFile<any[]>('challans.json', []) : readDb();
+  for (const c of localChallans) {
+    if (!isValidChallanEntry(c)) continue;
+    if (!includeDeleted && (c.is_deleted || deletedIds.has(c.id))) continue;
+    if (includeDeleted && deletedIds.has(c.id) && !c.is_deleted) continue;
+    const existing = map.get(c.id);
+    if (!existing) {
+      if (!cloudSynced) {
+        map.set(c.id, c);
+      } else {
+        // Keep brand-new runtime write (<5m) in /tmp in case Supabase read lagged slightly
+        const tLocal = new Date(c.updated_at || c.created_at || 0).getTime();
+        if (Date.now() - tLocal < 300000) {
+          map.set(c.id, c);
+        }
+      }
+    } else {
+      const tExisting = new Date(existing.updated_at || existing.created_at || 0).getTime();
+      const tLocal = new Date(c.updated_at || c.created_at || 0).getTime();
+      if (tLocal > tExisting) {
+        map.set(c.id, c);
+      }
+    }
   }
+
+  const list = Array.from(map.values());
   return { list, deletedIds, cloudSynced };
 }
 
@@ -1187,12 +1199,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Auto-sync customer master & customer sites immediately into server database
+    // Auto-sync customer master & customer sites ONLY after hydrating from Supabase so cold Lambdas never overwrite all_customers
     try {
-      const { getAllCustomers, getSitesByCustomerId } = await import('@/lib/server-accounting');
-      getAllCustomers();
-      if (finalRecord.customer_id) {
-        getSitesByCustomerId(finalRecord.customer_id);
+      await Promise.all([
+        syncFromFirestoreIfCold('customers.json', [], true),
+        syncFromFirestoreIfCold('customer_sites.json', [], true),
+      ]).catch(() => {});
+      if (isDataFileHydrated('customers.json')) {
+        const { getAllCustomers, getSitesByCustomerId } = await import('@/lib/server-accounting');
+        getAllCustomers();
+        if (finalRecord.customer_id) {
+          getSitesByCustomerId(finalRecord.customer_id, challans, false);
+        }
       }
     } catch (syncErr) {
       console.warn('Accounting auto-sync note:', syncErr);

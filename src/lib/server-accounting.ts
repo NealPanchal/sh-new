@@ -13,7 +13,7 @@
 import fs from 'fs';
 import path from 'path';
 import { cleanTallyParticulars } from './utils';
-import { safeReadDataFile, safeWriteDataFile, safeWriteDataFileAsync } from './server-storage';
+import { safeReadDataFile, safeWriteDataFile, safeWriteDataFileAsync, isDataFileHydrated } from './server-storage';
 import { deleteDocFromFirestoreRest } from './server-firestore';
 import { deleteDocFromSupabase } from './server-supabase';
 import {
@@ -249,7 +249,8 @@ export function getAllCustomers(): Customer[] {
     console.warn('Auto-detect customers from challans note:', err);
   }
 
-  if (modified) {
+  // Never persist derived customer changes to cloud unless customers.json was hydrated from cloud first
+  if (modified && isDataFileHydrated('customers.json')) {
     saveCustomers(custs);
   }
   return custs;

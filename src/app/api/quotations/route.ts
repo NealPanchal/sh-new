@@ -11,10 +11,8 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   const session = getAuthenticatedSession(req);
   const { searchParams } = new URL(req.url);
-  if (searchParams.get('fresh') === 'true') {
-    invalidateDataCache('quotations.json');
-  }
-  await syncFromFirestoreIfCold<Quotation[]>('quotations.json', []);
+  invalidateDataCache('quotations.json');
+  await syncFromFirestoreIfCold<Quotation[]>('quotations.json', [], true);
 
   const customerId = searchParams.get('customerId');
   const customerName = (searchParams.get('customerName') || '').toLowerCase().trim();
@@ -110,8 +108,8 @@ export async function POST(req: NextRequest) {
   try {
     // Hydrate quotations and customers BEFORE reading so cold containers never overwrite recent records
     await Promise.all([
-      syncFromFirestoreIfCold<Quotation[]>('quotations.json', []),
-      syncFromFirestoreIfCold('customers.json', []),
+      syncFromFirestoreIfCold<Quotation[]>('quotations.json', [], true),
+      syncFromFirestoreIfCold('customers.json', [], true),
     ]).catch(() => {});
 
     const body = await req.json();
