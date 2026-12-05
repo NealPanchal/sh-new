@@ -109,9 +109,9 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
     cache: 'no-store',
     signal: options.signal || AbortSignal.timeout(timeoutMs),
   });
-  if (res.status === 429) {
-    firestoreCooldownUntil = Date.now() + 60000;
-    console.warn('[Firestore REST] Quota/rate-limit (429) detected; skipping REST calls for 60s');
+  if (res.status === 429 || res.status === 403) {
+    firestoreCooldownUntil = Date.now() + 300000;
+    console.warn(`[Firestore REST] ${res.status} detected; skipping REST calls for 5m`);
   }
   return res;
 }
@@ -211,8 +211,29 @@ export async function fetchAllChallansFromFirestore(includeDeleted = false): Pro
     }
   };
 
-  // Fetch Cloud Firestore individual documents & Supabase in parallel so neither source goes stale
-  const firestorePromise = (async () => {
+  // 1. Read authoritative Supabase bundle + individual rows FIRST (~300ms, unlimited quota)
+  let supabaseHasBundle = false;
+  try {
+    const [supaDoc, supaDocs] = await Promise.all([
+      fetchDocFromSupabase('challans', 'all_challans').catch(() => null),
+      fetchCollectionDocsFromSupabase('challans').catch(() => []),
+    ]);
+    if (supaDoc && Array.isArray(supaDoc.list) && supaDoc.list.length > 0) {
+      supabaseHasBundle = true;
+      for (const c of supaDoc.list) {
+        if (c) mergeRecord(c as Challan);
+      }
+    }
+    if (Array.isArray(supaDocs)) {
+      for (const c of supaDocs) {
+        if (c) mergeRecord(c as Challan);
+      }
+    }
+  } catch { }
+
+  // 2. Fallback to Cloud Firestore scan ONLY when Supabase has no challans bundle yet
+  // (Scanning 300+ Firestore docs on every request exhausts Spark free quota and slows Vercel to 10s timeouts)
+  if (!supabaseHasBundle) {
     try {
       let pageToken = '';
       for (let page = 0; page < 10; page++) {
@@ -220,7 +241,7 @@ export async function fetchAllChallansFromFirestore(includeDeleted = false): Pro
         const res = await fetchWithTimeout(url, {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' },
-        }, 6000);
+        }, 4000);
         if (!res.ok) break;
         const data = await res.json();
         if (Array.isArray(data.documents)) {
@@ -237,60 +258,50 @@ export async function fetchAllChallansFromFirestore(includeDeleted = false): Pro
     } catch (err) {
       console.warn('fetchAllChallansFromFirestore Firestore error:', err);
     }
-  })();
+  }
 
-  const supabasePromise = (async () => {
-    try {
-      const [supaDoc, supaDocs] = await Promise.all([
-        fetchDocFromSupabase('challans', 'all_challans').catch(() => null),
-        fetchCollectionDocsFromSupabase('challans').catch(() => []),
-      ]);
-      if (supaDoc && Array.isArray(supaDoc.list)) {
-        for (const c of supaDoc.list) {
-          if (c) mergeRecord(c as Challan);
-        }
-      }
-      if (Array.isArray(supaDocs)) {
-        for (const c of supaDocs) {
-          if (c) mergeRecord(c as Challan);
-        }
-      }
-    } catch { }
-  })();
-
-  await Promise.all([firestorePromise, supabasePromise]);
   return Array.from(merged.values());
 }
 
 /**
- * Persist or update a challan directly in Cloud Firestore via REST API
+ * Persist or update a challan in Supabase (authoritative) + best-effort Cloud Firestore REST mirror
  */
 export async function saveChallanToFirestoreRest(challan: Challan): Promise<boolean> {
   if (!challan || !challan.id) return false;
 
-  // 1. Dual save to Supabase PostgreSQL (Guaranteed persistence)
+  // 1. Primary save to Supabase PostgreSQL (Guaranteed persistence)
+  let supaOk = false;
   try {
-    await saveDocToSupabase('challans', challan.id, challan);
+    supaOk = await saveDocToSupabase('challans', challan.id, challan);
   } catch { }
 
-  try {
-    const fields = challanToFirestoreFields({
-      ...challan,
-      updated_at: new Date().toISOString(),
-    });
+  // 2. Non-blocking mirror to Firestore unless Supabase failed (in which case try Firestore directly)
+  const patchFirestore = async () => {
+    try {
+      const fields = challanToFirestoreFields({
+        ...challan,
+        updated_at: new Date().toISOString(),
+      });
 
-    const url = `${BASE_FIRESTORE_URL}/challans/${encodeURIComponent(challan.id)}`;
-    const res = await fetchWithTimeout(url, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fields }),
-    });
+      const url = `${BASE_FIRESTORE_URL}/challans/${encodeURIComponent(challan.id)}`;
+      const res = await fetchWithTimeout(url, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields }),
+      });
 
-    return res.ok;
-  } catch (err) {
-    console.warn('saveChallanToFirestoreRest error:', err);
-    return false;
+      return res.ok;
+    } catch (err) {
+      console.warn('saveChallanToFirestoreRest error:', err);
+      return false;
+    }
+  };
+
+  if (supaOk) {
+    void patchFirestore();
+    return true;
   }
+  return await patchFirestore();
 }
 
 /**

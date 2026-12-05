@@ -111,9 +111,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setQuotations(store.getQuotations());
     setIsLoading(false);
 
-    // Initial fetch from Authoritative Server Database APIs (avoids Firestore Spark collection-scan quota exhaustion)
-    import('@/lib/firebase-service').then(async ({ fetchChallansFromServerSynced }) => {
+    // Initial fetch from Authoritative Server Database APIs (flush any unsynced device challans first)
+    import('@/lib/firebase-service').then(async ({ fetchChallansFromServerSynced, flushPendingSyncChallans }) => {
       try {
+        await flushPendingSyncChallans(
+          (id) => store.getChallans().find((c) => c.id === id),
+          (resolved) => {
+            store.updateChallan(resolved.id, {
+              challan_number: resolved.challan_number,
+              pi_number: resolved.pi_number,
+              updated_at: resolved.updated_at,
+            });
+          }
+        ).catch(() => {});
         const serverResult = await fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false }));
         if (serverResult.challans.length > 0) {
           store.syncFromFirebase(serverResult.challans, Boolean(serverResult.cloudSynced));
@@ -215,9 +225,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       const {
         fetchChallansFromServerSynced,
+        flushPendingSyncChallans,
         fetchCustomersFromServer,
         fetchQuotationsFromServer,
       } = await import('@/lib/firebase-service');
+
+      await flushPendingSyncChallans(
+        (id) => store.getChallans().find((c) => c.id === id),
+        (resolved) => {
+          store.updateChallan(resolved.id, {
+            challan_number: resolved.challan_number,
+            pi_number: resolved.pi_number,
+            updated_at: resolved.updated_at,
+          });
+        }
+      ).catch(() => {});
 
       // Use authoritative Server APIs during periodic/resume sync to avoid burning Firestore Spark read quotas
       const [serverResult, serverCust, serverQuotes] = await Promise.all([
@@ -381,7 +403,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       prepared_by: data.prepared_by || (user?.role === 'employee' ? user.name : data.created_by),
     };
 
-    const res = store.createChallan(preparedData, items);
+    const res = store.createChallan(preparedData, items, true);
     let finalRes: Challan = res;
     try {
       const { saveChallanToFirebase } = await import('@/lib/firebase-service');

@@ -210,8 +210,9 @@ export async function safeWriteDataFileAsync<T = any>(filename: string, data: T)
     // Expected on Vercel / AWS Lambda where /var/task is read-only (EROFS)
   }
 
-  // 4. Primary cloud persistence: Supabase PostgreSQL FIRST (fast, ~80ms, no rate limit)
+  // 4. Primary cloud persistence: Supabase PostgreSQL FIRST (fast, ~150ms, no rate limit)
   const mapping = FIRESTORE_SYNC_MAP[filename];
+  let cloudSaved = false;
   if (mapping) {
     const payload = mapping.wrapAs
       ? { [mapping.wrapAs]: data, count: Array.isArray(data) ? data.length : 1 }
@@ -221,23 +222,35 @@ export async function safeWriteDataFileAsync<T = any>(filename: string, data: T)
 
     try {
       const supaOk = await saveDocToSupabase(mapping.collection, mapping.docId, payload);
-      if (supaOk) writtenSuccessfully = true;
+      if (supaOk) {
+        cloudSaved = true;
+        writtenSuccessfully = true;
+      }
     } catch (supaErr) {
       console.warn(`[server-storage] Supabase sync note for ${filename}:`, supaErr);
     }
 
-    // Secondary cloud mirror: Firestore REST bundle doc (strictly bounded timeout, never blocks save)
-    try {
-      await Promise.race([
-        saveDocToFirestoreRest(mapping.collection, mapping.docId, payload),
-        new Promise((resolve) => setTimeout(resolve, 2500)),
-      ]);
-    } catch (syncErr) {
-      console.warn(`[server-storage] Firestore REST sync warning for ${filename}:`, syncErr);
+    // Secondary cloud mirror: fire-and-forget when Supabase succeeded so saves never stall on Firestore 429s
+    if (cloudSaved) {
+      void saveDocToFirestoreRest(mapping.collection, mapping.docId, payload).catch(() => {});
+    } else {
+      try {
+        const fsOk = await Promise.race([
+          saveDocToFirestoreRest(mapping.collection, mapping.docId, payload),
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000)),
+        ]);
+        if (fsOk) {
+          cloudSaved = true;
+          writtenSuccessfully = true;
+        }
+      } catch (syncErr) {
+        console.warn(`[server-storage] Firestore REST sync warning for ${filename}:`, syncErr);
+      }
     }
+    return cloudSaved;
   }
 
-  return writtenSuccessfully || true;
+  return writtenSuccessfully;
 }
 
 /**

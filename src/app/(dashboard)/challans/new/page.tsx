@@ -1242,7 +1242,14 @@ function CreateChallanContent() {
         });
       }
 
-      showToast(`Challan ${challan.challan_number} saved successfully!`);
+      if ((challan as any).__serverSaved === false) {
+        showToast(
+          `Challan ${challan.challan_number} saved on this device — cloud sync is retrying automatically. Please do not clear browser data.`,
+          'info'
+        );
+      } else {
+        showToast(`Challan ${challan.challan_number} saved successfully!`);
+      }
       router.push(`/challans/${challan.id}`);
     } catch (err) {
       showToast('Error saving challan', 'error');

@@ -855,7 +855,8 @@ export function getChallan(id: string): Challan | undefined {
 
 export function createChallan(
   data: Partial<Challan>,
-  items: Partial<ChallanItem>[]
+  items: Partial<ChallanItem>[],
+  skipRemoteSync = false
 ): Challan {
   const now = new Date().toISOString();
   const challanId = data.id || generateId();
@@ -1027,9 +1028,11 @@ export function createChallan(
   addActivityLog(challanId, 'created', `Challan ${challanNumber} created as ${data.status || 'draft'}`);
 
   saveState(state);
-  saveChallanToFirebase(challan).catch((err) =>
-    console.warn('Firebase saveChallan sync:', err)
-  );
+  if (!skipRemoteSync) {
+    saveChallanToFirebase(challan).catch((err) =>
+      console.warn('Firebase createChallan sync:', err)
+    );
+  }
   broadcastChallansUpdate(state.challans);
 
   // Auto-sync challan materials to customer's permanent agreed rates & ensure site is saved
@@ -1351,15 +1354,26 @@ export function syncFromFirebase(firebaseChallans: Challan[], authoritativeServe
   // Merge local and remote safely
   const map = new Map<string, Challan>();
 
-  // 1. Keep local non-deleted challans; only reconcile stale/ghost local records when cloudSynced is strictly true
+  let pendingSyncIds = new Set<string>();
+  if (typeof window !== 'undefined') {
+    try {
+      const rawPending = localStorage.getItem('showhouse_pending_sync_challans');
+      const parsedPending = rawPending ? JSON.parse(rawPending) : [];
+      if (Array.isArray(parsedPending)) {
+        pendingSyncIds = new Set(parsedPending.filter((id) => typeof id === 'string'));
+      }
+    } catch {}
+  }
+
+  // 1. Keep local non-deleted challans; NEVER drop unsynced pending challans or recently created local items
   state.challans.forEach((c) => {
     if (!c || !c.id || c.id === 'all_challans' || c.id.startsWith('all_') || c.is_deleted || deletedSet.has(c.id) || !(c.challan_number || c.customer_name)) {
       return;
     }
-    if (authoritativeServer && activeRemote.length > 0 && !remoteIdSet.has(c.id)) {
+    if (authoritativeServer && activeRemote.length > 0 && !remoteIdSet.has(c.id) && !pendingSyncIds.has(c.id)) {
       const updatedMs = new Date(c.updated_at || c.created_at || 0).getTime();
-      // Retain brand-new local records for 5 minutes while cloud write completes
-      if (nowMs - updatedMs > 300000) {
+      // Retain unconfirmed local records for 60 minutes before assuming stale device ghost
+      if (nowMs - updatedMs > 3600000) {
         return;
       }
     }

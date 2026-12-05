@@ -85,8 +85,38 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
   ]);
 }
 
+const PENDING_SYNC_KEY = 'showhouse_pending_sync_challans';
+
+export function getPendingSyncChallanIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(PENDING_SYNC_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string' && id.trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function markPendingSyncChallan(id: string): void {
+  if (typeof window === 'undefined' || !id) return;
+  try {
+    const set = new Set(getPendingSyncChallanIds());
+    set.add(id);
+    localStorage.setItem(PENDING_SYNC_KEY, JSON.stringify(Array.from(set)));
+  } catch {}
+}
+
+export function clearPendingSyncChallan(id: string): void {
+  if (typeof window === 'undefined' || !id) return;
+  try {
+    const filtered = getPendingSyncChallanIds().filter((x) => x !== id);
+    localStorage.setItem(PENDING_SYNC_KEY, JSON.stringify(filtered));
+  } catch {}
+}
+
 /**
- * Save / Update a challan in Firebase Firestore & Server Database
+ * Save / Update a challan in Server Database & Firebase Firestore
  * Returns the server-resolved challan (with guaranteed unique challan_number & pi_number).
  */
 export async function saveChallanToFirebase(challan: Challan): Promise<Challan> {
@@ -97,38 +127,54 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
     updated_at: new Date().toISOString(),
   });
 
-  // 1. Authoritative Server DB save first so concurrent staff never get duplicate numbers
+  if (typeof window !== 'undefined' && challan?.id) {
+    markPendingSyncChallan(challan.id);
+  }
+
+  // 1. Authoritative Server DB save first (with 1 automatic retry) so concurrent staff never get duplicate numbers
   let serverSaved = false;
   if (typeof window !== 'undefined') {
-    try {
-      const token = getClientAuthToken();
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
+    const token = getClientAuthToken();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
 
-      const res = await fetch('/api/challans', {
-        method: 'POST',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        signal: AbortSignal.timeout(20000),
-        headers,
-        body: JSON.stringify({ challan: data }),
-      });
-      if (res.ok) {
-        const resJson = await res.json().catch(() => null);
-        if (resJson?.success && resJson?.challan) {
-          finalChallan = resJson.challan as Challan;
-          serverSaved = true;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch('/api/challans', {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          signal: AbortSignal.timeout(15000),
+          headers,
+          body: JSON.stringify({ challan: data }),
+        });
+        if (res.ok) {
+          const resJson = await res.json().catch(() => null);
+          if (resJson?.success && resJson?.challan) {
+            finalChallan = resJson.challan as Challan;
+            serverSaved = true;
+            clearPendingSyncChallan(finalChallan.id);
+            break;
+          }
+        } else {
+          const errJson = await res.json().catch(() => ({}));
+          console.error(`Server DB save error (attempt ${attempt + 1}):`, res.status, errJson);
+          if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+            break;
+          }
         }
-      } else {
-        const errJson = await res.json().catch(() => ({}));
-        console.error('Server DB save error:', res.status, errJson);
+      } catch (err) {
+        console.warn(`Server DB sync network error (attempt ${attempt + 1}):`, err);
       }
-    } catch (err) {
-      console.warn('Server DB sync network error:', err);
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 400));
+      }
     }
   }
+
+  (finalChallan as any).__serverSaved = serverSaved;
 
   // 2. Mirror ONLY server-verified challan (with server-assigned sequential number) to Cloud Firestore
   if (serverSaved || typeof window === 'undefined') {
@@ -146,6 +192,29 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
   }
 
   return finalChallan;
+}
+
+export async function flushPendingSyncChallans(
+  getChallanById: (id: string) => Challan | undefined,
+  onSynced?: (resolved: Challan) => void
+): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const pendingIds = getPendingSyncChallanIds();
+  if (pendingIds.length === 0) return;
+
+  for (const id of pendingIds) {
+    const ch = getChallanById(id);
+    if (!ch || ch.is_deleted) {
+      clearPendingSyncChallan(id);
+      continue;
+    }
+    try {
+      const resolved = await saveChallanToFirebase(ch);
+      if ((resolved as any).__serverSaved && onSynced) {
+        onSynced(resolved);
+      }
+    } catch {}
+  }
 }
 
 /**

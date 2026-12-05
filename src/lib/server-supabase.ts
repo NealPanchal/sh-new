@@ -9,19 +9,8 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 let supabaseClient: SupabaseClient | null = null;
 let cachedSupabaseUrl = '';
 let cachedSupabaseKey = '';
-let supabaseCooldownUntil = 0;
 
-const SUPABASE_TIMEOUT_MS = 3500;
-const SUPABASE_COOLDOWN_MS = 12000;
-
-function isSupabaseInCooldown(): boolean {
-  return Date.now() < supabaseCooldownUntil;
-}
-
-function triggerSupabaseCooldown(errMsg?: string) {
-  supabaseCooldownUntil = Date.now() + SUPABASE_COOLDOWN_MS;
-  console.warn(`[Supabase] Entering ${SUPABASE_COOLDOWN_MS / 1000}s cooldown after error/timeout:`, errMsg || 'timeout');
-}
+const SUPABASE_TIMEOUT_MS = 7000;
 
 export function getSupabase(): SupabaseClient {
   const url =
@@ -57,7 +46,6 @@ export function getSupabase(): SupabaseClient {
 }
 
 async function withSupabaseTimeout<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
-  if (isSupabaseInCooldown()) return fallback;
   try {
     return await Promise.race([
       fn(),
@@ -66,16 +54,13 @@ async function withSupabaseTimeout<T>(fn: () => Promise<T>, fallback: T): Promis
       ),
     ]);
   } catch (err: any) {
-    const msg = err?.message || String(err);
-    if (msg.includes('timed out') || msg.includes('aborted') || msg.includes('TimeoutError')) {
-      triggerSupabaseCooldown(msg);
-    }
+    console.warn('[Supabase] query warning:', err?.message || err);
     return fallback;
   }
 }
 
 /**
- * Universal document saver to Supabase showhouse_store
+ * Universal document saver to Supabase showhouse_store (with 1 automatic retry on transient failure)
  */
 export async function saveDocToSupabase(
   collection: string,
@@ -83,34 +68,36 @@ export async function saveDocToSupabase(
   data: Record<string, any>
 ): Promise<boolean> {
   if (!collection || !docId || !data) return false;
-  return withSupabaseTimeout(async () => {
-    try {
-      const supabase = getSupabase();
-      const cleanColl = String(collection).trim().toLowerCase();
-      const cleanId = String(docId).trim().toLowerCase();
+  const cleanColl = String(collection).trim().toLowerCase();
+  const cleanId = String(docId).trim().toLowerCase();
+  const row = {
+    collection: cleanColl,
+    doc_id: cleanId,
+    data: data,
+    updated_at: new Date().toISOString(),
+  };
 
-      const { error } = await supabase
-        .from('showhouse_store')
-        .upsert(
-          {
-            collection: cleanColl,
-            doc_id: cleanId,
-            data: data,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'collection,doc_id' }
-        );
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ok = await withSupabaseTimeout(async () => {
+      try {
+        const supabase = getSupabase();
+        const { error } = await supabase
+          .from('showhouse_store')
+          .upsert(row, { onConflict: 'collection,doc_id' });
 
-      if (error) {
-        console.warn(`[Supabase] saveDoc error (${cleanColl}/${cleanId}):`, error.message);
+        if (error) {
+          console.warn(`[Supabase] saveDoc error (${cleanColl}/${cleanId}) attempt ${attempt + 1}:`, error.message);
+          return false;
+        }
+        return true;
+      } catch (err: any) {
+        console.warn(`[Supabase] saveDoc exception attempt ${attempt + 1}:`, err?.message || err);
         return false;
       }
-      return true;
-    } catch (err: any) {
-      console.warn(`[Supabase] saveDoc exception:`, err?.message || err);
-      return false;
-    }
-  }, false);
+    }, false);
+    if (ok) return true;
+  }
+  return false;
 }
 
 /**
