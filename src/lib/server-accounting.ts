@@ -294,7 +294,11 @@ export function saveCustomerSites(sites: CustomerSite[]): void {
   writeJsonFile('customer_sites.json', sites, false);
 }
 
-export function getSitesByCustomerId(customerId: string, externalChallans?: Challan[]): CustomerSite[] {
+export function getSitesByCustomerId(
+  customerId: string,
+  externalChallans?: Challan[],
+  persistDerived = false
+): CustomerSite[] {
   const all = getCustomerSites();
   const allCusts = getAllCustomers();
   const cust = allCusts.find(
@@ -339,17 +343,12 @@ export function getSitesByCustomerId(customerId: string, externalChallans?: Chal
       const cCustId = (c.customer_id || '').trim().toLowerCase();
       const cCustName = (c.customer_name || '').trim().toLowerCase();
 
+      if (custId && cCustId === custId) return true;
+      if (cCustId && cCustId.startsWith('cust_') && custId && cCustId !== custId) return false;
       if (targetId && (cCustId === targetId || cCustName === targetId)) return true;
-      if (targetId && (cCustName.includes(targetId) || targetId.includes(cCustName))) return true;
-      if (custId && (cCustId === custId || cCustName === custId)) return true;
-      if (custName && (cCustName === custName || cCustName.includes(custName) || custName.includes(cCustName))) return true;
-      if (custBiz && (cCustName === custBiz || cCustName.includes(custBiz) || custBiz.includes(cCustName))) return true;
-      if (
-        (targetId === 'cust_rk_sales' || targetId.includes('rk') || custName.includes('rk')) &&
-        (cCustName.includes('r k') || cCustName.includes('rk sales'))
-      ) {
-        return true;
-      }
+      if (custId && cCustName === custId) return true;
+      if (custName && (cCustName === custName || cCustId === custName)) return true;
+      if (custBiz && (cCustName === custBiz || cCustId === custBiz)) return true;
       return false;
     };
 
@@ -425,7 +424,7 @@ export function getSitesByCustomerId(customerId: string, externalChallans?: Chal
       });
     });
 
-    if (modified) {
+    if (modified && persistDerived) {
       saveCustomerSites(all);
     }
   } catch (err) {
