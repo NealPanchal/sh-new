@@ -118,10 +118,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           fetchChallansFromFirebase().catch(() => []),
           fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false })),
         ]);
-        if (serverResult.challans.length > 0) {
-          store.syncFromFirebase(serverResult.challans, true);
-        } else if (firestoreChallans.length > 0) {
+        if (firestoreChallans.length > 0) {
           store.syncFromFirebase(firestoreChallans, false);
+        }
+        if (serverResult.challans.length > 0) {
+          store.syncFromFirebase(serverResult.challans, false);
         }
         if (firestoreChallans.length > 0 || serverResult.challans.length > 0) {
           setChallans([...store.getChallans()]);
@@ -262,7 +263,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ]);
 
       if (serverResult.challans.length > 0) {
-        store.syncFromFirebase(serverResult.challans, true);
+        store.syncFromFirebase(serverResult.challans, false);
         setChallans([...store.getChallans()]);
       }
 
