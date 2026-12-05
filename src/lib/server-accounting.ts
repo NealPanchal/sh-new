@@ -2045,13 +2045,36 @@ export function computeCustomerLedger(
   const addedReturnKeys = new Set<string>();
   const addedChallanAdvanceKeys = new Set<string>();
 
+  // Helper to normalize any date string (ISO, DD-MM-YYYY, DD/MM/YYYY, YYYY-MM-DD) to YYYY-MM-DD
+  const normalizeDateYmd = (rawDate?: string | null): string => {
+    if (!rawDate) return '';
+    const s = String(rawDate).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    const dmy = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})/);
+    if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+    const parsed = new Date(s);
+    if (!isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
+    return s;
+  };
+
+  // Universal site filter matcher when options.siteName is active
+  const targetSiteLower = (options?.siteName && options.siteName !== 'all')
+    ? options.siteName.trim().toLowerCase()
+    : '';
+  const matchesSiteOption = (recSiteName?: string | null, fallbackText?: string | null): boolean => {
+    if (!targetSiteLower) return true;
+    const s = (recSiteName || '').trim().toLowerCase();
+    const f = (fallbackText || '').trim().toLowerCase();
+    return s === targetSiteLower || s.includes(targetSiteLower) || f.includes(targetSiteLower);
+  };
+
   // 1. Manual Ledger Entries (processed first so manual overrides & admin edits take precedence)
   manualEntries.forEach((mle) => {
     if ((mle as any).is_cleared || (mle as any).cleared_at || (mle as any).is_deleted) return;
     if (!isMatchCust(mle.customer_id, mle.customer_name || mle.customer_id)) {
       return;
     }
-    if (options?.siteName && mle.site_name && mle.site_name.toLowerCase() !== options.siteName.toLowerCase()) return;
+    if (!matchesSiteOption(mle.site_name, mle.particulars)) return;
 
     // Auto-heal any legacy entry with payment mode / "To By Cash" having debit > 0
     const isPaymentMode =
@@ -2069,21 +2092,20 @@ export function computeCustomerLedger(
 
     // CRITICAL: Only DEBIT manual entries (sales challan adjustments) override sales challans.
     // A Credit receipt (payment) referencing the challan number must NEVER suppress the challan debit!
+    const isAdvanceOverride =
+      !isDebit &&
+      ((mle.payment_type && /advance/i.test(mle.payment_type)) ||
+        (mle.particulars && /(advance\s*payment|by\s+payment\s*-\s*challan)/i.test(mle.particulars)));
     if (isDebit) {
       const refKey = (mle.voucher_no || '').trim().toLowerCase();
       const idKey = (mle.challan_id || '').toLowerCase();
       if (refKey) addedChallanKeys.add(refKey);
       if (idKey) addedChallanKeys.add(idKey);
-    } else {
-      const isAdvanceOverride =
-        (mle.payment_type && /advance/i.test(mle.payment_type)) ||
-        (mle.particulars && /(advance\s*payment|by\s+payment\s*-\s*challan)/i.test(mle.particulars));
-      if (isAdvanceOverride) {
-        const refKey = (mle.voucher_no || '').trim().toLowerCase();
-        const idKey = (mle.challan_id || '').toLowerCase();
-        if (refKey) addedChallanAdvanceKeys.add(refKey);
-        if (idKey) addedChallanAdvanceKeys.add(idKey);
-      }
+    } else if (isAdvanceOverride) {
+      const refKey = (mle.voucher_no || '').trim().toLowerCase();
+      const idKey = (mle.challan_id || '').toLowerCase();
+      if (refKey) addedChallanAdvanceKeys.add(refKey);
+      if (idKey) addedChallanAdvanceKeys.add(idKey);
     }
 
     let linkedId = mle.challan_id;
@@ -2125,6 +2147,7 @@ export function computeCustomerLedger(
       credit: Number(mle.credit) || 0,
       challan_id: linkedId,
       is_paid: isPaid,
+      ...(isAdvanceOverride ? { is_advance: true } : {}),
       created_at: mle.created_at,
       last_updated: mle.last_updated || (revs ? revs.timestamp : undefined),
       updated_by: mle.updated_by || (revs ? revs.edited_by : undefined),
@@ -2145,7 +2168,7 @@ export function computeCustomerLedger(
     if (!isChallanApprovedForLedger(c)) return;
 
     if (options?.siteId && c.site_id && c.site_id !== options.siteId) return;
-    if (options?.siteName && c.site_name && c.site_name.toLowerCase() !== options.siteName.toLowerCase()) return;
+    if (!matchesSiteOption(c.site_name || c.delivery_address, c.delivery_address)) return;
 
     // Skip if already overridden by manual entry
     if (c.id && addedChallanKeys.has(c.id.toLowerCase())) return;
@@ -2235,7 +2258,7 @@ export function computeCustomerLedger(
       return;
     }
     if (options?.siteId && p.site_id && p.site_id !== options.siteId) return;
-    if (options?.siteName && p.site_name && p.site_name.toLowerCase() !== options.siteName.toLowerCase()) return;
+    if (!matchesSiteOption(p.site_name, p.notes)) return;
 
     const amt = Number(p.amount) || 0;
     if (amt > 0) {
@@ -2245,6 +2268,10 @@ export function computeCustomerLedger(
 
       const mode = (p.payment_mode || '').toLowerCase();
       const isAdvPayment = Boolean((p as any).is_advance) || mode === 'advance' || mode === 'advance_payment' || /advance/i.test(p.notes || '');
+      if (isAdvPayment) {
+        if (p.challan_id) addedChallanAdvanceKeys.add(String(p.challan_id).toLowerCase());
+        if (p.challan_number) addedChallanAdvanceKeys.add(String(p.challan_number).trim().toLowerCase());
+      }
       if (isAdvPayment) {
         paymentTypeLabel = 'Advance Payment';
         particularsLabel = p.reference_no
@@ -2303,7 +2330,7 @@ export function computeCustomerLedger(
     if (c.is_deleted || (c as any).is_cleared || (c as any).cleared_at || c.status === 'cancelled' || c.status === 'void') return;
     if (!isMatchCust(c.customer_id, c.customer_name)) return;
     if (options?.siteId && c.site_id && c.site_id !== options.siteId) return;
-    if (options?.siteName && c.site_name && c.site_name.toLowerCase() !== options.siteName.toLowerCase()) return;
+    if (!matchesSiteOption(c.site_name || c.delivery_address, c.delivery_address)) return;
 
     const advAmt = Number(c.advance_payment) || 0;
     if (advAmt > 0) {
@@ -2340,7 +2367,7 @@ export function computeCustomerLedger(
     if ((q as any).is_cleared || (q as any).cleared_at || (q as any).is_deleted) return;
     if (!isMatchCust(q.customer_id, q.customer_name)) return;
     if (options?.siteId && q.site_id && q.site_id !== options.siteId) return;
-    if (options?.siteName && q.site_name && q.site_name.toLowerCase() !== options.siteName.toLowerCase()) return;
+    if (!matchesSiteOption(q.site_name || q.delivery_address, q.delivery_address)) return;
 
     const advAmt = Number(q.advance_payment) || 0;
     if (advAmt <= 0) return;
@@ -2381,7 +2408,7 @@ export function computeCustomerLedger(
       return;
     }
     if (options?.siteId && gr.site_id && gr.site_id !== options.siteId) return;
-    if (options?.siteName && gr.site_name && gr.site_name.toLowerCase() !== options.siteName.toLowerCase()) return;
+    if (!matchesSiteOption(gr.site_name, gr.challan_number)) return;
 
     // Skip if already included via manual credit note vch_gr_* so we never double-count
     const grIdL = (gr.id || '').trim().toLowerCase();
@@ -2430,7 +2457,7 @@ export function computeCustomerLedger(
       return;
     }
     if (options?.siteId && adj.site_id && adj.site_id !== options.siteId) return;
-    if (options?.siteName && adj.site_name && adj.site_name.toLowerCase() !== options.siteName.toLowerCase()) return;
+    if (!matchesSiteOption(adj.site_name, adj.reason)) return;
 
     const amt = Number(adj.amount) || 0;
     if (amt <= 0) return;
@@ -2464,6 +2491,11 @@ export function computeCustomerLedger(
     }
   });
 
+  // Normalize entry dates once so sorting and YYYY-MM-DD range filtering handle ISO timestamps reliably
+  rawEntries.forEach((e) => {
+    e.date = normalizeDateYmd(e.date) || e.date;
+  });
+
   // Sort raw entries chronologically downwards (oldest at top, newest at bottom)
   // On the same date/day: Debit entries first, then Credit entries below it
   rawEntries.sort((a, b) => {
@@ -2477,13 +2509,34 @@ export function computeCustomerLedger(
     return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
   });
 
-  // 1. Calculate Period Opening Balance (Base opening balance + all transactions before fromDate)
-  let periodOpeningBalance = openingBalance;
-  if (options?.fromDate) {
+  // Filter by voucher type first if specified (and site/type filters do not carry party-wide opening balances)
+  const isSiteFiltered = Boolean(targetSiteLower || options?.siteId);
+  const isTypeFiltered = Boolean(options?.typeFilter && options.typeFilter !== 'all');
+  const fromYmd = options?.fromDate ? normalizeDateYmd(options.fromDate) : '';
+  const toYmd = options?.toDate ? normalizeDateYmd(options.toDate) : '';
+
+  let poolForPeriod = rawEntries;
+  if (isTypeFiltered) {
+    const tf = options!.typeFilter!.toLowerCase();
+    if (tf.includes('challan') || tf.includes('party')) {
+      poolForPeriod = poolForPeriod.filter(
+        (e) =>
+          e.source_type === 'challan' ||
+          e.voucher_type === 'sales_gst' ||
+          (e.payment_type || '').toLowerCase().includes('sales')
+      );
+    } else {
+      poolForPeriod = poolForPeriod.filter((e) => (e.payment_type || '').toLowerCase().includes(tf));
+    }
+  }
+
+  // 1. Calculate Period Opening Balance (Base opening balance + all transactions before fromDate when unfiltered by site/type)
+  let periodOpeningBalance = (isSiteFiltered || isTypeFiltered) ? 0 : openingBalance;
+  if (fromYmd && !isSiteFiltered && !isTypeFiltered) {
     let preDebits = 0;
     let preCredits = 0;
-    rawEntries.forEach((e) => {
-      if (e.date < options.fromDate!) {
+    poolForPeriod.forEach((e) => {
+      if (e.date && e.date < fromYmd) {
         preDebits += e.debit;
         preCredits += e.credit;
       }
@@ -2492,25 +2545,12 @@ export function computeCustomerLedger(
   }
 
   // 2. Filter by date range if provided
-  let filtered = rawEntries;
-  if (options?.fromDate) {
-    filtered = filtered.filter((e) => e.date >= options.fromDate!);
+  let filtered = poolForPeriod;
+  if (fromYmd) {
+    filtered = filtered.filter((e) => !e.date || e.date >= fromYmd);
   }
-  if (options?.toDate) {
-    filtered = filtered.filter((e) => e.date <= options.toDate!);
-  }
-  if (options?.typeFilter && options.typeFilter !== 'all') {
-    const tf = options.typeFilter.toLowerCase();
-    if (tf.includes('challan') || tf.includes('party')) {
-      filtered = filtered.filter(
-        (e) =>
-          e.source_type === 'challan' ||
-          e.voucher_type === 'sales_gst' ||
-          (e.payment_type || '').toLowerCase().includes('sales')
-      );
-    } else {
-      filtered = filtered.filter((e) => (e.payment_type || '').toLowerCase().includes(tf));
-    }
+  if (toYmd) {
+    filtered = filtered.filter((e) => !e.date || e.date <= toYmd);
   }
 
   // 3. Calculate Running Balance starting from periodOpeningBalance

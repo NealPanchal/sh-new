@@ -1004,6 +1004,7 @@ function MasterPartyLedgerContent() {
       if (siteFilter && siteFilter !== 'all') params.append('siteName', siteFilter);
 
       const buildSingleCustomerLedger = (inputBase: any, liveGoodsReturns: any[]) => {
+        const hasServerLedger = Boolean(inputBase);
         const baseLedger = inputBase || {
           openingBalance: Number(custObj?.opening_balance) || 0,
           totalDebit: 0,
@@ -1124,6 +1125,10 @@ function MasterPartyLedgerContent() {
           if ((vch && existingRefKeys.has(vch)) || (cId && existingChallanIds.has(cId))) return;
           if (!isChallanLedgerEligible(c)) return;
           if ((cId && deletedRefs.has(cId)) || (vch && deletedRefs.has(vch))) return;
+          if (siteFilter && siteFilter !== 'all') {
+            const cSite = (c.site_name || c.delivery_address || '').trim().toLowerCase();
+            if (!cSite.includes(siteFilter.trim().toLowerCase())) return;
+          }
 
           const itemsList = Array.isArray(c.items) ? c.items : [];
           const itemsFallbackSum = itemsList.reduce((sum: number, it: any) => {
@@ -1260,12 +1265,20 @@ function MasterPartyLedgerContent() {
         const challanAdvQuotationIds = new Set<string>();
         currentContextChallans.forEach((c: any) => {
           if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return;
-          const cId = (c.customer_id || '').toLowerCase();
-          const cName = (c.customer_name || '').toLowerCase();
+          const cId = (c.customer_id || '').trim().toLowerCase();
+          const cName = (c.customer_name || '').trim().toLowerCase();
+          const cIdForeign = Boolean(cId && cId.startsWith('cust_') && targetId && cId !== targetId);
           const matchC =
             (targetId && (cId === targetId || cName === targetId)) ||
-            (targetName && (cName === targetName || cName.includes(targetName) || targetName.includes(cName)));
+            (!cIdForeign && targetName && (cName === targetName || cId === targetName));
           if (!matchC) return;
+
+          const advId = `adv_ch_${c.id}`;
+          if (deletedRefs.has(advId.toLowerCase())) return;
+          if (siteFilter && siteFilter !== 'all') {
+            const cSite = (c.site_name || c.delivery_address || '').trim().toLowerCase();
+            if (!cSite.includes(siteFilter.trim().toLowerCase())) return;
+          }
 
           const adv = Number(c.advance_payment) || 0;
           if (adv <= 0) return;
@@ -1273,7 +1286,7 @@ function MasterPartyLedgerContent() {
           if (hasAdvanceForRef(c.challan_number, c.id)) return;
 
           mergedEntries.push({
-            id: `adv_ch_${c.id}`,
+            id: advId,
             date: toInputDateFormat(c.challan_date || c.created_at),
             particulars: `By Advance Payment (${c.challan_number})`,
             reference: c.challan_number || 'CH',
@@ -1295,12 +1308,20 @@ function MasterPartyLedgerContent() {
 
         (contextQuotationsRef.current || []).forEach((q: any) => {
           if (q.is_deleted || q.is_cleared || q.cleared_at) return;
-          const qId = (q.customer_id || '').toLowerCase();
-          const qName = (q.customer_name || '').toLowerCase();
+          const qId = (q.customer_id || '').trim().toLowerCase();
+          const qName = (q.customer_name || '').trim().toLowerCase();
+          const qIdForeign = Boolean(qId && qId.startsWith('cust_') && targetId && qId !== targetId);
           const matchQ =
             (targetId && (qId === targetId || qName === targetId)) ||
-            (targetName && (qName === targetName || qName.includes(targetName) || targetName.includes(qName)));
+            (!qIdForeign && targetName && (qName === targetName || qId === targetName));
           if (!matchQ) return;
+
+          const advQtId = `adv_qt_${q.id}`;
+          if (deletedRefs.has(advQtId.toLowerCase())) return;
+          if (siteFilter && siteFilter !== 'all') {
+            const qSite = (q.site_name || q.delivery_address || '').trim().toLowerCase();
+            if (!qSite.includes(siteFilter.trim().toLowerCase())) return;
+          }
 
           const adv = Number(q.advance_payment) || 0;
           if (adv <= 0) return;
@@ -1314,7 +1335,7 @@ function MasterPartyLedgerContent() {
           if (hasAdvanceForRef(q.quotation_number, null)) return;
 
           mergedEntries.push({
-            id: `adv_qt_${q.id}`,
+            id: advQtId,
             date: toInputDateFormat(q.quotation_date || q.created_at),
             particulars: `By Advance Payment (${q.quotation_number})`,
             reference: q.quotation_number || 'QT',
@@ -1390,7 +1411,54 @@ function MasterPartyLedgerContent() {
           return new Date(a.created_at || a.date).getTime() - new Date(b.created_at || b.date).getTime();
         });
 
-        let running = baseLedger.openingBalance || 0;
+        // Apply active voucher type, date range, and site filters uniformly so offline/client-merged entries never bypass filters
+        const isSiteOrTypeFiltered =
+          Boolean(siteFilter && siteFilter !== 'all') ||
+          Boolean(typeFilter && typeFilter !== 'all');
+        let effectiveOpening = isSiteOrTypeFiltered ? 0 : (Number(baseLedger.openingBalance) || 0);
+
+        if (typeFilter && typeFilter !== 'all') {
+          const tf = typeFilter.toLowerCase();
+          if (tf.includes('challan') || tf.includes('party')) {
+            mergedEntries = mergedEntries.filter(
+              (e: any) =>
+                e.source_type === 'challan' ||
+                e.voucher_type === 'sales_gst' ||
+                (e.payment_type || '').toLowerCase().includes('sales')
+            );
+          } else {
+            mergedEntries = mergedEntries.filter((e: any) => (e.payment_type || '').toLowerCase().includes(tf));
+          }
+        }
+
+        const fromYmd = fromDate ? toInputDateFormat(fromDate) : '';
+        const toYmd = toDate ? toInputDateFormat(toDate) : '';
+        if (!hasServerLedger && fromYmd && !isSiteOrTypeFiltered) {
+          let preDr = 0;
+          let preCr = 0;
+          mergedEntries.forEach((e: any) => {
+            const ed = toInputDateFormat(e.date);
+            if (ed && ed < fromYmd) {
+              preDr += Number(e.debit) || 0;
+              preCr += Number(e.credit) || 0;
+            }
+          });
+          effectiveOpening = Math.round((effectiveOpening + preDr - preCr) * 100) / 100;
+        }
+        if (fromYmd) {
+          mergedEntries = mergedEntries.filter((e: any) => {
+            const ed = toInputDateFormat(e.date);
+            return !ed || ed >= fromYmd;
+          });
+        }
+        if (toYmd) {
+          mergedEntries = mergedEntries.filter((e: any) => {
+            const ed = toInputDateFormat(e.date);
+            return !ed || ed <= toYmd;
+          });
+        }
+
+        let running = effectiveOpening;
         let totDebit = 0;
         let totCredit = 0;
         mergedEntries = mergedEntries.map((e) => {
@@ -1402,6 +1470,7 @@ function MasterPartyLedgerContent() {
 
         return {
           ...baseLedger,
+          openingBalance: effectiveOpening,
           totalDebit: Math.round(totDebit * 100) / 100,
           totalCredit: Math.round(totCredit * 100) / 100,
           closingBalance: running,
@@ -1632,12 +1701,50 @@ function MasterPartyLedgerContent() {
     const siteCredits = displayEntries.reduce((sum, e) => sum + (Number(e.credit) || 0), 0);
     return {
       siteName: siteFilter,
-      totalDebit: siteDebits,
-      totalCredit: siteCredits,
-      balance: siteDebits - siteCredits,
+      totalDebit: Math.round(siteDebits * 100) / 100,
+      totalCredit: Math.round(siteCredits * 100) / 100,
+      balance: Math.round((siteDebits - siteCredits) * 100) / 100,
       entryCount: displayEntries.length,
     };
   }, [siteFilter, displayEntries]);
+
+  // Unified ledger subtotal / closing / balanced total calculation derived directly from displayed entries
+  const isClientFiltered =
+    siteFilter !== 'all' ||
+    Boolean(searchChallanNo.trim()) ||
+    Boolean(typeFilter && typeFilter !== 'all');
+
+  const ledgerSummaryTotals = useMemo(() => {
+    const opBal = isClientFiltered ? 0 : (Number(ledgerData.openingBalance) || 0);
+    const opDr = opBal > 0 ? opBal : 0;
+    const opCr = opBal < 0 ? Math.abs(opBal) : 0;
+    const entriesDebit = Math.round(displayEntries.reduce((sum, e) => sum + (Number(e.debit) || 0), 0) * 100) / 100;
+    const entriesCredit = Math.round(displayEntries.reduce((sum, e) => sum + (Number(e.credit) || 0), 0) * 100) / 100;
+    const subtotalDebit = Math.round((opDr + entriesDebit) * 100) / 100;
+    const subtotalCredit = Math.round((opCr + entriesCredit) * 100) / 100;
+    const netClosing = Math.round((subtotalDebit - subtotalCredit) * 100) / 100;
+    const isNetDebit = netClosing >= 0;
+    const closingAbs = Math.abs(netClosing);
+    const balancedTotal = Math.round(
+      Math.max(
+        subtotalDebit + (!isNetDebit ? closingAbs : 0),
+        subtotalCredit + (isNetDebit ? closingAbs : 0)
+      ) * 100
+    ) / 100;
+    return {
+      opBal,
+      opDr,
+      opCr,
+      entriesDebit,
+      entriesCredit,
+      subtotalDebit,
+      subtotalCredit,
+      netClosing,
+      isNetDebit,
+      closingAbs,
+      balancedTotal,
+    };
+  }, [isClientFiltered, ledgerData.openingBalance, displayEntries]);
 
   // Filtered list of all parties in Overall Summary mode
   const filteredAllParties = useMemo(() => {
@@ -1960,17 +2067,19 @@ function MasterPartyLedgerContent() {
   const { reconciledSites, sitesSummary } = useMemo(() => {
     // 1. Determine active scope based on customer and period
     const activeEntries = isRKSales ? period2Entries : displayEntries;
-    const activeOpening = isRKSales ? period1Closing : (ledgerData.openingBalance || 0);
+    const activeOpening = isRKSales ? period1Closing : ledgerSummaryTotals.opBal;
 
     const targetCustId = (selectedCustomerId || '').trim().toLowerCase();
     const custName = (selectedCustomer?.name || '').trim().toLowerCase();
 
-    // 2. Collect all active customer challans
+    // 2. Collect all active customer challans (strict ID/name equality to avoid substring cross-party leaks)
     const activeChallans = (contextChallans || []).filter((c: any) => {
-      const cId = (c.customer_id || '').toLowerCase();
-      const cName = (c.customer_name || '').toLowerCase();
-      const matchCust = (targetCustId && (cId === targetCustId || cName === targetCustId)) ||
-                        (custName && (cName === custName || cName.includes(custName)));
+      const cId = (c.customer_id || '').trim().toLowerCase();
+      const cName = (c.customer_name || '').trim().toLowerCase();
+      const cIdForeign = Boolean(cId && cId.startsWith('cust_') && targetCustId && cId !== targetCustId);
+      const matchCust =
+        (targetCustId && (cId === targetCustId || cName === targetCustId)) ||
+        (!cIdForeign && custName && (cName === custName || cId === custName));
       return matchCust && !c.is_deleted && c.status !== 'cancelled' && c.status !== 'void';
     });
 
@@ -2190,8 +2299,7 @@ function MasterPartyLedgerContent() {
     period2Entries,
     displayEntries,
     period1Closing,
-    ledgerData.openingBalance,
-    ledgerData.closingBalance,
+    ledgerSummaryTotals.opBal,
     ledgerData.sites,
     selectedCustomerId,
     selectedCustomer,
@@ -3139,9 +3247,13 @@ function MasterPartyLedgerContent() {
         };
       });
 
-      // 2. Client context store update if challan
+      // 2. Client context store update ONLY when editing an actual sales challan entry (never clobber challan from payment/return edits)
+      const isActualChallanEntry =
+        editingEntry.source_type === 'challan' ||
+        editingEntry.voucher_type === 'sales_gst' ||
+        editingEntry.id.startsWith('entry_ch_');
       const chId = editingEntry.challan_id || (editingEntry.id.startsWith('entry_ch_') ? editingEntry.id.replace(/^entry_ch_/, '') : '');
-      if (chId && updateChallan) {
+      if (isActualChallanEntry && chId && updateChallan) {
         await updateChallan(chId, {
           total_amount: isDebit ? numAmt : undefined,
           site_name: editEntrySiteName.trim() || undefined,
@@ -3210,9 +3322,9 @@ function MasterPartyLedgerContent() {
   // Calculated effective closing balance & settled status
   const effectiveClosingBalance = isRKSales
     ? period2Calculations.finalClosing
-    : (ledgerData.verifiedClosingBalance ?? ledgerData.closingBalance ?? 0);
+    : ledgerSummaryTotals.netClosing;
   const isAccountSettled =
-    (isRKSales ? period2Calculations.totalDebits > 0 : (ledgerData.totalDebit || 0) > 0) &&
+    (isRKSales ? period2Calculations.totalDebits > 0 : ledgerSummaryTotals.subtotalDebit > 0) &&
     effectiveClosingBalance <= 0;
 
   // Record Payment Received
@@ -3299,9 +3411,9 @@ function MasterPartyLedgerContent() {
       customer: selectedCustomer,
       fromDate,
       toDate,
-      openingBalance: isRKSales ? 27500 : (Number(ledgerData.openingBalance) || 0),
-      totalDebit: isRKSales ? period2Calculations.totalDebits : ledgerData.totalDebit,
-      totalCredit: isRKSales ? period2Calculations.totalCredits : ledgerData.totalCredit,
+      openingBalance: isRKSales ? 27500 : ledgerSummaryTotals.opBal,
+      totalDebit: isRKSales ? period2Calculations.totalDebits : ledgerSummaryTotals.entriesDebit,
+      totalCredit: isRKSales ? period2Calculations.totalCredits : ledgerSummaryTotals.entriesCredit,
       closingBalance: effectiveClosingBalance,
       entries: displayEntries,
       sites: reconciledSites.map((s) => ({
@@ -3620,14 +3732,14 @@ function MasterPartyLedgerContent() {
                     {selectedCustomer?.created_at ? formatDateDisplay(selectedCustomer.created_at) : (fromDate ? formatDateDisplay(fromDate) : '')}
                   </td>
                   <td className="py-0.5 px-1.5 text-left">
-                    {Number(ledgerData.openingBalance) >= 0 ? 'To Opening Balance' : 'By Opening Balance'}
+                    {ledgerSummaryTotals.opBal >= 0 ? 'To Opening Balance' : 'By Opening Balance'}
                   </td>
                   <td colSpan={2}></td>
                   <td className="py-0.5 px-1.5 text-right font-mono">
-                    {Number(ledgerData.openingBalance) >= 0 ? formatAmountDisplay(ledgerData.openingBalance) : ''}
+                    {ledgerSummaryTotals.opDr > 0 || ledgerSummaryTotals.opBal === 0 ? formatAmountDisplay(ledgerSummaryTotals.opDr) : ''}
                   </td>
                   <td className="py-0.5 px-1.5 text-right font-mono">
-                    {Number(ledgerData.openingBalance) < 0 ? formatAmountDisplay(Math.abs(ledgerData.openingBalance)) : ''}
+                    {ledgerSummaryTotals.opCr > 0 ? formatAmountDisplay(ledgerSummaryTotals.opCr) : ''}
                   </td>
                 </tr>
                 {displayEntries.map((e) => {
@@ -3654,48 +3766,35 @@ function MasterPartyLedgerContent() {
                 <tr className="leading-snug">
                   <td colSpan={4}></td>
                   <td className="py-0.5 px-1.5 text-right font-mono border-t border-black">
-                    {formatAmountDisplay(
-                      (Number(ledgerData.openingBalance) > 0 ? Number(ledgerData.openingBalance) : 0) + ledgerData.totalDebit
-                    )}
+                    {formatAmountDisplay(ledgerSummaryTotals.subtotalDebit)}
                   </td>
                   <td className="py-0.5 px-1.5 text-right font-mono border-t border-black">
-                    {formatAmountDisplay(
-                      (Number(ledgerData.openingBalance) < 0 ? Math.abs(Number(ledgerData.openingBalance)) : 0) + ledgerData.totalCredit
-                    )}
+                    {formatAmountDisplay(ledgerSummaryTotals.subtotalCredit)}
                   </td>
                 </tr>
                 {/* Closing Balance & Balanced Total */}
-                {(() => {
-                  const totalDr = (Number(ledgerData.openingBalance) > 0 ? Number(ledgerData.openingBalance) : 0) + ledgerData.totalDebit;
-                  const totalCr = (Number(ledgerData.openingBalance) < 0 ? Math.abs(Number(ledgerData.openingBalance)) : 0) + ledgerData.totalCredit;
-                  const netBal = totalDr - totalCr;
-                  const isNetDr = netBal >= 0;
-                  const closingAmt = Math.abs(netBal);
-                  const balancedAmt = Math.max(totalDr, totalCr + (isNetDr ? closingAmt : 0));
-                  return (
-                    <>
-                      <tr className="leading-snug">
-                        <td></td>
-                        <td className="py-0.5 px-1.5 text-left">
-                          {isNetDr ? 'By      Closing Balance' : 'To      Closing Balance'}
-                        </td>
-                        <td colSpan={3}></td>
-                        <td className="py-0.5 px-1.5 text-right font-mono">
-                          {isNetDr && closingAmt > 0 ? formatAmountDisplay(closingAmt) : ''}
-                        </td>
-                      </tr>
-                      <tr className="leading-snug">
-                        <td colSpan={4}></td>
-                        <td className="py-0.5 px-1.5 text-right font-mono border-t border-black border-b-4 border-double border-black">
-                          {formatAmountDisplay(balancedAmt)}
-                        </td>
-                        <td className="py-0.5 px-1.5 text-right font-mono border-t border-black border-b-4 border-double border-black">
-                          {formatAmountDisplay(balancedAmt)}
-                        </td>
-                      </tr>
-                    </>
-                  );
-                })()}
+                <tr className="leading-snug">
+                  <td></td>
+                  <td className="py-0.5 px-1.5 text-left">
+                    {ledgerSummaryTotals.isNetDebit ? 'By      Closing Balance' : 'To      Closing Balance'}
+                  </td>
+                  <td colSpan={2}></td>
+                  <td className="py-0.5 px-1.5 text-right font-mono">
+                    {!ledgerSummaryTotals.isNetDebit && ledgerSummaryTotals.closingAbs > 0 ? formatAmountDisplay(ledgerSummaryTotals.closingAbs) : ''}
+                  </td>
+                  <td className="py-0.5 px-1.5 text-right font-mono">
+                    {ledgerSummaryTotals.isNetDebit ? formatAmountDisplay(ledgerSummaryTotals.closingAbs) : ''}
+                  </td>
+                </tr>
+                <tr className="leading-snug">
+                  <td colSpan={4}></td>
+                  <td className="py-0.5 px-1.5 text-right font-mono border-t border-black border-b-4 border-double border-black">
+                    {formatAmountDisplay(ledgerSummaryTotals.balancedTotal)}
+                  </td>
+                  <td className="py-0.5 px-1.5 text-right font-mono border-t border-black border-b-4 border-double border-black">
+                    {formatAmountDisplay(ledgerSummaryTotals.balancedTotal)}
+                  </td>
+                </tr>
               </>
             )}
           </tbody>
@@ -4941,11 +5040,7 @@ function MasterPartyLedgerContent() {
                             {formatAmountDisplay(e.debit)}
                           </td>
                           <td className={cn("py-2 px-3 text-right font-mono font-bold border border-surface-200", isGoodsReturn ? "text-red-600 font-bold bg-red-50/60" : isAdvancePayment ? "text-emerald-700 font-bold bg-emerald-50/70" : "text-surface-900")}>
-                            {isGoodsReturn && Number(e.credit) > 0 ? (
-                              <span className="text-red-600 font-bold">-{formatAmountDisplay(e.credit)}</span>
-                            ) : (
-                              formatAmountDisplay(e.credit)
-                            )}
+                            {formatAmountDisplay(e.credit)}
                           </td>
                           <td className="py-2 px-3 text-center border border-surface-200 print:hidden">
                             {isAdminUser ? (
@@ -5058,8 +5153,11 @@ function MasterPartyLedgerContent() {
                         <td className="py-2 px-3 text-surface-950 font-bold border border-surface-200">
                           <div className="flex items-center justify-between gap-2">
                             <div>
-                              <span className="mr-6">{Number(ledgerData.openingBalance) < 0 ? 'By' : 'To'}</span>
+                              <span className="mr-6">{ledgerSummaryTotals.opBal < 0 ? 'By' : 'To'}</span>
                               <span>Opening Balance</span>
+                              {isClientFiltered && (
+                                <span className="ml-2 text-[10px] font-medium text-surface-400">(Filtered view — excluded from totals)</span>
+                              )}
                             </div>
                             {isAdminUser && !editingOpeningBalance && (
                               <button
@@ -5125,10 +5223,10 @@ function MasterPartyLedgerContent() {
                         <td className="py-2 px-3 text-center text-surface-400 border border-surface-200">—</td>
                         <td className="py-2 px-3 text-center text-surface-400 border border-surface-200">—</td>
                         <td className="py-2 px-3 text-right font-mono font-bold text-surface-900 border border-surface-200">
-                          {Number(ledgerData.openingBalance) >= 0 ? formatAmountDisplay(ledgerData.openingBalance) : ''}
+                          {ledgerSummaryTotals.opDr > 0 ? formatAmountDisplay(ledgerSummaryTotals.opDr) : ''}
                         </td>
                         <td className="py-2 px-3 text-right font-mono text-surface-900 border border-surface-200">
-                          {Number(ledgerData.openingBalance) < 0 ? formatAmountDisplay(Math.abs(ledgerData.openingBalance)) : ''}
+                          {ledgerSummaryTotals.opCr > 0 ? formatAmountDisplay(ledgerSummaryTotals.opCr) : ''}
                         </td>
                         <td className="py-2 px-3 border border-surface-200 print:hidden"></td>
                       </tr>
@@ -5276,11 +5374,7 @@ function MasterPartyLedgerContent() {
                               {formatAmountDisplay(e.debit)}
                             </td>
                             <td className={cn("py-2 px-3 text-right font-mono font-bold border border-surface-200", isGoodsReturn ? "text-red-600 font-bold bg-red-50/50" : isAdvancePayment ? "text-emerald-700 font-bold bg-emerald-50/60" : "text-surface-900")}>
-                              {isGoodsReturn && Number(e.credit) > 0 ? (
-                                <span className="text-red-600 font-bold">-{formatAmountDisplay(e.credit)}</span>
-                              ) : (
-                                formatAmountDisplay(e.credit)
-                              )}
+                              {formatAmountDisplay(e.credit)}
                             </td>
                             <td className="py-2 px-3 text-center border border-surface-200 print:hidden">
                               {isAdminUser ? (
@@ -5321,10 +5415,10 @@ function MasterPartyLedgerContent() {
                         <td className="py-2 px-3 border border-surface-200"></td>
                         <td className="py-2 px-3 border border-surface-200"></td>
                         <td className="py-2 px-3 text-right font-mono font-bold border border-surface-200">
-                          {formatAmountDisplay(ledgerData.openingBalance + ledgerData.totalDebit)}
+                          {formatAmountDisplay(ledgerSummaryTotals.subtotalDebit)}
                         </td>
                         <td className="py-2 px-3 text-right font-mono font-bold border border-surface-200">
-                          {formatAmountDisplay(ledgerData.totalCredit)}
+                          {formatAmountDisplay(ledgerSummaryTotals.subtotalCredit)}
                         </td>
                         <td className="py-2 px-3 border border-surface-200 print:hidden"></td>
                       </tr>
@@ -5338,7 +5432,7 @@ function MasterPartyLedgerContent() {
                         <td className="py-2 px-3 text-center border border-surface-200"></td>
                         <td className="py-2 px-3 font-bold text-surface-950 border border-surface-200">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="mr-6">By</span>
+                            <span className="mr-6">{ledgerSummaryTotals.isNetDebit ? 'By' : 'To'}</span>
                             <span>Closing Balance</span>
                             {isAccountSettled ? (
                               <span className="text-[10px] text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded font-black tracking-wider uppercase inline-flex items-center gap-1">
@@ -5346,7 +5440,7 @@ function MasterPartyLedgerContent() {
                                 <span>PAID IN FULL / SETTLED</span>
                               </span>
                             ) : (
-                              ledgerData.netVerifiedSiteAdjustment !== 0 && (
+                              !isClientFiltered && ledgerData.netVerifiedSiteAdjustment !== 0 && (
                                 <span className="text-[10px] text-emerald-700 bg-emerald-100/70 px-1.5 py-0.5 rounded font-normal ml-2">
                                   Incl. Net Sites Adj: {ledgerData.netVerifiedSiteAdjustment > 0 ? '+' : ''}₹{ledgerData.netVerifiedSiteAdjustment.toLocaleString('en-IN')}
                                 </span>
@@ -5356,12 +5450,17 @@ function MasterPartyLedgerContent() {
                         </td>
                         <td className="py-2 px-3 border border-surface-200"></td>
                         <td className="py-2 px-3 border border-surface-200"></td>
-                        <td className="py-2 px-3 text-right font-mono text-surface-400 border border-surface-200"></td>
+                        <td className={cn(
+                          "py-2 px-3 text-right font-mono font-black border border-surface-200",
+                          !ledgerSummaryTotals.isNetDebit ? "text-emerald-700" : "text-surface-400"
+                        )}>
+                          {!ledgerSummaryTotals.isNetDebit && ledgerSummaryTotals.closingAbs > 0 ? formatAmountDisplay(ledgerSummaryTotals.closingAbs) : ''}
+                        </td>
                         <td className={cn(
                           "py-2 px-3 text-right font-mono font-black border border-surface-200",
                           isAccountSettled ? "text-emerald-700" : "text-surface-950"
                         )}>
-                          {formatAmountDisplay(effectiveClosingBalance)}
+                          {ledgerSummaryTotals.isNetDebit ? formatAmountDisplay(ledgerSummaryTotals.closingAbs) : ''}
                         </td>
                         <td className="py-2 px-3 border border-surface-200 print:hidden"></td>
                       </tr>
@@ -5374,20 +5473,10 @@ function MasterPartyLedgerContent() {
                         <td className="py-2.5 px-3 border border-surface-200"></td>
                         <td className="py-2.5 px-3 border border-surface-200"></td>
                         <td className="py-2.5 px-3 text-right font-mono font-black border border-surface-200 border-t-2 border-b-2 border-surface-950">
-                          {formatAmountDisplay(
-                            Math.max(
-                              ledgerData.openingBalance + ledgerData.totalDebit,
-                              ledgerData.totalCredit + (ledgerData.verifiedClosingBalance || ledgerData.closingBalance)
-                            )
-                          )}
+                          {formatAmountDisplay(ledgerSummaryTotals.balancedTotal)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono font-black border border-surface-200 border-t-2 border-b-2 border-surface-950">
-                          {formatAmountDisplay(
-                            Math.max(
-                              ledgerData.openingBalance + ledgerData.totalDebit,
-                              ledgerData.totalCredit + (ledgerData.verifiedClosingBalance || ledgerData.closingBalance)
-                            )
-                          )}
+                          {formatAmountDisplay(ledgerSummaryTotals.balancedTotal)}
                         </td>
                         <td className="py-2.5 px-3 border border-surface-200 print:hidden"></td>
                       </tr>
