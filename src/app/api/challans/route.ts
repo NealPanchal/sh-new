@@ -746,8 +746,12 @@ export async function POST(req: NextRequest) {
       }
       const { list: existingList, deletedIds } = await mergeLocalAndRemoteChallans(true);
       const map = new Map<string, any>();
+      const usedNums = new Set<string>();
       for (const c of existingList) {
-        if (c && c.id) map.set(c.id, c);
+        if (c && c.id) {
+          map.set(c.id, c);
+          if (c.challan_number) usedNums.add(c.challan_number.trim().toLowerCase());
+        }
       }
       let mergedCount = 0;
       for (const rawCh of body.challans) {
@@ -755,13 +759,26 @@ export async function POST(req: NextRequest) {
         if (deletedIds.has(rawCh.id) || rawCh.is_deleted) continue;
         const existing = map.get(rawCh.id);
         if (!existing) {
-          map.set(rawCh.id, rawCh);
+          let chCopy = { ...rawCh };
+          const normNum = (chCopy.challan_number || '').trim().toLowerCase();
+          if (!normNum || usedNums.has(normNum)) {
+            const parts = parseMonthlyChallanParts(chCopy.challan_number, chCopy.challan_date || chCopy.created_at);
+            chCopy.challan_number = computeNextUniqueChallanNumber(
+              Array.from(map.values()),
+              parts.prefix || 'SH/',
+              chCopy.challan_date || chCopy.created_at
+            );
+          }
+          if (chCopy.challan_number) usedNums.add(chCopy.challan_number.trim().toLowerCase());
+          map.set(rawCh.id, chCopy);
           mergedCount++;
         } else {
           const tExist = new Date(existing.updated_at || existing.created_at || 0).getTime();
           const tInc = new Date(rawCh.updated_at || rawCh.created_at || 0).getTime();
           if (tInc > tExist) {
-            map.set(rawCh.id, rawCh);
+            // Preserve existing challan_number if it was repaired cleanly on server
+            const keptNumber = existing.challan_number || rawCh.challan_number;
+            map.set(rawCh.id, { ...rawCh, challan_number: keptNumber });
             mergedCount++;
           }
         }
