@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
   const forceFresh = searchParams.get('fresh') === 'true';
 
   try {
-    await Promise.all([
+    const [, , custSynced, chSynced] = await Promise.all([
       syncFromFirestoreIfCold('manual_ledger_entries.json', [], forceFresh),
       syncFromFirestoreIfCold('payments.json', [], forceFresh),
       syncFromFirestoreIfCold('customers.json', [], forceFresh),
@@ -92,7 +92,7 @@ export async function GET(req: NextRequest) {
           parties: filteredParties,
         };
         return NextResponse.json(
-          { success: true, allPartiesSummary: filteredSummary, goodsReturns: getGoodsReturns() },
+          { success: true, allPartiesSummary: filteredSummary, goodsReturns: getGoodsReturns(), cloudSynced: Boolean(chSynced && custSynced) },
           { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
         );
       }
@@ -135,7 +135,7 @@ export async function GET(req: NextRequest) {
     if (summary === 'all' || customerId === 'all') {
       const summaryResult = computeAllPartiesLedgerSummary();
       return NextResponse.json(
-        { success: true, allPartiesSummary: summaryResult, goodsReturns: getGoodsReturns() },
+        { success: true, allPartiesSummary: summaryResult, goodsReturns: getGoodsReturns(), cloudSynced: Boolean(chSynced && custSynced) },
         { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
       );
     }

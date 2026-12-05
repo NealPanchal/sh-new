@@ -903,9 +903,19 @@ function MasterPartyLedgerContent() {
         };
 
         try {
-          // 1. Instant 0ms render from local client cache so Overview never hangs on load
+          // 1. Instant 0ms render from stable overview cache (or local client cache) so Overview never flickers
+          let initialParties: any[] = [];
+          if (typeof window !== 'undefined') {
+            try {
+              const cachedOv = localStorage.getItem('showhouse_overview_parties_cache');
+              if (cachedOv) {
+                const parsedOv = JSON.parse(cachedOv);
+                if (Array.isArray(parsedOv) && parsedOv.length > 0) initialParties = parsedOv;
+              }
+            } catch {}
+          }
           if (!allPartiesData) {
-            setAllPartiesData(buildOverviewFromParties([], cachedReturnsSnapshot));
+            setAllPartiesData(buildOverviewFromParties(initialParties, cachedReturnsSnapshot));
           }
           setLoading(false);
 
@@ -919,8 +929,29 @@ function MasterPartyLedgerContent() {
             const d = await res.json();
             const mergedReturns = mergeAndCacheGoodsReturns(d.goodsReturns);
             const serverParties = Array.isArray(d?.allPartiesSummary?.parties) ? d.allPartiesSummary.parties : [];
-            if (serverParties.length > 0 || !allPartiesData || allPartiesData.parties.length === 0) {
-              setAllPartiesData(buildOverviewFromParties(serverParties, mergedReturns));
+            const isCloudAuthoritative = Boolean(d?.cloudSynced);
+
+            if (serverParties.length > 0) {
+              // Merge non-destructively with cached parties if cloud DB is degraded (522/429) so values don't jump across Lambdas
+              let effectiveParties = serverParties;
+              if (!isCloudAuthoritative && initialParties.length > 0) {
+                const cachedMap = new Map<string, any>();
+                initialParties.forEach((cp: any) => {
+                  if (cp?.id) cachedMap.set(cp.id, cp);
+                });
+                effectiveParties = serverParties.map((sp: any) => {
+                  const cp = sp?.id ? cachedMap.get(sp.id) : null;
+                  if (cp && (Number(sp.total_debit) || 0) === 0 && (Number(cp.total_debit) || 0) > 0) {
+                    return cp;
+                  }
+                  return sp;
+                });
+              } else if (isCloudAuthoritative && typeof window !== 'undefined') {
+                try {
+                  localStorage.setItem('showhouse_overview_parties_cache', JSON.stringify(serverParties));
+                } catch {}
+              }
+              setAllPartiesData(buildOverviewFromParties(effectiveParties, mergedReturns));
             }
           }
         } catch (err) {
