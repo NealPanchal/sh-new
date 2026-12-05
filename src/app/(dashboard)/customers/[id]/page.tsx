@@ -123,37 +123,60 @@ export default function CustomerDetailPage() {
   }, [customerId, customer?.name, customer?.business_name, dataVersion]);
 
   const materialRates: CustomerMaterialRate[] = useMemo(() => {
-    const baseRates: CustomerMaterialRate[] = Array.isArray(customer?.material_rates)
+    const rawBase: CustomerMaterialRate[] = Array.isArray(customer?.material_rates)
       ? [...customer.material_rates]
       : [];
-    // Backfill customer's material selection from their challans when not explicitly recorded yet
+    const baseRates = deduplicateMaterialRates(rawBase, customer?.sites);
+
+    const normalizeItemDesc = (raw: string): string => {
+      let clean = (raw || '').replace(/^\s*\[[^\]]+\]\s*/, '').trim();
+      const dashIdx = clean.lastIndexOf(' - ');
+      if (dashIdx > 0) clean = clean.slice(0, dashIdx).trim();
+      return clean.toLowerCase().replace(/\s+/g, ' ').trim();
+    };
+
+    // Sites where the customer already has real saved selection items -> NEVER generate "Challan Selection" duplicates
+    const sitesWithSavedSelections = new Set<string>();
+    baseRates.forEach((r) => {
+      const rRoom = (r.room || '').trim().toLowerCase();
+      if (rRoom === 'challan selection') return;
+      const rSiteKey = normalizeSiteKey(r.site_name || r.site_id || '') || 'site_1';
+      sitesWithSavedSelections.add(rSiteKey);
+    });
+
     const hasSavedMatch = (siteLbl: string | undefined, codeVal: string, descVal: string) => {
-      const sKey = normalizeSiteKey(siteLbl || '');
-      const cKey = codeVal.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const dKey = descVal.toLowerCase().replace(/\s+/g, ' ').trim();
+      const sKey = normalizeSiteKey(siteLbl || '') || 'site_1';
+      const cKey = (codeVal || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const dKey = normalizeItemDesc(descVal);
       return baseRates.some((r) => {
-        const rSite = normalizeSiteKey(r.site_name || r.site_id || '');
+        const rSite = normalizeSiteKey(r.site_name || r.site_id || '') || 'site_1';
         if (sKey && rSite && sKey !== rSite) return false;
         const rCode = (r.code || '').toLowerCase().replace(/[^a-z0-9]/g, '');
         if (cKey && cKey !== '—' && rCode && cKey === rCode) return true;
-        const rDesc = (r.particulars || r.material || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        const rDesc = normalizeItemDesc(r.particulars || r.material || '');
         return Boolean(dKey && rDesc && dKey === rDesc);
       });
     };
+
+    // Only backfill "Challan Selection" for direct challans on sites where NO material selection exists yet
     const challanDerivedRates: CustomerMaterialRate[] = [];
     challans.forEach((c) => {
       if (c.is_deleted || c.status === 'void' || c.status === 'cancelled') return;
       const siteLabel = (c.site_name || '').trim() || undefined;
+      const cSiteKey = normalizeSiteKey(siteLabel || c.site_id || '') || 'site_1';
+      if (sitesWithSavedSelections.has(cSiteKey)) return;
+
       (c.items || []).forEach((it, idx) => {
-        const desc = (it.item_description || '').trim();
-        if (!desc) return;
+        const rawDesc = (it.item_description || '').trim();
+        if (!rawDesc) return;
+        const cleanDesc = rawDesc.replace(/^\s*\[[^\]]+\]\s*/, '').trim();
         const codeStr = (it.code || it.item_code || it.product_id || '').trim() || '—';
-        if (hasSavedMatch(siteLabel, codeStr, desc)) return;
+        if (hasSavedMatch(siteLabel, codeStr, rawDesc)) return;
         challanDerivedRates.push({
           id: `chrate_${c.id}_${it.id || idx}`,
-          material: desc,
+          material: cleanDesc || rawDesc,
           room: 'Challan Selection',
-          particulars: desc,
+          particulars: cleanDesc || rawDesc,
           code: codeStr,
           company_name: (it.brand || '').trim() || 'Showhouse',
           rate: Number(it.rate) || 0,
@@ -228,7 +251,9 @@ export default function CustomerDetailPage() {
     if (!customer || selectedRateIds.size === 0) return;
     if (!confirm(`Are you sure you want to delete ${selectedRateIds.size} material rate(s)?`)) return;
 
-    const remaining = materialRates.filter((mr) => !selectedRateIds.has(mr.id));
+    const remaining = materialRates.filter(
+      (mr) => !selectedRateIds.has(mr.id) && !String(mr.id || '').startsWith('chrate_')
+    );
     updateCustomer(customer.id, {
       material_rates: remaining,
       replace_material_rates: true,

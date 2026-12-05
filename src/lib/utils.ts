@@ -644,6 +644,8 @@ export function deduplicateMaterialRates<T extends {
   const normCompany = (s?: string | null) => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
   const normRoom = (s?: string | null) => (s || 'general').toLowerCase().replace(/\s+/g, ' ').trim() || 'general';
   const normPart = (s?: string | null) => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const isGenericRoom = (rk: string) => !rk || rk === 'general' || rk === 'challan selection';
+  const isGenericCompany = (ck: string) => !ck || ck === 'showhouse';
 
   const result: T[] = [];
   const usedIds = new Set<string>();
@@ -711,16 +713,16 @@ export function deduplicateMaterialRates<T extends {
       if (eSiteKey !== effectiveSiteKey) return false;
 
       const eRoomKey = normRoom(existing.room);
-      const roomCompatible = eRoomKey === roomKey || eRoomKey === 'general' || roomKey === 'general';
+      const roomCompatible = eRoomKey === roomKey || isGenericRoom(eRoomKey) || isGenericRoom(roomKey);
       if (!roomCompatible) return false;
 
       const eCodeKey = normCode(existing.code);
       const eCompKey = normCompany(existing.company_name);
       const ePartKey = normPart(existing.particulars || existing.material);
 
-      // Different non-empty codes OR different non-empty companies => distinct materials!
+      // Different non-empty codes OR different non-generic companies => distinct materials!
       if (codeKey && eCodeKey && codeKey !== eCodeKey) return false;
-      if (compKey && eCompKey && compKey !== eCompKey) return false;
+      if (!isGenericCompany(compKey) && !isGenericCompany(eCompKey) && compKey !== eCompKey) return false;
 
       // Exact same code (both non-empty) + compatible particulars => same item
       if (codeKey && eCodeKey && codeKey === eCodeKey) {
@@ -729,9 +731,16 @@ export function deduplicateMaterialRates<T extends {
 
       // Same particulars + no conflicting code/company
       if (partKey && ePartKey && partKey === ePartKey) {
-        if (eRoomKey === roomKey) {
+        if (eRoomKey === roomKey || isGenericRoom(eRoomKey) || isGenericRoom(roomKey)) {
           const eRate = Number(existing.rate) || 0;
-          if (rateVal > 0 && eRate > 0 && rateVal !== eRate && (codeKey || eCodeKey || compKey || eCompKey)) {
+          if (
+            eRoomKey === roomKey &&
+            !isGenericRoom(roomKey) &&
+            rateVal > 0 &&
+            eRate > 0 &&
+            rateVal !== eRate &&
+            (codeKey || eCodeKey || !isGenericCompany(compKey) || !isGenericCompany(eCompKey))
+          ) {
             return false;
           }
           return true;
@@ -763,23 +772,33 @@ export function deduplicateMaterialRates<T extends {
       const existing = result[matchIdx];
       const existingRoomKey = normRoom(existing.room);
       const preferredRoom =
-        existing.room && existingRoomKey !== 'general'
+        existing.room && !isGenericRoom(existingRoomKey)
           ? existing.room
-          : room && roomKey !== 'general'
+          : room && !isGenericRoom(roomKey)
           ? room
           : existing.room || room || 'General';
       const preferredCode =
-        (mr.code && mr.code !== '—' && mr.code !== '-' ? mr.code.trim() : '') ||
         (existing.code && existing.code !== '—' && existing.code !== '-' ? existing.code.trim() : '') ||
+        (mr.code && mr.code !== '—' && mr.code !== '-' ? mr.code.trim() : '') ||
         '';
-      const preferredCompany = (mr.company_name || existing.company_name || '').trim();
-      const preferredRate = Number(mr.rate) || Number(existing.rate) || 0;
-      const preferredPart = cleanParticulars || existing.particulars || existing.material || mr.particulars || '';
+      const existingCompClean = (existing.company_name || '').trim();
+      const mrCompClean = (mr.company_name || '').trim();
+      const preferredCompany =
+        (!isGenericCompany(normCompany(existingCompClean)) ? existingCompClean : '') ||
+        (!isGenericCompany(normCompany(mrCompClean)) ? mrCompClean : '') ||
+        existingCompClean ||
+        mrCompClean;
+      const preferredRate = Number(existing.rate) || Number(mr.rate) || 0;
+      const preferredPart = existing.particulars || existing.material || cleanParticulars || mr.particulars || '';
+      const preferredId =
+        existing.id && !String(existing.id).startsWith('chrate_')
+          ? existing.id
+          : (mr.id && !String(mr.id).startsWith('chrate_') ? mr.id : (existing.id || mr.id));
 
       result[matchIdx] = {
-        ...existing,
         ...mr,
-        id: existing.id || mr.id,
+        ...existing,
+        id: preferredId,
         site_id: canonicalSiteId ?? existing.site_id ?? mr.site_id,
         site_name: canonicalSiteName || existing.site_name || mr.site_name,
         room: preferredRoom,
