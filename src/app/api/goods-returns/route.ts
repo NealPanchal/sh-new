@@ -122,11 +122,26 @@ export async function POST(req: NextRequest) {
 
     // Fetch previous returns against this challan to ensure limit isn't exceeded
     const allReturns = getGoodsReturns();
-    const previousReturns = allReturns.filter((r) => r.challan_id === challan_id);
+    const { getManualLedgerEntries } = await import('@/lib/server-accounting');
+    const allManual = getManualLedgerEntries();
+    const previousReturns = allReturns.filter((r) => r.challan_id === originalChallan.id);
 
     const returnId = `ret_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const returnYear = new Date().getFullYear();
-    const returnSeq = String(allReturns.length + 1).padStart(4, '0');
+    const retPattern = new RegExp(`BO\\/RET\\/${returnYear}\\/(\\d+)`, 'i');
+    let maxRetSeq = 0;
+    const scanSeq = (txt?: string | null) => {
+      if (!txt) return;
+      const m = String(txt).match(retPattern);
+      if (m && m[1]) {
+        const n = parseInt(m[1], 10);
+        if (!isNaN(n) && n > maxRetSeq) maxRetSeq = n;
+      }
+    };
+    allReturns.forEach((r) => scanSeq(r.return_number));
+    allManual.forEach((m) => scanSeq(m.voucher_no));
+    challans.forEach((c) => scanSeq(c.notes));
+    const returnSeq = String(Math.max(allReturns.length, maxRetSeq) + 1).padStart(4, '0');
     const return_number = `BO/RET/${returnYear}/${returnSeq}`;
 
     let totalQty = 0;
@@ -188,12 +203,12 @@ export async function POST(req: NextRequest) {
     const newReturn: GoodsReturn = {
       id: returnId,
       return_number,
-      challan_id,
-      challan_number,
-      customer_id: customer_id || originalChallan.customer_id,
-      customer_name: customer_name || originalChallan.customer_name,
-      site_id: site_id || originalChallan.site_id || null,
-      site_name: site_name || originalChallan.site_name || null,
+      challan_id: originalChallan.id,
+      challan_number: originalChallan.challan_number,
+      customer_id: originalChallan.customer_id || customer_id,
+      customer_name: originalChallan.customer_name || customer_name,
+      site_id: originalChallan.site_id || site_id || null,
+      site_name: originalChallan.site_name || site_name || null,
       return_date: return_date || new Date().toISOString().slice(0, 10),
       reason,
       total_return_quantity: totalQty,
@@ -255,7 +270,7 @@ export async function POST(req: NextRequest) {
 
         let maxSeq = 0;
         allChallans.forEach((c) => {
-          if (!c.is_deleted && c.challan_number) {
+          if (c && c.challan_number) {
             const m = c.challan_number.match(monthPattern);
             if (m && m[1]) {
               const n = parseInt(m[1], 10);
@@ -268,8 +283,7 @@ export async function POST(req: NextRequest) {
         while (
           allChallans.some(
             (c) =>
-              c.challan_number === `${prefix}${monthPadded}/${String(nextSeq).padStart(3, '0')}` &&
-              !c.is_deleted
+              c?.challan_number?.trim().toLowerCase() === `${prefix}${monthPadded}/${String(nextSeq).padStart(3, '0')}`.toLowerCase()
           )
         ) {
           nextSeq++;
@@ -350,7 +364,7 @@ export async function POST(req: NextRequest) {
           try {
             const { getManualLedgerEntries, saveManualLedgerEntries } = await import('@/lib/server-accounting');
             const manualEntries = getManualLedgerEntries();
-            const mIdx = manualEntries.findIndex((m) => m.id === `vch_gr_${newReturn.id}` || m.voucher_no === newReturn.return_number);
+            const mIdx = manualEntries.findIndex((m) => m.id === `vch_gr_${newReturn.id}`);
             if (mIdx >= 0) {
               (manualEntries[mIdx] as any).replacement_challan_id = replacementChallan.id;
               (manualEntries[mIdx] as any).replacement_challan_number = replacementChallan.challan_number;

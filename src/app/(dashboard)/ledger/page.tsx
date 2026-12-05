@@ -1177,20 +1177,23 @@ function MasterPartyLedgerContent() {
 
             const gCustId = String(gr.customer_id || '').trim().toLowerCase();
             const gCustName = String(gr.customer_name || '').trim().toLowerCase();
-            const matchesParty =
-              (targetId && (gCustId === targetId || gCustName === targetId)) ||
-              (targetName && (gCustName === targetName || gCustId === targetName || gCustName.includes(targetName) || targetName.includes(gCustName)));
+            let matchesParty = false;
+            if (targetId && (gCustId === targetId || gCustName === targetId)) matchesParty = true;
+            if (!matchesParty && !(gCustId && gCustId.startsWith('cust_') && targetId && gCustId !== targetId)) {
+              if (targetName && (gCustName === targetName || gCustId === targetName)) matchesParty = true;
+            }
             if (!matchesParty) return;
 
             if (siteFilter && siteFilter !== 'all' && gr.site_name && gr.site_name.toLowerCase() !== siteFilter.toLowerCase()) {
               return;
             }
 
+            const grChIdL = String(gr.challan_id || '').trim().toLowerCase();
             const alreadyPresent = mergedEntries.some(
               (e: any) =>
                 (e.return_id && String(e.return_id).trim().toLowerCase() === grIdL) ||
                 (e.id && (String(e.id).toLowerCase() === grVchIdL || String(e.id).toLowerCase() === grIdL)) ||
-                (grNumL && e.reference && String(e.reference).trim().toLowerCase() === grNumL)
+                (grNumL && grChIdL && e.voucher_type === 'goods_return' && String(e.challan_id || '').trim().toLowerCase() === grChIdL && String(e.reference || '').trim().toLowerCase() === grNumL)
             );
             if (alreadyPresent) return;
 
