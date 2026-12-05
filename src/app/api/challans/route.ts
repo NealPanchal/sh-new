@@ -296,13 +296,21 @@ async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<{ li
   }
 
   try {
-    const remote = await fetchAllChallansFromFirestore(includeDeleted);
+    // Always inspect deleted markers remotely so soft-deleted challans propagate to all Lambdas & browsers
+    const remote = await fetchAllChallansFromFirestore(true);
     if (Array.isArray(remote) && remote.length > 0) {
       cloudSynced = true;
     }
     for (const rc of remote) {
       if (!isValidChallanEntry(rc)) continue;
-      if (deletedIds.has(rc.id)) continue;
+      if (rc.is_deleted || rc.status === 'void') {
+        deletedIds.add(rc.id);
+        if (!includeDeleted) {
+          map.delete(rc.id);
+          continue;
+        }
+      }
+      if (deletedIds.has(rc.id) && !includeDeleted) continue;
       if (includeDeleted || !rc.is_deleted) {
         const existing = map.get(rc.id);
         if (!existing) {

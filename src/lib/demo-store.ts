@@ -1351,11 +1351,17 @@ export function syncFromFirebase(firebaseChallans: Challan[], authoritativeServe
   // Merge local and remote safely
   const map = new Map<string, Challan>();
 
-  // 1. Keep ALL existing local non-deleted challans (NEVER prune due to partial/offline server responses;
-  // only explicit deletedSet / is_deleted tombstones remove a challan)
+  // 1. Keep local non-deleted challans; only reconcile stale/ghost local records when cloudSynced is strictly true
   state.challans.forEach((c) => {
     if (!c || !c.id || c.id === 'all_challans' || c.id.startsWith('all_') || c.is_deleted || deletedSet.has(c.id) || !(c.challan_number || c.customer_name)) {
       return;
+    }
+    if (authoritativeServer && activeRemote.length > 0 && !remoteIdSet.has(c.id)) {
+      const updatedMs = new Date(c.updated_at || c.created_at || 0).getTime();
+      // Retain brand-new local records for 5 minutes while cloud write completes
+      if (nowMs - updatedMs > 300000) {
+        return;
+      }
     }
     map.set(c.id, c);
   });

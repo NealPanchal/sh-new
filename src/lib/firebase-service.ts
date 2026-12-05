@@ -590,9 +590,15 @@ export function subscribeToProducts(onUpdate: (products: Product[]) => void): ()
   }
 }
 
-function syncDeletedIdsToStorage(deletedIds?: string[]) {
-  if (typeof window === 'undefined' || !Array.isArray(deletedIds) || deletedIds.length === 0) return;
+function syncDeletedIdsToStorage(deletedIds?: string[], replaceAuthoritative = false) {
+  if (typeof window === 'undefined' || !Array.isArray(deletedIds)) return;
   try {
+    if (replaceAuthoritative) {
+      const clean = Array.from(new Set(deletedIds.filter(Boolean)));
+      localStorage.setItem('showhouse_deleted_challans', JSON.stringify(clean));
+      return;
+    }
+    if (deletedIds.length === 0) return;
     const raw = localStorage.getItem('showhouse_deleted_challans');
     const current: string[] = raw ? JSON.parse(raw) : [];
     const set = new Set<string>(Array.isArray(current) ? current : []);
@@ -628,7 +634,7 @@ export async function fetchChallansFromServerSynced(): Promise<{ challans: Chall
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data.deleted_ids)) {
-        syncDeletedIdsToStorage(data.deleted_ids);
+        syncDeletedIdsToStorage(data.deleted_ids, Boolean(data.cloud_synced));
       }
       if (data.success && Array.isArray(data.challans)) {
         return {

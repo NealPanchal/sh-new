@@ -116,14 +116,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const serverResult = await fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false }));
         if (serverResult.challans.length > 0) {
-          store.syncFromFirebase(serverResult.challans, false);
+          store.syncFromFirebase(serverResult.challans, Boolean(serverResult.cloudSynced));
           setChallans([...store.getChallans()]);
           setDataVersion((v) => v + 1);
         }
       } catch (err) {
         console.warn('Challans initial cloud sync note:', err);
       }
-    }).catch(() => {});
+    }).catch(() => { });
 
     // Fetch and sync customers from Server Database API (live across App & Website)
     import('@/lib/firebase-service').then(async ({ fetchCustomersFromServer }) => {
@@ -133,7 +133,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setCustomers(store.getCustomers());
         setDataVersion((v) => v + 1);
       }
-    }).catch(() => {});
+    }).catch(() => { });
 
     // Fetch and sync products from Cloud Firestore
     import('@/lib/firebase-service').then(({ fetchProductsFromFirebase, subscribeToProducts }) => {
@@ -151,7 +151,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setDataVersion((v) => v + 1);
         }
       });
-    }).catch(() => {});
+    }).catch(() => { });
 
     // Fetch and sync quotations from Server API & Firestore
     try {
@@ -168,8 +168,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             setDataVersion((v) => v + 1);
           }
         })
-        .catch(() => {});
-    } catch {}
+        .catch(() => { });
+    } catch { }
 
     // Fetch and subscribe to profile / employees from Firebase Firestore & Server API
     import('@/lib/firebase-service').then(({ fetchProfileFromFirebase, subscribeToProfile }) => {
@@ -186,7 +186,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setProfile(store.getProfile());
         }
       });
-    }).catch(() => {});
+    }).catch(() => { });
 
     // Sync employee accounts cache for contact numbers and PO prefixes
     try {
@@ -203,8 +203,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }
           }
         })
-        .catch(() => {});
-    } catch {}
+        .catch(() => { });
+    } catch { }
 
     // Challans real-time sync is served via Server APIs + reloadAllData + BroadcastChannel
     // to stay well within Firebase Spark's 50,000 daily read quota.
@@ -227,7 +227,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ]);
 
       if (serverResult.challans.length > 0) {
-        store.syncFromFirebase(serverResult.challans, false);
+        store.syncFromFirebase(serverResult.challans, Boolean(serverResult.cloudSynced));
         setChallans([...store.getChallans()]);
       }
 
@@ -254,7 +254,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             localStorage.setItem('showhouse_employee_cache', JSON.stringify(empData.employees));
           }
         }
-      } catch {}
+      } catch { }
 
       setDataVersion((v) => v + 1);
     } catch (err) {
@@ -368,7 +368,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       const { deleteChallanFromFirebase } = await import('@/lib/firebase-service');
       await deleteChallanFromFirebase(id);
-    } catch {}
+    } catch { }
     return res;
   }, []);
 
@@ -399,7 +399,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
         }
       }
-    } catch {}
+    } catch { }
     setChallans([...store.getChallans()]);
     setDataVersion((v) => v + 1);
     return finalRes;
@@ -413,7 +413,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const { saveChallanToFirebase } = await import('@/lib/firebase-service');
         await saveChallanToFirebase(res);
-      } catch {}
+      } catch { }
     }
     return res;
   }, []);
@@ -431,7 +431,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const { saveChallanToFirebase } = await import('@/lib/firebase-service');
         await saveChallanToFirebase(res);
-      } catch {}
+      } catch { }
     }
     return res;
   }, []);
@@ -444,7 +444,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const { saveChallanToFirebase } = await import('@/lib/firebase-service');
         await saveChallanToFirebase(res);
-      } catch {}
+      } catch { }
     }
     return res;
   }, []);
@@ -457,7 +457,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const { saveChallanToFirebase } = await import('@/lib/firebase-service');
         await saveChallanToFirebase(res);
-      } catch {}
+      } catch { }
     }
     return res;
   }, []);
@@ -540,8 +540,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           body: JSON.stringify(q),
-        }).catch(() => {});
-      } catch {}
+        }).catch(() => { });
+      } catch { }
     }
 
     return q;
@@ -567,8 +567,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           body: JSON.stringify(q),
-        }).catch(() => {});
-      } catch {}
+        }).catch(() => { });
+      } catch { }
     }
 
     return q;
@@ -586,8 +586,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         fetch(`/api/quotations?id=${encodeURIComponent(id)}`, {
           method: 'DELETE',
           headers: token ? { Authorization: `Bearer ${token}` } : {},
-        }).catch(() => {});
-      } catch {}
+        }).catch(() => { });
+      } catch { }
     }
 
     return res;
