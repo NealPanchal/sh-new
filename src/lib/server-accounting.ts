@@ -1529,10 +1529,7 @@ export function purgeExpiredClearedRecords(): { purgedChallans: number; purgedMa
 export function clearCustomerLedger(
   customerId: string,
   user: string
-): { success: boolean; clearedCount: number; retentionExpiresAt: string } {
-  // First, purge any previously expired records (>45 days)
-  purgeExpiredClearedRecords();
-
+): { success: boolean; clearedCount: number; retentionExpiresAt: string; clearedRefs: string[] } {
   const allCusts = getAllCustomers();
   const cust = allCusts.find(
     (c) =>
@@ -1549,19 +1546,16 @@ export function clearCustomerLedger(
   const isMatchThisCust = (itemCustId?: string, itemCustName?: string) => {
     const id = (itemCustId || '').trim().toLowerCase();
     const name = (itemCustName || '').trim().toLowerCase();
+    if (custId && id === custId) return true;
+    if (id && id.startsWith('cust_') && custId && id !== custId) return false;
     if (targetId && (id === targetId || name === targetId)) return true;
-    if (targetId && (name.includes(targetId) || targetId.includes(name))) return true;
-    if (custId && (id === custId || name === custId)) return true;
-    if (custName && (name === custName || name.includes(custName) || custName.includes(name))) return true;
-    if (custBiz && (name === custBiz || name.includes(custBiz) || custBiz.includes(name))) return true;
-    if (
-      (targetId === 'cust_rk_sales' || targetId.includes('rk') || custName.includes('rk')) &&
-      (name.includes('r k') || name.includes('rk sales'))
-    ) {
-      return true;
-    }
+    if (custId && name === custId) return true;
+    if (custName && (name === custName || id === custName)) return true;
+    if (custBiz && (name === custBiz || id === custBiz)) return true;
     return false;
   };
+
+  const clearedRefs: string[] = [];
 
   const nowIso = new Date().toISOString();
   const retentionExpiresAt = new Date(Date.now() + RETENTION_MS).toISOString();
@@ -1577,6 +1571,8 @@ export function clearCustomerLedger(
       m.is_cleared = true;
       manualChanged = true;
       clearedCount++;
+      if (m.id) clearedRefs.push(m.id);
+      if (m.voucher_no) clearedRefs.push(m.voucher_no);
     }
   });
   if (manualChanged) {
@@ -1610,6 +1606,8 @@ export function clearCustomerLedger(
       c.updated_at = nowIso;
       challanChanged = true;
       clearedCount++;
+      if (c.id) clearedRefs.push(c.id);
+      if (c.challan_number) clearedRefs.push(c.challan_number);
     }
   });
   if (challanChanged) {
@@ -1706,17 +1704,17 @@ export function clearCustomerLedger(
     entity_id: customerId,
     user_id: user,
     user_name: user,
-    action: 'CLEAR_CUSTOMER_LEDGER_45_DAY_RETENTION',
-    reason: `Cleared ledger for customer: ${customerId}. Retained for 45 days until ${retentionExpiresAt}`,
+    action: 'CLEAR_CUSTOMER_LEDGER',
+    reason: `Cleared and deleted all ledger entries for customer: ${customerId}`,
   });
 
-  return { success: true, clearedCount, retentionExpiresAt };
+  return { success: true, clearedCount, retentionExpiresAt, clearedRefs };
 }
 
 export async function clearCustomerLedgerAsync(
   customerId: string,
   user: string
-): Promise<{ success: boolean; clearedCount: number; retentionExpiresAt: string }> {
+): Promise<{ success: boolean; clearedCount: number; retentionExpiresAt: string; clearedRefs: string[] }> {
   const res = clearCustomerLedger(customerId, user);
   await Promise.all([
     safeWriteDataFileAsync('manual_ledger_entries.json', getManualLedgerEntries()),

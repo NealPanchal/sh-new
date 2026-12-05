@@ -667,6 +667,8 @@ function MasterPartyLedgerContent() {
           const localManuals = getLocalManualEntries();
           const liveChallans = (contextChallansRef.current || []).filter(
             (c: any) =>
+              !(c as any).is_cleared &&
+              !(c as any).cleared_at &&
               isChallanLedgerEligible(c) &&
               !deletedRefs.has(String(c.id || '').trim().toLowerCase()) &&
               !deletedRefs.has(String(c.challan_number || '').trim().toLowerCase())
@@ -719,8 +721,9 @@ function MasterPartyLedgerContent() {
               const idL = (rId || '').trim().toLowerCase();
               const nameL = (rName || '').trim().toLowerCase();
               if (pId && idL && pId === idL) return true;
-              if (pName && (nameL === pName || idL === pName || (nameL && (nameL.includes(pName) || pName.includes(nameL))))) return true;
-              if (pBiz && (nameL === pBiz || idL === pBiz || (nameL && (nameL.includes(pBiz) || pBiz.includes(nameL))))) return true;
+              if (idL && idL.startsWith('cust_') && pId && idL !== pId) return false;
+              if (pName && (nameL === pName || idL === pName)) return true;
+              if (pBiz && (nameL === pBiz || idL === pBiz)) return true;
               return false;
             };
 
@@ -3188,23 +3191,57 @@ function MasterPartyLedgerContent() {
         headers,
       });
 
+      const delData = await res.json().catch(() => ({}));
       if (res.ok) {
         clearLocalManualEntriesForCustomer(selectedCustomerId, selectedCustomer?.name);
+        // Tombstone all cleared entries & challans locally so client-side cache never re-adds them to All Parties Overview
+        const selIdL = selectedCustomerId.trim().toLowerCase();
+        const selNameL = (selectedCustomer?.name || selectedCustomer?.business_name || '').trim().toLowerCase();
+        const refsToTombstone: string[] = Array.isArray(delData?.clearedRefs) ? [...delData.clearedRefs] : [];
+        (ledgerData.entries || []).forEach((ent) => {
+          if (ent.challan_id) refsToTombstone.push(ent.challan_id);
+          if (ent.reference) refsToTombstone.push(ent.reference);
+          if (ent.manual_id) refsToTombstone.push(ent.manual_id);
+          if (ent.return_id) refsToTombstone.push(ent.return_id);
+        });
+        (customerChallans || []).forEach((c: any) => {
+          if (c.id) refsToTombstone.push(c.id);
+          if (c.challan_number) refsToTombstone.push(c.challan_number);
+        });
+        (contextChallansRef.current || []).forEach((c: any) => {
+          const cid = (c.customer_id || '').trim().toLowerCase();
+          const cname = (c.customer_name || '').trim().toLowerCase();
+          if ((selIdL && cid === selIdL) || (selNameL && cname === selNameL)) {
+            if (c.id) refsToTombstone.push(c.id);
+            if (c.challan_number) refsToTombstone.push(c.challan_number);
+          }
+        });
+        if (refsToTombstone.length > 0) {
+          recordDeletedLedgerRef(...refsToTombstone);
+        }
+
         if (selectedCustomer) {
           updateCustomer(selectedCustomerId, { opening_balance: 0 });
         }
-        // Immediately zero out this customer in All Parties Overview as well
+        // Immediately zero out this customer in All Parties Overview using actual party fields
         setAllPartiesData((prev: any) => {
           if (!prev || !Array.isArray(prev.parties)) return prev;
-          const updatedParties = prev.parties.map((p: any) =>
-            p.customerId === selectedCustomerId
-              ? { ...p, openingBalance: 0, totalDebit: 0, totalCredit: 0, closingBalance: 0 }
-              : p
-          );
-          const totalDebit = updatedParties.reduce((s: number, p: any) => s + (Number(p.totalDebit) || 0), 0);
-          const totalCredit = updatedParties.reduce((s: number, p: any) => s + (Number(p.totalCredit) || 0), 0);
-          const totalClosing = updatedParties.reduce((s: number, p: any) => s + (Number(p.closingBalance) || 0), 0);
-          return { ...prev, parties: updatedParties, totalDebit, totalCredit, totalClosing };
+          const updatedParties = prev.parties.map((p: any) => {
+            const pidL = (p.id || '').trim().toLowerCase();
+            const pNameL = (p.name || p.business_name || '').trim().toLowerCase();
+            if (pidL === selIdL || (selNameL && pNameL === selNameL)) {
+              return { ...p, opening_balance: 0, total_debit: 0, total_credit: 0, closing_balance: 0, included_refs: [] };
+            }
+            return p;
+          });
+          const totalDebit = Math.round(updatedParties.reduce((s: number, p: any) => s + (Number(p.total_debit) || 0), 0) * 100) / 100;
+          const totalCredit = Math.round(updatedParties.reduce((s: number, p: any) => s + (Number(p.total_credit) || 0), 0) * 100) / 100;
+          const totalOutstanding = Math.round(updatedParties.reduce((s: number, p: any) => s + (Number(p.closing_balance) || 0), 0) * 100) / 100;
+          return {
+            ...prev,
+            parties: updatedParties,
+            summary: { ...(prev.summary || {}), totalDebit, totalCredit, totalOutstanding },
+          };
         });
         showToast(`Ledger cleared to ₹0.00 for ${selectedCustomer?.name || 'Customer'}.`, 'success');
         setShowDeleteEntireLedgerModal(false);
@@ -3223,8 +3260,7 @@ function MasterPartyLedgerContent() {
         setCustomerChallans([]);
         await fetchLedger(true);
       } else {
-        const err = await res.json();
-        showToast(err.error || 'Failed to clear ledger', 'error');
+        showToast(delData?.error || 'Failed to clear ledger', 'error');
       }
     } catch {
       showToast('Error clearing customer ledger', 'error');
