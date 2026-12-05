@@ -1083,6 +1083,23 @@ export async function POST(req: NextRequest) {
       customer_address: validChallan.customer_address || '',
       delivery_address: validChallan.delivery_address || validChallan.customer_address || '',
       items: cleanItems,
+      total_amount: (() => {
+        if (validChallan.total_amount != null && !isNaN(Number(validChallan.total_amount))) {
+          return Number(validChallan.total_amount);
+        }
+        const itemsSum = cleanItems.reduce((s, it) => {
+          if (it.amount != null && !isNaN(Number(it.amount))) return s + Number(it.amount);
+          return s + Math.max(0, (Number(it.quantity) || 0) * (Number(it.rate) || 0) - (Number(it.discount_amount) || 0));
+        }, 0);
+        const rawSub = itemsSum + (Number(validChallan.transportation_charges) || 0) + (Number(validChallan.loading_charges) || 0);
+        const disc = Number(validChallan.discount_amount) || (Number(validChallan.discount_percent) > 0 ? Math.round(((rawSub * Number(validChallan.discount_percent)) / 100) * 100) / 100 : 0);
+        const sub = Math.max(0, rawSub - disc);
+        const cgst = validChallan.apply_gst ? (Number(validChallan.cgst_amount) || (sub > 0 ? Math.round(sub * 0.09 * 100) / 100 : 0)) : 0;
+        const sgst = validChallan.apply_gst ? (Number(validChallan.sgst_amount) || (sub > 0 ? Math.round(sub * 0.09 * 100) / 100 : 0)) : 0;
+        const add9 = validChallan.apply_additional_9 ? (Number(validChallan.additional_9_amount) || (sub > 0 ? Math.round(sub * 0.09 * 100) / 100 : 0)) : 0;
+        const computed = Math.round((sub + cgst + sgst + add9) * 100) / 100;
+        return computed > 0 ? computed : null;
+      })(),
       revision_history: revisionHistory,
       updated_at: now,
       created_at: idx >= 0 ? challans[idx].created_at || now : validChallan.created_at || now,

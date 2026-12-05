@@ -34,14 +34,14 @@ export async function GET(req: NextRequest) {
 
   try {
     const [, , custSynced, chSynced] = await Promise.all([
-      syncFromFirestoreIfCold('manual_ledger_entries.json', [], forceFresh),
-      syncFromFirestoreIfCold('payments.json', [], forceFresh),
-      syncFromFirestoreIfCold('customers.json', [], forceFresh),
-      syncFromFirestoreIfCold('challans.json', [], forceFresh),
-      syncFromFirestoreIfCold('quotations.json', [], forceFresh),
-      syncFromFirestoreIfCold('goods_returns.json', [], forceFresh),
-      syncFromFirestoreIfCold('site_adjustments.json', [], forceFresh),
-      syncFromFirestoreIfCold('customer_sites.json', [], forceFresh),
+      syncFromFirestoreIfCold('manual_ledger_entries.json', [], true),
+      syncFromFirestoreIfCold('payments.json', [], true),
+      syncFromFirestoreIfCold('customers.json', [], true),
+      syncFromFirestoreIfCold('challans.json', [], true),
+      syncFromFirestoreIfCold('quotations.json', [], true),
+      syncFromFirestoreIfCold('goods_returns.json', [], true),
+      syncFromFirestoreIfCold('site_adjustments.json', [], true),
+      syncFromFirestoreIfCold('customer_sites.json', [], true),
     ]);
 
     const session = getAuthenticatedSession(req);
@@ -176,6 +176,12 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    await Promise.all([
+      syncFromFirestoreIfCold('manual_ledger_entries.json', [], true),
+      syncFromFirestoreIfCold('challans.json', [], true),
+      syncFromFirestoreIfCold('customer_sites.json', [], true),
+      syncFromFirestoreIfCold('customers.json', [], true),
+    ]);
     const body = await req.json();
 
     // 1-Click Rebuild customer ledger with all challans
@@ -283,6 +289,12 @@ export async function PUT(req: NextRequest) {
   }
 
   try {
+    await Promise.all([
+      syncFromFirestoreIfCold('manual_ledger_entries.json', [], true),
+      syncFromFirestoreIfCold('challans.json', [], true),
+      syncFromFirestoreIfCold('customer_sites.json', [], true),
+      syncFromFirestoreIfCold('customers.json', [], true),
+    ]);
     const body = await req.json();
     const {
       id,

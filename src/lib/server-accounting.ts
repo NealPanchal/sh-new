@@ -2040,10 +2040,10 @@ export function computeCustomerLedger(
     }
   });
 
-  // Keep track of already included vouchers / challans so no double entry occurs
-  // Keep track of already included vouchers / challans / goods returns so no double entry occurs
+  // Keep track of already included vouchers / challans / goods returns / advance overrides so no double entry occurs
   const addedChallanKeys = new Set<string>();
   const addedReturnKeys = new Set<string>();
+  const addedChallanAdvanceKeys = new Set<string>();
 
   // 1. Manual Ledger Entries (processed first so manual overrides & admin edits take precedence)
   manualEntries.forEach((mle) => {
@@ -2074,6 +2074,16 @@ export function computeCustomerLedger(
       const idKey = (mle.challan_id || '').toLowerCase();
       if (refKey) addedChallanKeys.add(refKey);
       if (idKey) addedChallanKeys.add(idKey);
+    } else {
+      const isAdvanceOverride =
+        (mle.payment_type && /advance/i.test(mle.payment_type)) ||
+        (mle.particulars && /(advance\s*payment|by\s+payment\s*-\s*challan)/i.test(mle.particulars));
+      if (isAdvanceOverride) {
+        const refKey = (mle.voucher_no || '').trim().toLowerCase();
+        const idKey = (mle.challan_id || '').toLowerCase();
+        if (refKey) addedChallanAdvanceKeys.add(refKey);
+        if (idKey) addedChallanAdvanceKeys.add(idKey);
+      }
     }
 
     let linkedId = mle.challan_id;
@@ -2142,7 +2152,25 @@ export function computeCustomerLedger(
     if (c.challan_number && addedChallanKeys.has(c.challan_number.trim().toLowerCase())) return;
     if (c.reference_number && addedChallanKeys.has(c.reference_number.trim().toLowerCase())) return;
 
-    const amt = Number(c.total_amount) || 0;
+    const amt = (() => {
+      if (c.total_amount != null && !isNaN(Number(c.total_amount))) {
+        return Math.max(0, Number(c.total_amount));
+      }
+      const itemsSum = (c.items || []).reduce((s, it) => {
+        if (it.amount != null && !isNaN(Number(it.amount))) return s + Number(it.amount);
+        const q = Number(it.quantity) || 0;
+        const r = Number(it.rate) || 0;
+        const d = Number(it.discount_amount) || (Number(it.discount_percent) > 0 ? Math.round(((q * r * Number(it.discount_percent)) / 100) * 100) / 100 : 0);
+        return s + Math.max(0, q * r - d);
+      }, 0);
+      const rawSub = itemsSum + (Number(c.transportation_charges) || 0) + (Number(c.loading_charges) || 0);
+      const disc = Number(c.discount_amount) || (Number(c.discount_percent) > 0 ? Math.round(((rawSub * Number(c.discount_percent)) / 100) * 100) / 100 : 0);
+      const sub = Math.max(0, rawSub - disc);
+      const cgst = c.apply_gst ? (Number(c.cgst_amount) || (sub > 0 ? Math.round(sub * 0.09 * 100) / 100 : 0)) : 0;
+      const sgst = c.apply_gst ? (Number(c.sgst_amount) || (sub > 0 ? Math.round(sub * 0.09 * 100) / 100 : 0)) : 0;
+      const add9 = c.apply_additional_9 ? (Number(c.additional_9_amount) || (sub > 0 ? Math.round(sub * 0.09 * 100) / 100 : 0)) : 0;
+      return Math.round((sub + cgst + sgst + add9) * 100) / 100;
+    })();
     if (amt > 0) {
       if (c.id) addedChallanKeys.add(c.id.toLowerCase());
       if (c.challan_number) addedChallanKeys.add(c.challan_number.trim().toLowerCase());
@@ -2281,6 +2309,11 @@ export function computeCustomerLedger(
     if (advAmt > 0) {
       if (c.source_quotation_id) {
         challanAdvanceByQuotationId.add(c.source_quotation_id);
+      }
+      const cIdL = (c.id || '').toLowerCase();
+      const cNumL = (c.challan_number || '').trim().toLowerCase();
+      if ((cIdL && addedChallanAdvanceKeys.has(cIdL)) || (cNumL && addedChallanAdvanceKeys.has(cNumL))) {
+        return;
       }
       rawEntries.push({
         date: c.challan_date || c.created_at,

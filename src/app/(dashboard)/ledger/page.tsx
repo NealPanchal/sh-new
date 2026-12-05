@@ -631,6 +631,7 @@ function MasterPartyLedgerContent() {
   const contextCustomersRef = React.useRef(contextCustomers);
   const contextChallansRef = React.useRef(contextChallans);
   const contextQuotationsRef = React.useRef(contextQuotations);
+  const lastLedgerCustomerIdRef = React.useRef<string>('');
 
   useEffect(() => {
     customersRef.current = customers;
@@ -1038,11 +1039,18 @@ function MasterPartyLedgerContent() {
           return true;
         });
 
+        // Only DEBIT / SALES rows prevent adding a duplicate sales debit from local contextChallans
         const existingRefKeys = new Set(
-          mergedEntries.map((e: any) => (e.reference || '').trim().toLowerCase()).filter(Boolean)
+          mergedEntries
+            .filter((e: any) => (Number(e.debit) || 0) > 0 || e.voucher_type === 'sales_gst' || e.source_type === 'challan')
+            .map((e: any) => (e.reference || '').trim().toLowerCase())
+            .filter(Boolean)
         );
         const existingChallanIds = new Set(
-          mergedEntries.map((e: any) => (e.challan_id || '').toLowerCase()).filter(Boolean)
+          mergedEntries
+            .filter((e: any) => (Number(e.debit) || 0) > 0 || e.voucher_type === 'sales_gst' || e.source_type === 'challan')
+            .map((e: any) => (e.challan_id || '').toLowerCase())
+            .filter(Boolean)
         );
 
         const localEntries = isCustomerClearedZero ? [] : getLocalManualEntries();
@@ -1118,8 +1126,22 @@ function MasterPartyLedgerContent() {
           if ((cId && deletedRefs.has(cId)) || (vch && deletedRefs.has(vch))) return;
 
           const itemsList = Array.isArray(c.items) ? c.items : [];
-          const itemsFallbackSum = itemsList.reduce((sum: number, it: any) => sum + (Number(it.amount) || (Number(it.quantity) || 0) * (Number(it.rate) || 0)), 0);
-          const amt = Number(c.total_amount) || Number(c.subtotal_amount) || Math.round(itemsFallbackSum * 100) / 100;
+          const itemsFallbackSum = itemsList.reduce((sum: number, it: any) => {
+            if (it.amount != null && !isNaN(Number(it.amount))) return sum + Number(it.amount);
+            const q = Number(it.quantity) || 0;
+            const r = Number(it.rate) || 0;
+            const d = Number(it.discount_amount) || (Number(it.discount_percent) > 0 ? Math.round(((q * r * Number(it.discount_percent)) / 100) * 100) / 100 : 0);
+            return sum + Math.max(0, q * r - d);
+          }, 0);
+          const rawSub = itemsFallbackSum + (Number(c.transportation_charges) || 0) + (Number(c.loading_charges) || 0);
+          const disc = Number(c.discount_amount) || (Number(c.discount_percent) > 0 ? Math.round(((rawSub * Number(c.discount_percent)) / 100) * 100) / 100 : 0);
+          const sub = Math.max(0, rawSub - disc);
+          const cgst = c.apply_gst ? (Number(c.cgst_amount) || (sub > 0 ? Math.round(sub * 0.09 * 100) / 100 : 0)) : 0;
+          const sgst = c.apply_gst ? (Number(c.sgst_amount) || (sub > 0 ? Math.round(sub * 0.09 * 100) / 100 : 0)) : 0;
+          const add9 = c.apply_additional_9 ? (Number(c.additional_9_amount) || (sub > 0 ? Math.round(sub * 0.09 * 100) / 100 : 0)) : 0;
+          const amt = c.total_amount != null && !isNaN(Number(c.total_amount))
+            ? Math.max(0, Number(c.total_amount))
+            : Math.round((sub + cgst + sgst + add9) * 100) / 100;
           if (amt <= 0) return;
 
           if (vch) existingRefKeys.add(vch);
@@ -1227,7 +1249,7 @@ function MasterPartyLedgerContent() {
             const isAdv =
               Boolean(me.is_advance) ||
               (me.payment_type && /advance/i.test(me.payment_type)) ||
-              (me.particulars && /advance\s*payment/i.test(me.particulars));
+              (me.particulars && /(advance\s*payment|by\s+payment\s*-\s*challan)/i.test(me.particulars));
             if (!isAdv) return false;
             if (cidL && me.challan_id && String(me.challan_id).toLowerCase() === cidL) return true;
             if (refL && me.reference && String(me.reference).trim().toLowerCase() === refL) return true;
@@ -1389,8 +1411,10 @@ function MasterPartyLedgerContent() {
         };
       };
 
-      // 1. Instant 0ms render from local client cache (Signed-copy challans, Goods Returns, Manual Entries)
-      setLedgerData(buildSingleCustomerLedger(null, cachedReturnsSnapshot));
+      // 1. Instant 0ms render ONLY when switching to a brand-new customer; never wipe out live server ledger during refreshes
+      if (lastLedgerCustomerIdRef.current !== selectedCustomerId) {
+        setLedgerData(buildSingleCustomerLedger(null, cachedReturnsSnapshot));
+      }
       setLoading(false);
 
       // 2. Single fast server API reconciliation
@@ -1413,6 +1437,7 @@ function MasterPartyLedgerContent() {
 
       const reconciledReturns = mergeAndCacheGoodsReturns(serverReturns);
       if (baseLedger || reconciledReturns.length > 0) {
+        lastLedgerCustomerIdRef.current = selectedCustomerId;
         setLedgerData(buildSingleCustomerLedger(baseLedger, reconciledReturns));
       }
     } catch (err) {
