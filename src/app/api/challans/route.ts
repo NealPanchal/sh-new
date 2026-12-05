@@ -250,7 +250,7 @@ async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<{ li
   }
 
   try {
-    const remote = await fetchAllChallansFromFirestore();
+    const remote = await fetchAllChallansFromFirestore(includeDeleted);
     if (Array.isArray(remote) && remote.length > 0) {
       cloudSynced = true;
     }
@@ -531,9 +531,19 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // All challans lookup: merge local database and Cloud Firestore + repair any duplicate numbers
+  // All challans lookup: merge local database and Cloud Firestore (read-only on GET so old numbers are never mutated)
   const { list: mergedList, deletedIds, cloudSynced } = await mergeLocalAndRemoteChallans(includeDeleted);
-  let list = await deduplicateAndRepairChallanNumbers(mergedList, true);
+  let list = [...mergedList];
+  const deletedChallans =
+    includeDeleted && session?.role === 'admin'
+      ? list
+          .filter((c) => isValidChallanEntry(c) && Boolean(c.is_deleted))
+          .sort(
+            (a, b) =>
+              new Date(b.deleted_at || b.updated_at || 0).getTime() -
+              new Date(a.deleted_at || a.updated_at || 0).getTime()
+          )
+      : undefined;
 
   // Global next sequential number preview for all 10 concurrent users (must see across all staff)
   if (searchParams.get('next_number') === 'true') {
@@ -595,7 +605,13 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json(
-    { success: true, challans: list, deleted_ids: Array.from(deletedIds), cloud_synced: cloudSynced },
+    {
+      success: true,
+      challans: list,
+      ...(deletedChallans ? { deleted_challans: deletedChallans } : {}),
+      deleted_ids: Array.from(deletedIds),
+      cloud_synced: cloudSynced,
+    },
     {
       headers: {
         'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -620,6 +636,60 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
+
+    // Admin Recycle Bin Restore action
+    if (body && body.action === 'restore' && body.id) {
+      if (operatorRole !== 'admin') {
+        return NextResponse.json(
+          { success: false, error: 'Only Administrators can restore deleted challans.' },
+          { status: 403 }
+        );
+      }
+      const targetId = String(body.id).trim();
+      const { list: allList } = await mergeLocalAndRemoteChallans(true);
+      const tIdx = allList.findIndex((c) => c.id === targetId);
+      if (tIdx < 0) {
+        return NextResponse.json(
+          { success: false, error: 'Deleted challan not found in archive.' },
+          { status: 404 }
+        );
+      }
+      const restoredRecord = {
+        ...allList[tIdx],
+        is_deleted: false,
+        deleted_at: null,
+        deleted_by: null,
+        updated_at: new Date().toISOString(),
+      };
+      allList[tIdx] = restoredRecord;
+
+      // Remove from permanent deleted_ids tombstone if present
+      try {
+        const existingDeleted = await getDeletedChallanIds();
+        if (existingDeleted.has(targetId)) {
+          existingDeleted.delete(targetId);
+          await saveDocToSupabase('challans', 'deleted_ids', {
+            ids: Array.from(existingDeleted),
+            updated_at: new Date().toISOString(),
+          });
+        }
+      } catch {}
+
+      await safeWriteDataFileAsync('challans.json', allList);
+      await saveChallanToFirestoreRest(restoredRecord as Challan).catch(() => {});
+      recordAuditLog({
+        entity_type: 'challan',
+        entity_id: targetId,
+        reference_no: restoredRecord.challan_number,
+        user_id: operatorUsername,
+        user_name: operatorName,
+        action: 'ADMIN_RESTORE_CHALLAN',
+        updated_values: restoredRecord,
+        reason: 'Restored from Recycle Bin',
+      });
+      return NextResponse.json({ success: true, restored: true, challan: restoredRecord });
+    }
+
     if (!body || !body.challan) {
       return NextResponse.json(
         { success: false, error: 'Request body must contain challan payload' },
@@ -960,9 +1030,20 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 3. Dual persistence: Update bundled challans.json (Supabase all_challans + Firestore + /tmp) synchronously
-    // so concurrent Lambdas reading all_challans ALWAYS see this newly assigned challan_number
+    // 3. Dual persistence: Non-destructive merge with Supabase all_challans before saving
+    // so concurrent Lambdas or partial reads can NEVER drop existing challans
     try {
+      const supaBundle = await fetchDocFromSupabase('challans', 'all_challans').catch(() => null);
+      const deletedSet = await getDeletedChallanIds();
+      if (supaBundle && Array.isArray(supaBundle.list)) {
+        const currentIds = new Set(challans.map((c: any) => c.id));
+        for (const existingC of supaBundle.list) {
+          if (existingC?.id && !currentIds.has(existingC.id) && !deletedSet.has(existingC.id)) {
+            challans.push(existingC);
+            currentIds.add(existingC.id);
+          }
+        }
+      }
       await safeWriteDataFileAsync('challans.json', challans);
     } catch (writeErr) {
       console.warn('Async writeDb skipped:', writeErr);
@@ -1024,13 +1105,17 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    // Record persistent deletion tombstone immediately so Firestore stale docs can never resurrect it
-    await addDeletedChallanId(id);
+    // Only record permanent deletion tombstone when permanently purging;
+    // soft-deleted challans remain restorable in Settings -> Recycle Bin
+    if (permanent) {
+      await addDeletedChallanId(id);
+    }
 
     const { list: challans } = await mergeLocalAndRemoteChallans(true);
     const targetIdx = challans.findIndex((c) => c.id === id);
 
     let deletedItem: any = targetIdx >= 0 ? challans[targetIdx] : null;
+    const deletedAt = new Date().toISOString();
 
     if (targetIdx >= 0) {
       if (permanent) {
@@ -1039,7 +1124,9 @@ export async function DELETE(req: NextRequest) {
         challans[targetIdx] = {
           ...challans[targetIdx],
           is_deleted: true,
-          deleted_at: new Date().toISOString(),
+          deleted_at: deletedAt,
+          deleted_by: operatorName,
+          updated_at: deletedAt,
         };
         deletedItem = challans[targetIdx];
       }
@@ -1059,11 +1146,25 @@ export async function DELETE(req: NextRequest) {
         await saveChallanToFirestoreRest({
           ...deletedItem,
           is_deleted: true,
-          deleted_at: new Date().toISOString(),
+          deleted_at: deletedAt,
+          deleted_by: operatorName,
         });
       }
     } catch (remoteErr) {
       console.warn('Remote deletion sync note:', remoteErr);
+    }
+
+    if (deletedItem) {
+      recordAuditLog({
+        entity_type: 'challan',
+        entity_id: id,
+        reference_no: deletedItem.challan_number,
+        user_id: operatorUsername,
+        user_name: operatorName,
+        action: permanent ? 'ADMIN_PERMANENT_DELETE_CHALLAN' : 'ADMIN_DELETE_CHALLAN',
+        previous_values: deletedItem,
+        reason: permanent ? 'Permanently purged from Recycle Bin' : 'Moved to Recycle Bin by Admin',
+      });
     }
 
     return NextResponse.json({

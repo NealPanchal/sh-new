@@ -118,11 +118,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           fetchChallansFromFirebase().catch(() => []),
           fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false })),
         ]);
-        if (firestoreChallans.length > 0) {
-          store.syncFromFirebase(firestoreChallans, false);
-        }
         if (serverResult.challans.length > 0) {
-          store.syncFromFirebase(serverResult.challans, serverResult.cloudSynced);
+          store.syncFromFirebase(serverResult.challans, true);
+        } else if (firestoreChallans.length > 0) {
+          store.syncFromFirebase(firestoreChallans, false);
         }
         if (firestoreChallans.length > 0 || serverResult.challans.length > 0) {
           setChallans([...store.getChallans()]);
@@ -232,9 +231,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     // Dynamic real-time sync with Firebase, Server API, and BroadcastChannel
     import('@/lib/firebase-service').then(({ subscribeToChallans }) => {
-      const unsub = subscribeToChallans((remoteChallans, authoritative) => {
-        if (remoteChallans && Array.isArray(remoteChallans) && (remoteChallans.length > 0 || authoritative)) {
-          store.syncFromFirebase(remoteChallans, Boolean(authoritative));
+      const unsub = subscribeToChallans((remoteChallans) => {
+        if (remoteChallans && Array.isArray(remoteChallans) && remoteChallans.length > 0) {
+          // Non-destructive merge so Firebase SDK snapshots never prune Supabase records
+          store.syncFromFirebase(remoteChallans, false);
           setChallans([...store.getChallans()]);
           setDataVersion((v) => v + 1);
         }
@@ -268,11 +268,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         fetchProfileFromFirebase().catch(() => null),
       ]);
 
-      if (firestoreChallans.length > 0) {
-        store.syncFromFirebase(firestoreChallans, false);
-      }
       if (serverResult.challans.length > 0) {
-        store.syncFromFirebase(serverResult.challans, serverResult.cloudSynced);
+        store.syncFromFirebase(serverResult.challans, true);
+      } else if (firestoreChallans.length > 0) {
+        store.syncFromFirebase(firestoreChallans, false);
       }
       if (firestoreChallans.length > 0 || serverResult.challans.length > 0) {
         setChallans([...store.getChallans()]);

@@ -79,6 +79,11 @@ export default function SettingsPage() {
   // Monthly Sales Backup State
   const [selectedBackupMonth, setSelectedBackupMonth] = useState<string>('');
 
+  // Recycle Bin / Deleted Challans State
+  const [deletedChallans, setDeletedChallans] = useState<any[]>([]);
+  const [loadingRecycleBin, setLoadingRecycleBin] = useState(false);
+  const [restoringChallanId, setRestoringChallanId] = useState<string | null>(null);
+
   // Admin Password Management State
   const [adminUsername, setAdminUsername] = useState('adminsh');
   const [adminPhone, setAdminPhone] = useState('+91 79773 95952');
@@ -207,8 +212,80 @@ export default function SettingsPage() {
         .catch(() => {});
 
       fetchSecurityData();
+      fetchRecycleBin();
     }
   }, [mounted, isEmployee]);
+
+  const fetchRecycleBin = async () => {
+    try {
+      setLoadingRecycleBin(true);
+      const token = getClientAuthToken();
+      const res = await fetch(`/api/challans?include_deleted=true&_t=${Date.now()}`, {
+        cache: 'no-store',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.deleted_challans)) {
+          setDeletedChallans(data.deleted_challans);
+        }
+      }
+    } catch {
+    } finally {
+      setLoadingRecycleBin(false);
+    }
+  };
+
+  const handleRestoreDeletedChallan = async (ch: any) => {
+    try {
+      setRestoringChallanId(ch.id);
+      const token = getClientAuthToken();
+      const res = await fetch('/api/challans', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ action: 'restore', id: ch.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        setDeletedChallans((prev) => prev.filter((item) => item.id !== ch.id));
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('app-reload-data'));
+        }
+        showToast(`Challan ${ch.challan_number || ''} restored successfully!`, 'success');
+      } else {
+        showToast(data.error || 'Failed to restore challan', 'error');
+      }
+    } catch {
+      showToast('Error restoring challan', 'error');
+    } finally {
+      setRestoringChallanId(null);
+    }
+  };
+
+  const handlePermanentDeleteChallan = async (ch: any) => {
+    if (!confirm(`Permanently delete Challan ${ch.challan_number || ch.id}? This CANNOT be undone.`)) return;
+    try {
+      setRestoringChallanId(ch.id);
+      const token = getClientAuthToken();
+      const res = await fetch(`/api/challans?id=${encodeURIComponent(ch.id)}&permanent=true`, {
+        method: 'DELETE',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.ok) {
+        setDeletedChallans((prev) => prev.filter((item) => item.id !== ch.id));
+        showToast(`Challan ${ch.challan_number || ''} permanently deleted.`, 'info');
+      } else {
+        showToast('Failed to permanently delete challan', 'error');
+      }
+    } catch {
+      showToast('Error deleting challan permanently', 'error');
+    } finally {
+      setRestoringChallanId(null);
+    }
+  };
 
   const handleResetUserTotp = async (targetUsername: string) => {
     if (!confirm(`Are you sure you want to reset Google Authenticator for @${targetUsername}? They will be required to scan a new QR code on their next login.`)) {
@@ -1921,6 +1998,90 @@ export default function SettingsPage() {
               </div>
             </div>
           </div>
+        </div>
+
+        {/* Recycle Bin & Restore (Admin Only) */}
+        <div className="card p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-surface-100">
+            <div className="flex items-center gap-2 text-rose-600 font-bold text-base">
+              <Trash2 size={20} />
+              <span>Recycle Bin &amp; Restore Deleted Challans</span>
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                {deletedChallans.length} in Trash
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={fetchRecycleBin}
+              disabled={loadingRecycleBin}
+              className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw size={13} className={loadingRecycleBin ? 'animate-spin' : ''} />
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          <p className="text-xs text-surface-500">
+            Deleted challans stay safely archived here with who deleted them and when. Restore any challan back to active records with one click.
+          </p>
+
+          {deletedChallans.length === 0 ? (
+            <div className="text-xs text-surface-500 bg-surface-50 border border-surface-200 rounded-lg p-4 text-center">
+              Recycle Bin is empty. No deleted challans found.
+            </div>
+          ) : (
+            <div className="overflow-x-auto border border-surface-200 rounded-lg">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-surface-100 text-surface-700 font-bold uppercase text-[10px]">
+                  <tr>
+                    <th className="px-3 py-2">Challan No.</th>
+                    <th className="px-3 py-2">Customer</th>
+                    <th className="px-3 py-2">Amount</th>
+                    <th className="px-3 py-2">Deleted By</th>
+                    <th className="px-3 py-2">Deleted At</th>
+                    <th className="px-3 py-2 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-surface-100">
+                  {deletedChallans.map((ch) => (
+                    <tr key={ch.id} className="hover:bg-surface-50">
+                      <td className="px-3 py-2 font-mono font-bold text-surface-900">{ch.challan_number || ch.id}</td>
+                      <td className="px-3 py-2 font-semibold text-surface-800">{ch.customer_name || '—'}</td>
+                      <td className="px-3 py-2 font-mono">
+                        {ch.total_amount ? `₹${Number(ch.total_amount).toLocaleString('en-IN')}` : '—'}
+                      </td>
+                      <td className="px-3 py-2 text-surface-700">{ch.deleted_by || 'Admin'}</td>
+                      <td className="px-3 py-2 text-surface-500">
+                        {ch.deleted_at ? new Date(ch.deleted_at).toLocaleString('en-IN') : '—'}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleRestoreDeletedChallan(ch)}
+                            disabled={restoringChallanId === ch.id}
+                            className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          >
+                            <RotateCcw size={12} />
+                            <span>Restore</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handlePermanentDeleteChallan(ch)}
+                            disabled={restoringChallanId === ch.id}
+                            className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[11px] cursor-pointer disabled:opacity-50"
+                            title="Delete permanently"
+                          >
+                            Purge
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         {/* Data Backup & Restore */}

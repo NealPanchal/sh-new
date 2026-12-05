@@ -123,8 +123,32 @@ export default function CustomerDetailPage() {
   }, [customerId, customer?.name, customer?.business_name, dataVersion]);
 
   const materialRates: CustomerMaterialRate[] = useMemo(() => {
-    return deduplicateMaterialRates(customer?.material_rates, customer?.sites);
-  }, [customer?.material_rates, customer?.sites]);
+    const baseRates: CustomerMaterialRate[] = Array.isArray(customer?.material_rates)
+      ? [...customer.material_rates]
+      : [];
+    // Backfill customer's material selection from their challans when not explicitly recorded yet
+    const challanDerivedRates: CustomerMaterialRate[] = [];
+    challans.forEach((c) => {
+      if (c.is_deleted || c.status === 'void' || c.status === 'cancelled') return;
+      const siteLabel = (c.site_name || '').trim() || undefined;
+      (c.items || []).forEach((it, idx) => {
+        const desc = (it.item_description || '').trim();
+        if (!desc) return;
+        challanDerivedRates.push({
+          id: `chrate_${c.id}_${it.id || idx}`,
+          material: desc,
+          room: 'Challan Selection',
+          particulars: desc,
+          code: (it.code || it.item_code || it.product_id || '').trim() || '—',
+          company_name: (it.brand || '').trim() || 'Showhouse',
+          rate: Number(it.rate) || 0,
+          site_id: c.site_id || null,
+          site_name: siteLabel || null,
+        });
+      });
+    });
+    return deduplicateMaterialRates([...baseRates, ...challanDerivedRates], customer?.sites);
+  }, [customer?.material_rates, customer?.sites, challans]);
 
   const displayedRates: CustomerMaterialRate[] = useMemo(() => {
     if (activeSiteFilter === 'all') return materialRates;

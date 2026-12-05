@@ -220,7 +220,7 @@ export default function DeliveryManagementPage() {
         const { saveChallanToFirebase } = await import('@/lib/firebase-service');
         await Promise.race([
           saveChallanToFirebase(updated).catch(() => null),
-          new Promise((r) => setTimeout(r, 4500)),
+          new Promise((r) => setTimeout(r, 10000)),
         ]);
       }
       if (typeof window !== 'undefined') {
@@ -274,7 +274,7 @@ export default function DeliveryManagementPage() {
         const { saveChallanToFirebase } = await import('@/lib/firebase-service');
         await Promise.race([
           saveChallanToFirebase(updated).catch(() => null),
-          new Promise((r) => setTimeout(r, 4500)),
+          new Promise((r) => setTimeout(r, 10000)),
         ]);
       }
       if (typeof window !== 'undefined') {

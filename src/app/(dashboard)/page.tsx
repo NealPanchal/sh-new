@@ -73,6 +73,13 @@ export default function DashboardPage() {
   const [mounted, setMounted] = useState(false);
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [search, setSearch] = useState('');
+  const [salesPeriod, setSalesPeriod] = useState<'today' | 'week' | 'month' | 'year' | 'all' | 'custom'>('today');
+  const [customSalesDate, setCustomSalesDate] = useState(() => {
+    const now = new Date();
+    const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
+    const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
+    return `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}-${String(istNow.getDate()).padStart(2, '0')}`;
+  });
 
   const isEmp = currentUser?.role === 'employee';
 
@@ -99,9 +106,10 @@ export default function DashboardPage() {
         const token = getClientAuthToken();
         const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
-        const [resPay, resCredit] = await Promise.all([
-          fetch('/api/payments', { headers }),
-          fetch('/api/credit-control', { headers }),
+        const [resPay, resCredit, resLedger] = await Promise.all([
+          fetch('/api/payments', { headers, cache: 'no-store' }),
+          fetch('/api/credit-control', { headers, cache: 'no-store' }),
+          fetch('/api/ledger?summary=all', { headers, cache: 'no-store' }),
         ]);
 
         let colTotal = 0;
@@ -110,7 +118,7 @@ export default function DashboardPage() {
 
         if (resPay.ok) {
           const pd = await resPay.json();
-          const pays: PaymentRecord[] = pd.payments || [];
+          const pays: PaymentRecord[] = (pd.payments || []).filter((p: any) => !p.is_cleared && !p.is_deleted);
           colTotal = pays.reduce((s, p) => s + (Number(p.amount) || 0), 0);
           curMonthCol = pays
             .filter((p) => (p.payment_date || p.created_at || '').startsWith(curMonthStr))
@@ -127,6 +135,14 @@ export default function DashboardPage() {
           outTotal = stList.reduce((s, c) => s + (c.totalOutstanding || 0), 0);
           odCount = stList.filter((c) => c.isOverdue).length;
           blCount = stList.filter((c) => c.isBlocked).length;
+        }
+
+        if (resLedger.ok) {
+          const ld = await resLedger.json();
+          const netOut = ld?.allPartiesSummary?.totalClosing;
+          if (typeof netOut === 'number' && !isNaN(netOut)) {
+            outTotal = netOut;
+          }
         }
 
         setAccountingStats({
@@ -239,17 +255,54 @@ export default function DashboardPage() {
       .reduce((sum, c) => sum + (Number(c.total_amount) || 0), 0);
   }, [accessibleChallans]);
 
-  const { todaySales, todaySalesCount } = useMemo(() => {
+  const { todaySales, todaySalesCount, periodSalesStats } = useMemo(() => {
     const now = new Date();
     const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
     const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
-    const today = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}-${String(istNow.getDate()).padStart(2, '0')}`;
-    const todayChallans = accessibleChallans.filter(
-      (c) => (c.challan_date || c.created_at || '').startsWith(today) && c.status !== 'cancelled' && c.status !== 'void'
-    );
-    const amount = todayChallans.reduce((sum, c) => sum + (Number(c.total_amount) || 0), 0);
-    return { todaySales: amount, todaySalesCount: todayChallans.length };
-  }, [accessibleChallans]);
+    const todayStr = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}-${String(istNow.getDate()).padStart(2, '0')}`;
+    const curMonthStr = todayStr.slice(0, 7);
+    const curYearStr = todayStr.slice(0, 4);
+
+    // Start of current week (Monday) in IST
+    const dayOfWeek = istNow.getDay();
+    const diffToMon = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+    const weekStartDate = new Date(istNow);
+    weekStartDate.setDate(istNow.getDate() - diffToMon);
+    const weekStartStr = `${weekStartDate.getFullYear()}-${String(weekStartDate.getMonth() + 1).padStart(2, '0')}-${String(weekStartDate.getDate()).padStart(2, '0')}`;
+
+    const active = accessibleChallans.filter((c) => c.status !== 'cancelled' && c.status !== 'void' && !c.is_deleted);
+    const getChAmt = (c: Challan) => {
+      if (c.total_amount != null && !isNaN(Number(c.total_amount)) && Number(c.total_amount) > 0) {
+        return Number(c.total_amount);
+      }
+      const itemsSum = (c.items || []).reduce((s, it) => s + (Number(it.amount) || (Number(it.quantity) || 0) * (Number(it.rate) || 0)), 0);
+      return itemsSum + (Number(c.transportation_charges) || 0) + (Number(c.loading_charges) || 0);
+    };
+
+    const todayList = active.filter((c) => (c.challan_date || c.created_at || '').slice(0, 10) === todayStr);
+    const weekList = active.filter((c) => {
+      const d = (c.challan_date || c.created_at || '').slice(0, 10);
+      return d >= weekStartStr && d <= todayStr;
+    });
+    const monthList = active.filter((c) => (c.challan_date || c.created_at || '').slice(0, 7) === curMonthStr);
+    const yearList = active.filter((c) => (c.challan_date || c.created_at || '').slice(0, 4) === curYearStr);
+    const customList = active.filter((c) => (c.challan_date || c.created_at || '').slice(0, 10) === customSalesDate);
+
+    const sumList = (arr: Challan[]) => Math.round(arr.reduce((s, c) => s + getChAmt(c), 0) * 100) / 100;
+
+    return {
+      todaySales: sumList(todayList),
+      todaySalesCount: todayList.length,
+      periodSalesStats: {
+        today: { amount: sumList(todayList), count: todayList.length, label: 'Today' },
+        week: { amount: sumList(weekList), count: weekList.length, label: 'This Week' },
+        month: { amount: sumList(monthList), count: monthList.length, label: 'This Month' },
+        year: { amount: sumList(yearList), count: yearList.length, label: 'This Year' },
+        all: { amount: sumList(active), count: active.length, label: 'All Time' },
+        custom: { amount: sumList(customList), count: customList.length, label: customSalesDate },
+      },
+    };
+  }, [accessibleChallans, customSalesDate]);
 
   const handlePrint = (challan: Challan, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -486,7 +539,7 @@ export default function DashboardPage() {
       {/* Showhouse ERP Financial & Accounting Overview (Admin & Accountant Only) */}
       {!isEmp && (
         <div className="card p-4 bg-white border border-surface-200 shadow-2xs space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-surface-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-surface-100">
             <div className="flex items-center gap-2">
               <div className="p-1.5 bg-amber-500/10 text-amber-600 rounded-lg">
                 <WalletCards size={16} />
@@ -495,27 +548,58 @@ export default function DashboardPage() {
                 <h2 className="text-sm font-black text-zinc-900 tracking-tight">
                   Financial & Accounting Control
                 </h2>
-                <span className="text-[10px] text-zinc-500">Live ledger balances, billing, and credit limits</span>
+                <span className="text-[10px] text-zinc-500">Live ledger balances, sales filter, billing &amp; credit limits</span>
               </div>
             </div>
-            <Link
-              href="/ledger"
-              className="text-[11px] font-bold text-primary-600 hover:text-primary-700 flex items-center gap-1"
-            >
-              <span>Open Party Ledger</span>
-              <ArrowRight size={13} />
-            </Link>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(['today', 'week', 'month', 'year', 'all'] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setSalesPeriod(p)}
+                  className={cn(
+                    'px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wide border transition-colors cursor-pointer',
+                    salesPeriod === p
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-surface-50 text-surface-600 border-surface-200 hover:bg-surface-100'
+                  )}
+                >
+                  {p === 'today' ? 'Day' : p === 'week' ? 'Week' : p === 'month' ? 'Month' : p === 'year' ? 'Year' : 'All'}
+                </button>
+              ))}
+              <input
+                type="date"
+                value={customSalesDate}
+                onChange={(e) => {
+                  setCustomSalesDate(e.target.value);
+                  setSalesPeriod('custom');
+                }}
+                className="input text-[10px] font-mono h-6 px-1.5 py-0 border-surface-200 bg-white w-[112px]"
+                title="Filter sales for a specific date"
+              />
+              <Link
+                href="/ledger"
+                className="text-[11px] font-bold text-primary-600 hover:text-primary-700 flex items-center gap-1 ml-1"
+              >
+                <span>Party Ledger</span>
+                <ArrowRight size={13} />
+              </Link>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
             <Link
-              href="/challans?filter=today"
+              href={salesPeriod === 'today' ? '/challans?filter=today' : salesPeriod === 'month' ? '/challans?filter=month' : '/challans'}
               className="bg-emerald-50/70 p-3 rounded-xl border border-emerald-200 hover:bg-emerald-50 transition-colors block"
             >
-              <span className="text-[10px] text-emerald-800 font-bold uppercase block">Today&apos;s Sales</span>
-              <p className="text-lg font-black text-emerald-700 mt-1">{formatCurrency(todaySales)}</p>
+              <span className="text-[10px] text-emerald-800 font-bold uppercase block">
+                {periodSalesStats[salesPeriod].label} Sales
+              </span>
+              <p className="text-lg font-black text-emerald-700 mt-1">
+                {formatCurrency(periodSalesStats[salesPeriod].amount)}
+              </p>
               <span className="text-[10px] text-emerald-700 font-medium">
-                {todaySalesCount} challan{todaySalesCount === 1 ? '' : 's'} today
+                {periodSalesStats[salesPeriod].count} challan{periodSalesStats[salesPeriod].count === 1 ? '' : 's'}
               </span>
             </Link>
 

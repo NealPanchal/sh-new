@@ -146,6 +146,7 @@ export async function PATCH(req: NextRequest) {
         );
       }
       const reordered = reorderCustomerSites(customerId, siteIds, userName);
+      await safeWriteDataFileAsync('customer_sites.json', getCustomerSites());
       return NextResponse.json({ success: true, sites: reordered });
     }
 
@@ -155,11 +156,13 @@ export async function PATCH(req: NextRequest) {
 
     if (action === 'verify') {
       const site = verifyCustomerSite(siteId, userName);
+      await safeWriteDataFileAsync('customer_sites.json', getCustomerSites());
       return NextResponse.json({ success: true, site });
     }
 
     if (action === 'unverify') {
       const site = unverifyCustomerSite(siteId, userName, reason);
+      await safeWriteDataFileAsync('customer_sites.json', getCustomerSites());
       return NextResponse.json({ success: true, site });
     }
 
@@ -176,6 +179,7 @@ export async function PATCH(req: NextRequest) {
       },
       userName
     );
+    await safeWriteDataFileAsync('customer_sites.json', getCustomerSites());
 
     return NextResponse.json({ success: true, site });
   } catch (err: any) {
@@ -201,5 +205,8 @@ export async function DELETE(req: NextRequest) {
   }
 
   const ok = deleteCustomerSite(siteId, session.name || session.username);
+  if (ok) {
+    await safeWriteDataFileAsync('customer_sites.json', getCustomerSites());
+  }
   return NextResponse.json({ success: ok });
 }

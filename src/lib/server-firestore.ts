@@ -184,12 +184,12 @@ export async function fetchSingleChallanFromFirestore(id: string): Promise<Chall
 /**
  * Fetch all active challans by merging Cloud Firestore REST API & Supabase
  */
-export async function fetchAllChallansFromFirestore(): Promise<Challan[]> {
+export async function fetchAllChallansFromFirestore(includeDeleted = false): Promise<Challan[]> {
   const merged = new Map<string, Challan>();
   const isDocValid = (c: any): boolean =>
     Boolean(
       c &&
-      !c.is_deleted &&
+      (includeDeleted || !c.is_deleted) &&
       c.id &&
       c.id !== 'all_challans' &&
       !String(c.id).startsWith('all_') &&
@@ -215,12 +215,12 @@ export async function fetchAllChallansFromFirestore(): Promise<Challan[]> {
   const firestorePromise = (async () => {
     try {
       let pageToken = '';
-      for (let page = 0; page < 5; page++) {
-        const url = `${BASE_FIRESTORE_URL}/challans?pageSize=500${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+      for (let page = 0; page < 10; page++) {
+        const url = `${BASE_FIRESTORE_URL}/challans?pageSize=1000${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
         const res = await fetchWithTimeout(url, {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' },
-        }, 3000);
+        }, 6000);
         if (!res.ok) break;
         const data = await res.json();
         if (Array.isArray(data.documents)) {
