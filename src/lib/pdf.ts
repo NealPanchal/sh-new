@@ -113,15 +113,17 @@ export function lookupStaffPhone(staffName?: string | null): string | undefined 
 
 function formatAmountNum(amount: number | null | undefined): string {
   if (amount == null || isNaN(Number(amount)) || Number(amount) === 0) return '—';
-  return Number(amount).toLocaleString('en-IN', {
-    maximumFractionDigits: 0,
+  const rounded = Math.round(Number(amount) * 100) / 100;
+  return rounded.toLocaleString('en-IN', {
+    maximumFractionDigits: 2,
   });
 }
 
 function formatRateNum(rate: number | null | undefined): string {
   if (rate == null || isNaN(Number(rate)) || Number(rate) === 0) return '—';
-  return Number(rate).toLocaleString('en-IN', {
-    maximumFractionDigits: 0,
+  const rounded = Math.round(Number(rate) * 100) / 100;
+  return rounded.toLocaleString('en-IN', {
+    maximumFractionDigits: 2,
   });
 }
 
@@ -359,11 +361,29 @@ export function generateChallanPDF({
       (Number(it.amount) || ((Number(it.rate) || 0) * (Number(it.quantity) || 0))),
     0
   );
-  const taxableSubtotal = challan.subtotal_amount || (itemsSubtotal + transportCharges + loadingCharges);
-  const cgstAmount = challan.cgst_amount ?? (applyGst && taxableSubtotal > 0 ? Math.round(taxableSubtotal * 0.09) : 0);
-  const sgstAmount = challan.sgst_amount ?? (applyGst && taxableSubtotal > 0 ? Math.round(taxableSubtotal * 0.09) : 0);
-  const additional9Amount = challan.additional_9_amount ?? (applyAdditional9 && taxableSubtotal > 0 ? Math.round(taxableSubtotal * 0.09) : 0);
-  const grandTotal = challan.total_amount || (taxableSubtotal + cgstAmount + sgstAmount + additional9Amount);
+  const rawSubtotal = itemsSubtotal + transportCharges + loadingCharges;
+  const discAmt =
+    Number(challan.discount_amount) ||
+    (Number(challan.discount_percent) > 0
+      ? Math.round(((rawSubtotal * Number(challan.discount_percent)) / 100) * 100) / 100
+      : 0);
+  const taxableSubtotal =
+    challan.subtotal_amount != null
+      ? Number(challan.subtotal_amount)
+      : Math.max(0, Math.round((rawSubtotal - discAmt) * 100) / 100);
+  const cgstAmount =
+    challan.cgst_amount ??
+    (applyGst && taxableSubtotal > 0 ? Math.round(taxableSubtotal * 0.09 * 100) / 100 : 0);
+  const sgstAmount =
+    challan.sgst_amount ??
+    (applyGst && taxableSubtotal > 0 ? Math.round(taxableSubtotal * 0.09 * 100) / 100 : 0);
+  const additional9Amount =
+    challan.additional_9_amount ??
+    (applyAdditional9 && taxableSubtotal > 0 ? Math.round(taxableSubtotal * 0.09 * 100) / 100 : 0);
+  const grandTotal =
+    challan.total_amount != null && Number(challan.total_amount) > 0
+      ? Math.round(Number(challan.total_amount) * 100) / 100
+      : Math.round((taxableSubtotal + cgstAmount + sgstAmount + additional9Amount) * 100) / 100;
 
   // Table Headers & Column Widths
   const headers = isOfficeCopy
@@ -850,10 +870,10 @@ export function generateChallanPDF({
 
       renderTotalRow('GRAND TOTAL', formatAmountNum(grandTotal), true);
 
-      const advPaid = Number(challan.advance_payment || 0);
+      const advPaid = Math.round(Number(challan.advance_payment || 0) * 100) / 100;
       if (advPaid > 0) {
         renderTotalRow('ADVANCE PAID', `-${formatAmountNum(advPaid)}`);
-        renderTotalRow('BALANCE DUE', formatAmountNum(Math.max(0, grandTotal - advPaid)));
+        renderTotalRow('BALANCE DUE', formatAmountNum(Math.max(0, Math.round((grandTotal - advPaid) * 100) / 100)));
       }
 
       // Authorized Signatory Box below Grand Total (Right Column)

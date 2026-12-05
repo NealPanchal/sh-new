@@ -14,15 +14,17 @@ import { lookupStaffPhone } from '@/lib/pdf';
 
 function formatAmountNum(amount: number | null | undefined): string {
   if (amount == null || isNaN(Number(amount)) || Number(amount) === 0) return '0';
-  return Number(amount).toLocaleString('en-IN', {
-    maximumFractionDigits: 0,
+  const rounded = Math.round(Number(amount) * 100) / 100;
+  return rounded.toLocaleString('en-IN', {
+    maximumFractionDigits: 2,
   });
 }
 
 function formatRateNum(rate: number | null | undefined): string {
   if (rate == null || isNaN(Number(rate)) || Number(rate) === 0) return '—';
-  return Number(rate).toLocaleString('en-IN', {
-    maximumFractionDigits: 0,
+  const rounded = Math.round(Number(rate) * 100) / 100;
+  return rounded.toLocaleString('en-IN', {
+    maximumFractionDigits: 2,
   });
 }
 
@@ -553,12 +555,15 @@ export function exportQuotationToPDF(
     quotation.subtotal_amount != null
       ? Number(quotation.subtotal_amount)
       : Math.max(0, grossSubtotal - discountAmount);
-  const cgstAmount = quotation.cgst_amount ?? (applyGst ? Math.round(subtotalAmount * 0.09) : 0);
-  const sgstAmount = quotation.sgst_amount ?? (applyGst ? Math.round(subtotalAmount * 0.09) : 0);
+  const cgstAmount = quotation.cgst_amount ?? (applyGst ? Math.round(subtotalAmount * 0.09 * 100) / 100 : 0);
+  const sgstAmount = quotation.sgst_amount ?? (applyGst ? Math.round(subtotalAmount * 0.09 * 100) / 100 : 0);
   const applyAdditional9 = Boolean(quotation.apply_additional_9);
-  const additional9Amount = quotation.additional_9_amount ?? (applyAdditional9 ? Math.round(subtotalAmount * 0.09) : 0);
-  const grandTotal = Number(quotation.total_amount || (subtotalAmount + cgstAmount + sgstAmount + additional9Amount));
-  const balancePayable = Math.max(0, grandTotal - advancePayment);
+  const additional9Amount = quotation.additional_9_amount ?? (applyAdditional9 ? Math.round(subtotalAmount * 0.09 * 100) / 100 : 0);
+  const grandTotal =
+    quotation.total_amount != null && Number(quotation.total_amount) > 0
+      ? Math.round(Number(quotation.total_amount) * 100) / 100
+      : Math.round((subtotalAmount + cgstAmount + sgstAmount + additional9Amount) * 100) / 100;
+  const balancePayable = Math.max(0, Math.round((grandTotal - advancePayment) * 100) / 100);
 
   // Count how many summary rows will render so we adjust row height cleanly if > 5 rows
   const totalSummaryRows =
