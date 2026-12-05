@@ -98,6 +98,7 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
   });
 
   // 1. Authoritative Server DB save first so concurrent staff never get duplicate numbers
+  let serverSaved = false;
   if (typeof window !== 'undefined') {
     try {
       const token = getClientAuthToken();
@@ -118,6 +119,7 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
         const resJson = await res.json().catch(() => null);
         if (resJson?.success && resJson?.challan) {
           finalChallan = resJson.challan as Challan;
+          serverSaved = true;
         }
       } else {
         const errJson = await res.json().catch(() => ({}));
@@ -128,17 +130,19 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
     }
   }
 
-  // 2. Mirror the authoritative challan to Cloud Firestore non-blocking so WebChannel/quota limits never slow Save
-  try {
-    const docRef = doc(firestore, COLLECTIONS.CHALLANS, finalChallan.id);
-    const cleanFinal = sanitizeForFirestore({
-      ...finalChallan,
-      id: finalChallan.id,
-      updated_at: finalChallan.updated_at || new Date().toISOString(),
-    });
-    withTimeout(setDoc(docRef, cleanFinal, { merge: true }), 1500, undefined).catch(() => {});
-  } catch (err: any) {
-    console.warn('Firebase saveChallan warning:', err?.message || err);
+  // 2. Mirror ONLY server-verified challan (with server-assigned sequential number) to Cloud Firestore
+  if (serverSaved || typeof window === 'undefined') {
+    try {
+      const docRef = doc(firestore, COLLECTIONS.CHALLANS, finalChallan.id);
+      const cleanFinal = sanitizeForFirestore({
+        ...finalChallan,
+        id: finalChallan.id,
+        updated_at: finalChallan.updated_at || new Date().toISOString(),
+      });
+      withTimeout(setDoc(docRef, cleanFinal, { merge: true }), 1500, undefined).catch(() => {});
+    } catch (err: any) {
+      console.warn('Firebase saveChallan warning:', err?.message || err);
+    }
   }
 
   return finalChallan;

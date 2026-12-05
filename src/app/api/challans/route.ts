@@ -1090,7 +1090,7 @@ export async function POST(req: NextRequest) {
           if (pass > 0) {
             await new Promise((r) => setTimeout(r, 50 + Math.floor(Math.random() * 50)));
           }
-          const freshRemote = await fetchAllChallansFromFirestore();
+          const freshRemote = await fetchAllChallansFromFirestore(true);
           const conflicting = freshRemote.filter(
             (rc) =>
               rc &&
@@ -1111,6 +1111,9 @@ export async function POST(req: NextRequest) {
           if (allContenders[0]?.id === finalRecord.id) break;
 
           const parts = parseMonthlyChallanParts(finalRecord.challan_number, finalRecord.challan_date || now);
+          const seqState = await getSequenceCounters();
+          const key = `${parts.prefix || 'SH/'}${parts.monthStr}`.toLowerCase();
+          const minSeq = (seqState.counters[key] || 0) + 1;
           const combinedMap = new Map<string, any>();
           for (const item of [...challans, ...freshRemote]) {
             if (item && item.id) combinedMap.set(item.id, item);
@@ -1119,8 +1122,10 @@ export async function POST(req: NextRequest) {
           finalRecord.challan_number = computeNextUniqueChallanNumber(
             combined,
             parts.prefix || 'SH/',
-            finalRecord.challan_date || now
+            finalRecord.challan_date || now,
+            minSeq
           );
+          await recordIssuedSequence(finalRecord.challan_number, finalRecord.challan_date || now);
           if (
             finalRecord.pi_number &&
             freshRemote.some(
