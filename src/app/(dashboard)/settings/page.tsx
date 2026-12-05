@@ -78,6 +78,7 @@ export default function SettingsPage() {
 
   // Monthly Sales Backup State
   const [selectedBackupMonth, setSelectedBackupMonth] = useState<string>('');
+  const [syncingToCloud, setSyncingToCloud] = useState(false);
 
   // Recycle Bin / Deleted Challans State
   const [deletedChallans, setDeletedChallans] = useState<any[]>([]);
@@ -1120,23 +1121,79 @@ export default function SettingsPage() {
     showToast('JSON backup exported successfully');
   };
 
+  const syncRecordsToCloud = async (custList: any[], challanList: any[]) => {
+    const token = getClientAuthToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+    let syncedCust = 0;
+    let syncedCh = 0;
+
+    for (const c of custList || []) {
+      if (!c || !(c.name || c.business_name)) continue;
+      try {
+        const res = await fetch('/api/customers', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(c),
+        });
+        if (res.ok) syncedCust++;
+      } catch {}
+    }
+
+    for (const ch of challanList || []) {
+      if (!ch || !ch.id || !(ch.challan_number || ch.customer_name)) continue;
+      try {
+        const res = await fetch('/api/challans', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ challan: ch }),
+        });
+        if (res.ok) syncedCh++;
+      } catch {}
+    }
+    return { syncedCust, syncedCh };
+  };
+
+  const handlePushDeviceToCloud = async () => {
+    try {
+      setSyncingToCloud(true);
+      const localCusts = store.getCustomers();
+      const localChallans = store.getChallans();
+      showToast(`Syncing ${localCusts.length} parties & ${localChallans.length} challans to server...`, 'info');
+      const { syncedCust, syncedCh } = await syncRecordsToCloud(localCusts, localChallans);
+      showToast(`Synced ${syncedCust} parties and ${syncedCh} challans to database!`, 'success');
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('app-reload-data'));
+    } catch {
+      showToast('Failed to sync local data to server', 'error');
+    } finally {
+      setSyncingToCloud(false);
+    }
+  };
+
   const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       try {
         const parsed = JSON.parse(event.target?.result as string);
         if (parsed.customers || parsed.challans || parsed.profile || parsed.products) {
+          setSyncingToCloud(true);
           store.importBackupData(parsed);
-          showToast('Data imported successfully and synced to database! Reloading...');
+          showToast('Restoring backup locally and pushing to server database...', 'info');
+          const { syncedCust, syncedCh } = await syncRecordsToCloud(parsed.customers || [], parsed.challans || []);
+          showToast(`Imported & synced ${syncedCust} parties and ${syncedCh} challans! Reloading...`, 'success');
           setTimeout(() => window.location.reload(), 1000);
         } else {
           showToast('Invalid backup file format', 'error');
         }
-      } catch (err) {
+      } catch {
         showToast('Error reading backup file', 'error');
+      } finally {
+        setSyncingToCloud(false);
       }
     };
     reader.readAsText(file);
@@ -2116,6 +2173,17 @@ export default function SettingsPage() {
                 className="hidden"
               />
             </label>
+
+            <button
+              type="button"
+              onClick={handlePushDeviceToCloud}
+              disabled={syncingToCloud}
+              className="btn-primary text-xs py-2 px-3 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              title="Upload all customers and challans stored on this device to the cloud database"
+            >
+              <RefreshCw size={15} className={syncingToCloud ? 'animate-spin' : ''} />
+              <span>{syncingToCloud ? 'Syncing to Cloud...' : 'Push Device Data to Cloud'}</span>
+            </button>
 
             <button
               type="button"

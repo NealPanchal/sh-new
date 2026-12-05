@@ -111,20 +111,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setQuotations(store.getQuotations());
     setIsLoading(false);
 
-    // Initial fetch from Cloud Firestore & Server Database API
-    import('@/lib/firebase-service').then(async ({ fetchChallansFromFirebase, fetchChallansFromServerSynced }) => {
+    // Initial fetch from Authoritative Server Database APIs (avoids Firestore Spark collection-scan quota exhaustion)
+    import('@/lib/firebase-service').then(async ({ fetchChallansFromServerSynced }) => {
       try {
-        const [firestoreChallans, serverResult] = await Promise.all([
-          fetchChallansFromFirebase().catch(() => []),
-          fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false })),
-        ]);
-        if (firestoreChallans.length > 0) {
-          store.syncFromFirebase(firestoreChallans, false);
-        }
+        const serverResult = await fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false }));
         if (serverResult.challans.length > 0) {
           store.syncFromFirebase(serverResult.challans, false);
-        }
-        if (firestoreChallans.length > 0 || serverResult.challans.length > 0) {
           setChallans([...store.getChallans()]);
           setDataVersion((v) => v + 1);
         }
@@ -133,30 +125,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     }).catch(() => {});
 
-    // Fetch and sync customers from BOTH Cloud Firestore & Server Database API (live across App & Website)
-    import('@/lib/firebase-service').then(async ({ fetchCustomersFromFirebase, fetchCustomersFromServer, subscribeToCustomers }) => {
-      const [remoteCustFb, remoteCustServer] = await Promise.all([
-        fetchCustomersFromFirebase().catch(() => []),
-        fetchCustomersFromServer().catch(() => []),
-      ]);
-      // Apply Firestore first, then authoritative Server API (Supabase) so server always wins on equal timestamps
-      if (remoteCustFb.length > 0) {
-        store.syncCustomersFromFirebase(remoteCustFb);
-      }
+    // Fetch and sync customers from Server Database API (live across App & Website)
+    import('@/lib/firebase-service').then(async ({ fetchCustomersFromServer }) => {
+      const remoteCustServer = await fetchCustomersFromServer().catch(() => []);
       if (remoteCustServer.length > 0) {
         store.syncCustomersFromFirebase(remoteCustServer);
-      }
-      if (remoteCustFb.length > 0 || remoteCustServer.length > 0) {
         setCustomers(store.getCustomers());
         setDataVersion((v) => v + 1);
       }
-      subscribeToCustomers((remoteCustomers) => {
-        if (remoteCustomers && remoteCustomers.length > 0) {
-          store.syncCustomersFromFirebase(remoteCustomers);
-          setCustomers(store.getCustomers());
-          setDataVersion((v) => v + 1);
-        }
-      });
     }).catch(() => {});
 
     // Fetch and sync products from Cloud Firestore
@@ -230,20 +206,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         .catch(() => {});
     } catch {}
 
-    // Dynamic real-time sync with Firebase, Server API, and BroadcastChannel
-    import('@/lib/firebase-service').then(({ subscribeToChallans }) => {
-      const unsub = subscribeToChallans((remoteChallans) => {
-        if (remoteChallans && Array.isArray(remoteChallans) && remoteChallans.length > 0) {
-          // Non-destructive merge so Firebase SDK snapshots never prune Supabase records
-          store.syncFromFirebase(remoteChallans, false);
-          setChallans([...store.getChallans()]);
-          setDataVersion((v) => v + 1);
-        }
-      });
-      return unsub;
-    }).catch((err) => {
-      console.warn('Firebase sync listener initialization skipped:', err);
-    });
+    // Challans real-time sync is served via Server APIs + reloadAllData + BroadcastChannel
+    // to stay well within Firebase Spark's 50,000 daily read quota.
   }, []);
 
   const reloadAllData = useCallback(async () => {
