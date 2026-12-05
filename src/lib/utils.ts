@@ -26,10 +26,13 @@ export function formatDateTimeIndian(dateStr: string): string {
 }
 
 /**
- * Get today's date in YYYY-MM-DD format for input fields
+ * Get today's date in YYYY-MM-DD format (IST timezone) for input fields & stats
  */
 export function getTodayISO(): string {
-  return format(new Date(), 'yyyy-MM-dd');
+  const now = new Date();
+  const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
+  const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
+  return `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}-${String(istNow.getDate()).padStart(2, '0')}`;
 }
 
 /**

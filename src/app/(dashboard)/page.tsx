@@ -57,6 +57,34 @@ function StatusBadge({ status }: { status: ChallanStatus }) {
   );
 }
 
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function getISTNow(): Date {
+  const now = new Date();
+  const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
+  return new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
+}
+
+function formatMonthLabel(ym: string, short = false): string {
+  const [y, m] = ym.split('-');
+  const idx = parseInt(m, 10) - 1;
+  const name = MONTH_NAMES[idx] || m;
+  return `${short ? name.slice(0, 3) : name} ${y}`;
+}
+
+interface DashboardAccountingSnapshot {
+  totalCollections: number;
+  totalOutstanding: number;
+  overdueCount: number;
+  blockedCount: number;
+  payments: PaymentRecord[];
+}
+
+let cachedDashboardAccounting: DashboardAccountingSnapshot | null = null;
+
 export default function DashboardPage() {
   const {
     getDashboardStats,
@@ -67,6 +95,7 @@ export default function DashboardPage() {
     showToast,
     updateShareStatus,
     isLoading,
+    isCloudReady,
     challans: liveChallans,
     dataVersion,
   } = useApp();
@@ -74,31 +103,40 @@ export default function DashboardPage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [search, setSearch] = useState('');
   const [salesPeriod, setSalesPeriod] = useState<'today' | 'week' | 'month' | 'year' | 'all' | 'custom'>('today');
+  const [selectedSalesMonth, setSelectedSalesMonth] = useState(() => {
+    const istNow = getISTNow();
+    return `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}`;
+  });
   const [customSalesDate, setCustomSalesDate] = useState(() => {
-    const now = new Date();
-    const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
-    const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
+    const istNow = getISTNow();
     return `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}-${String(istNow.getDate()).padStart(2, '0')}`;
   });
 
   const isEmp = currentUser?.role === 'employee';
 
-  // Accounting Overview State
-  const [accountingStats, setAccountingStats] = useState({
-    totalCollections: 0,
-    monthCollections: 0,
-    totalOutstanding: 0,
-    overdueCount: 0,
-    blockedCount: 0,
-  });
+  // Accounting Overview State (initialized from session snapshot to avoid zero-flash)
+  const [accountingStats, setAccountingStats] = useState<DashboardAccountingSnapshot>(() =>
+    cachedDashboardAccounting || {
+      totalCollections: 0,
+      totalOutstanding: 0,
+      overdueCount: 0,
+      blockedCount: 0,
+      payments: [],
+    }
+  );
+  const [accountingReady, setAccountingReady] = useState(() => Boolean(cachedDashboardAccounting));
+  const accountingFetchSeqRef = React.useRef(0);
+  const lastAccountingJsonRef = React.useRef('');
 
   useEffect(() => {
     setMounted(true);
     const user = getCurrentUser();
     setCurrentUser(user);
 
-    // Fetch accounting metrics only if not employee
-    if (user?.role === 'employee') return;
+    // Fetch accounting metrics only if not employee and cloud challans have settled
+    if (user?.role === 'employee' || !isCloudReady) return;
+
+    const seq = ++accountingFetchSeqRef.current;
 
     const fetchAccounting = async () => {
       try {
@@ -112,22 +150,20 @@ export default function DashboardPage() {
           fetch('/api/ledger?summary=all', { headers, cache: 'no-store' }),
         ]);
 
-        let colTotal = 0;
-        let curMonthCol = 0;
-        const curMonthStr = new Date().toISOString().substring(0, 7);
+        if (seq !== accountingFetchSeqRef.current) return;
+
+        let colTotal = accountingStats.totalCollections;
+        let pays: PaymentRecord[] = accountingStats.payments;
 
         if (resPay.ok) {
           const pd = await resPay.json();
-          const pays: PaymentRecord[] = (pd.payments || []).filter((p: any) => !p.is_cleared && !p.is_deleted);
-          colTotal = pays.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-          curMonthCol = pays
-            .filter((p) => (p.payment_date || p.created_at || '').startsWith(curMonthStr))
-            .reduce((s, p) => s + (Number(p.amount) || 0), 0);
+          pays = (pd.payments || []).filter((p: any) => !p.is_cleared && !p.is_deleted);
+          colTotal = Math.round(pays.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100;
         }
 
-        let outTotal = 0;
-        let odCount = 0;
-        let blCount = 0;
+        let outTotal = accountingStats.totalOutstanding;
+        let odCount = accountingStats.overdueCount;
+        let blCount = accountingStats.blockedCount;
 
         if (resCredit.ok) {
           const cd = await resCredit.json();
@@ -145,23 +181,38 @@ export default function DashboardPage() {
           }
         }
 
-        setAccountingStats({
+        const nextSnapshot: DashboardAccountingSnapshot = {
           totalCollections: colTotal,
-          monthCollections: curMonthCol,
           totalOutstanding: outTotal,
           overdueCount: odCount,
           blockedCount: blCount,
+          payments: pays,
+        };
+        const serialized = JSON.stringify({
+          totalCollections: nextSnapshot.totalCollections,
+          totalOutstanding: nextSnapshot.totalOutstanding,
+          overdueCount: nextSnapshot.overdueCount,
+          blockedCount: nextSnapshot.blockedCount,
+          payLen: pays.length,
+          payHead: pays[0]?.id || '',
         });
+        cachedDashboardAccounting = nextSnapshot;
+        if (serialized !== lastAccountingJsonRef.current) {
+          lastAccountingJsonRef.current = serialized;
+          setAccountingStats(nextSnapshot);
+        }
+        setAccountingReady(true);
       } catch (err) {
         console.warn('Accounting dashboard fetch note:', err);
+        setAccountingReady(true);
       }
     };
 
     fetchAccounting();
-  }, [dataVersion]);
+  }, [dataVersion, isCloudReady]);
 
   const accessibleChallans = useMemo(() => {
-    if (!mounted || isLoading) return [];
+    if (!mounted || isLoading || !isCloudReady) return [];
     let list = (liveChallans || []).filter((c) => c.status !== 'void' && !c.is_deleted);
     if (isEmp && currentUser) {
       const myName = (currentUser.name || '').trim().toLowerCase();
@@ -183,39 +234,33 @@ export default function DashboardPage() {
       });
     }
     return list;
-  }, [mounted, isLoading, liveChallans, isEmp, currentUser]);
+  }, [mounted, isLoading, isCloudReady, liveChallans, isEmp, currentUser]);
 
   const stats = useMemo(() => {
-    if (!mounted || isLoading) {
+    if (!mounted || isLoading || !isCloudReady) {
       return { totalChallans: 0, challansToday: 0, challansThisMonth: 0, challansLastMonth: 0, recentChallans: [] };
     }
     if (isEmp) {
-      const now = new Date();
-      const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
-      const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
+      const istNow = getISTNow();
       const today = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}-${String(istNow.getDate()).padStart(2, '0')}`;
       const thisMonthStart = today.slice(0, 7);
       const prevDate = new Date(istNow.getFullYear(), istNow.getMonth() - 1, 1);
       const prevMonthStart = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
-      const monthNames = [
-        'January', 'February', 'March', 'April', 'May', 'June',
-        'July', 'August', 'September', 'October', 'November', 'December'
-      ];
       return {
         totalChallans: accessibleChallans.length,
-        challansToday: accessibleChallans.filter((c) => (c.challan_date || c.created_at || '').startsWith(today)).length,
-        challansThisMonth: accessibleChallans.filter((c) => (c.challan_date || c.created_at || '').startsWith(thisMonthStart)).length,
-        challansLastMonth: accessibleChallans.filter((c) => (c.challan_date || c.created_at || '').startsWith(prevMonthStart)).length,
-        thisMonthName: monthNames[istNow.getMonth()],
-        lastMonthName: monthNames[prevDate.getMonth()],
+        challansToday: accessibleChallans.filter((c) => (c.challan_date || c.created_at || '').slice(0, 10) === today).length,
+        challansThisMonth: accessibleChallans.filter((c) => (c.challan_date || c.created_at || '').slice(0, 7) === thisMonthStart).length,
+        challansLastMonth: accessibleChallans.filter((c) => (c.challan_date || c.created_at || '').slice(0, 7) === prevMonthStart).length,
+        thisMonthName: MONTH_NAMES[istNow.getMonth()],
+        lastMonthName: MONTH_NAMES[prevDate.getMonth()],
         recentChallans: accessibleChallans.slice(0, 10),
       };
     }
     return getDashboardStats();
-  }, [mounted, isLoading, isEmp, accessibleChallans, getDashboardStats, dataVersion]);
+  }, [mounted, isLoading, isCloudReady, isEmp, accessibleChallans, getDashboardStats, dataVersion]);
 
   const recentChallans = useMemo(() => {
-    if (!mounted || isLoading) return [];
+    if (!mounted || isLoading || !isCloudReady) return [];
     let list = accessibleChallans;
     if (search.trim()) {
       const q = search.trim().toLowerCase();
@@ -226,7 +271,7 @@ export default function DashboardPage() {
       );
     }
     return list.slice(0, 10);
-  }, [mounted, isLoading, accessibleChallans, search]);
+  }, [mounted, isLoading, isCloudReady, accessibleChallans, search]);
 
   // Exact invoice/net challan amount helper — shared across Billed This Month, Period Sales & Employee Sales
   const getActualChallanAmount = useMemo(() => {
@@ -255,17 +300,41 @@ export default function DashboardPage() {
     };
   }, []);
 
+  const availableSalesMonths = useMemo(() => {
+    const istNow = getISTNow();
+    const curYm = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}`;
+    const prevDate = new Date(istNow.getFullYear(), istNow.getMonth() - 1, 1);
+    const prevYm = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+    const set = new Set<string>([curYm, prevYm]);
+    accessibleChallans.forEach((c) => {
+      if (c.status === 'cancelled' || c.status === 'void' || c.is_deleted) return;
+      const ym = (c.challan_date || c.created_at || '').slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) set.add(ym);
+    });
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [accessibleChallans]);
+
+  const activeControlMonth = useMemo(() => {
+    if (salesPeriod === 'month') return selectedSalesMonth;
+    const istNow = getISTNow();
+    return `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}`;
+  }, [salesPeriod, selectedSalesMonth]);
+
   const monthBilledAmount = useMemo(() => {
-    const now = new Date();
-    const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
-    const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
-    const curYearMonth = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}`;
     return Math.round(
       accessibleChallans
-        .filter((c) => (c.challan_date || c.created_at || '').slice(0, 7) === curYearMonth && c.status !== 'cancelled' && c.status !== 'void' && !c.is_deleted)
+        .filter((c) => (c.challan_date || c.created_at || '').slice(0, 7) === activeControlMonth && c.status !== 'cancelled' && c.status !== 'void' && !c.is_deleted)
         .reduce((sum, c) => sum + getActualChallanAmount(c), 0) * 100
     ) / 100;
-  }, [accessibleChallans, getActualChallanAmount]);
+  }, [accessibleChallans, getActualChallanAmount, activeControlMonth]);
+
+  const activeMonthCollections = useMemo(() => {
+    return Math.round(
+      (accountingStats.payments || [])
+        .filter((p) => (p.payment_date || p.created_at || '').slice(0, 7) === activeControlMonth)
+        .reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100
+    ) / 100;
+  }, [accountingStats.payments, activeControlMonth]);
 
   // Employee Personal Sales (Total amount across all challans created/prepared by the employee)
   const employeeTotalSales = useMemo(() => {
@@ -277,9 +346,7 @@ export default function DashboardPage() {
   }, [accessibleChallans, getActualChallanAmount]);
 
   const employeeMonthSales = useMemo(() => {
-    const now = new Date();
-    const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
-    const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
+    const istNow = getISTNow();
     const curYearMonth = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}`;
     return Math.round(
       accessibleChallans
@@ -289,9 +356,7 @@ export default function DashboardPage() {
   }, [accessibleChallans, getActualChallanAmount]);
 
   const { todaySales, todaySalesCount, periodSalesStats } = useMemo(() => {
-    const now = new Date();
-    const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
-    const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
+    const istNow = getISTNow();
     const todayStr = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}-${String(istNow.getDate()).padStart(2, '0')}`;
     const curMonthStr = todayStr.slice(0, 7);
     const monthStartStr = `${curMonthStr}-01`;
@@ -312,7 +377,7 @@ export default function DashboardPage() {
       const d = (c.challan_date || c.created_at || '').slice(0, 10);
       return d >= weekStartStr && d <= todayStr;
     });
-    const monthList = active.filter((c) => (c.challan_date || c.created_at || '').slice(0, 7) === curMonthStr);
+    const monthList = active.filter((c) => (c.challan_date || c.created_at || '').slice(0, 7) === selectedSalesMonth);
     const yearList = active.filter((c) => (c.challan_date || c.created_at || '').slice(0, 4) === curYearStr);
     const customList = active.filter((c) => (c.challan_date || c.created_at || '').slice(0, 10) === customSalesDate);
 
@@ -324,13 +389,13 @@ export default function DashboardPage() {
       periodSalesStats: {
         today: { amount: sumList(todayList), count: todayList.length, label: 'Today' },
         week: { amount: sumList(weekList), count: weekList.length, label: 'This Week' },
-        month: { amount: sumList(monthList), count: monthList.length, label: 'This Month' },
+        month: { amount: sumList(monthList), count: monthList.length, label: formatMonthLabel(selectedSalesMonth, true) },
         year: { amount: sumList(yearList), count: yearList.length, label: 'This Year' },
         all: { amount: sumList(active), count: active.length, label: 'All Time' },
         custom: { amount: sumList(customList), count: customList.length, label: customSalesDate },
       },
     };
-  }, [accessibleChallans, customSalesDate]);
+  }, [accessibleChallans, customSalesDate, selectedSalesMonth, getActualChallanAmount]);
 
   const handlePrint = (challan: Challan, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -364,7 +429,7 @@ export default function DashboardPage() {
     }
   };
 
-  if (!mounted || isLoading) {
+  if (!mounted || isLoading || !isCloudReady || (!isEmp && !accountingReady)) {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="w-8 h-8 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
@@ -595,6 +660,24 @@ export default function DashboardPage() {
                   {p === 'today' ? 'Day' : p === 'week' ? 'Week' : p === 'month' ? 'Month' : p === 'year' ? 'Year' : 'All'}
                 </button>
               ))}
+              <select
+                value={selectedSalesMonth}
+                onChange={(e) => {
+                  setSelectedSalesMonth(e.target.value);
+                  setSalesPeriod('month');
+                }}
+                className={cn(
+                  'input text-[10px] font-bold h-6 px-1.5 py-0 border bg-white cursor-pointer',
+                  salesPeriod === 'month' ? 'border-emerald-500 text-emerald-800 bg-emerald-50/40' : 'border-surface-200 text-surface-700'
+                )}
+                title="Select month to view that month's total sales"
+              >
+                {availableSalesMonths.map((ym) => (
+                  <option key={ym} value={ym}>
+                    {formatMonthLabel(ym)}
+                  </option>
+                ))}
+              </select>
               <input
                 type="date"
                 value={customSalesDate}
@@ -617,7 +700,13 @@ export default function DashboardPage() {
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
             <Link
-              href={salesPeriod === 'today' ? '/challans?filter=today' : salesPeriod === 'month' ? '/challans?filter=month' : '/challans'}
+              href={
+                salesPeriod === 'today'
+                  ? '/challans?filter=today'
+                  : salesPeriod === 'month'
+                  ? `/challans?month=${encodeURIComponent(selectedSalesMonth)}`
+                  : '/challans'
+              }
               className="bg-emerald-50/70 p-3 rounded-xl border border-emerald-200 hover:bg-emerald-50 transition-colors block"
             >
               <span className="text-[10px] text-emerald-800 font-bold uppercase block">
@@ -632,14 +721,18 @@ export default function DashboardPage() {
             </Link>
 
             <div className="bg-surface-50 p-3 rounded-xl border border-surface-200">
-              <span className="text-[10px] text-zinc-500 font-semibold uppercase block">Billed This Month</span>
+              <span className="text-[10px] text-zinc-500 font-semibold uppercase block">
+                Billed ({formatMonthLabel(activeControlMonth, true)})
+              </span>
               <p className="text-lg font-black text-zinc-900 mt-1">{formatCurrency(monthBilledAmount)}</p>
               <span className="text-[10px] text-zinc-400">Total invoice value</span>
             </div>
 
             <div className="bg-emerald-50/50 p-3 rounded-xl border border-emerald-200/60">
-              <span className="text-[10px] text-emerald-800 font-semibold uppercase block">Collections This Month</span>
-              <p className="text-lg font-black text-emerald-600 mt-1">{formatCurrency(accountingStats.monthCollections)}</p>
+              <span className="text-[10px] text-emerald-800 font-semibold uppercase block">
+                Collections ({formatMonthLabel(activeControlMonth, true)})
+              </span>
+              <p className="text-lg font-black text-emerald-600 mt-1">{formatCurrency(activeMonthCollections)}</p>
               <span className="text-[10px] text-emerald-700">UPI, Bank, Cash, Cheque</span>
             </div>
 

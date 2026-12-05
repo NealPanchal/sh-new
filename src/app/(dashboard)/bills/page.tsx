@@ -38,6 +38,7 @@ export default function DeliveryBillsPage() {
     deleteChallan,
     showToast,
     isLoading,
+    isCloudReady,
     challans: liveChallans,
     dataVersion,
   } = useApp();
@@ -402,7 +403,7 @@ export default function DeliveryBillsPage() {
     showToast(`Downloaded ${label} bills Excel (${filteredBills.length} orders)!`, 'success');
   };
 
-  if (isLoading) {
+  if (!mounted || isLoading || !isCloudReady) {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="w-8 h-8 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />

@@ -37,6 +37,7 @@ export function getSupabase(): SupabaseClient {
         fetch: (input, init) =>
           fetch(input, {
             ...init,
+            cache: 'no-store',
             signal: init?.signal || AbortSignal.timeout(SUPABASE_TIMEOUT_MS),
           }),
       },

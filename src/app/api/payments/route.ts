@@ -1,8 +1,11 @@
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { getPayments, addPayment, recordAuditLog, updateChallanPayment } from '@/lib/server-accounting';
 import { syncFromFirestoreIfCold, safeWriteDataFileAsync } from '@/lib/server-storage';
 import { PaymentRecord, PaymentMode } from '@/types';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   const session = getAuthenticatedSession(req);
@@ -10,7 +13,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   }
 
-  await syncFromFirestoreIfCold('payments.json', []);
+  await syncFromFirestoreIfCold('payments.json', [], true);
 
   const { searchParams } = new URL(req.url);
   const customerId = searchParams.get('customerId');

@@ -9,6 +9,7 @@ import { getNextStaffPONumber as calcNextStaffPONumber } from '@/lib/po-sequence
 interface AppContextType {
   // State
   isLoading: boolean;
+  isCloudReady: boolean;
   isSetupComplete: boolean;
   profile: BusinessProfile | null;
   customers: Customer[];
@@ -83,8 +84,26 @@ interface AppContextType {
 
 const AppContext = createContext<AppContextType | null>(null);
 
+function computeCollectionFingerprint(items: any[]): string {
+  if (!Array.isArray(items) || items.length === 0) return '0';
+  let maxTs = '';
+  let sum = 0;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (!it) continue;
+    const ts = String(it.updated_at || it.created_at || '');
+    if (ts > maxTs) maxTs = ts;
+    sum += Number(it.total_amount ?? it.opening_balance ?? it.amount ?? it.rate ?? 0) || 0;
+    sum += String(it.status || it.name || '').length;
+  }
+  const firstId = String(items[0]?.id || '');
+  const lastId = String(items[items.length - 1]?.id || '');
+  return `${items.length}|${firstId}|${lastId}|${maxTs}|${Math.round(sum * 100)}`;
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
+  const [isCloudReady, setIsCloudReady] = useState(false);
   const [isSetupComplete, setIsSetupComplete] = useState(false);
   const [profile, setProfile] = useState<BusinessProfile | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -95,6 +114,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [dataVersion, setDataVersion] = useState(0);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const lastReloadAtRef = React.useRef<number>(0);
+  const isReloadingRef = React.useRef<boolean>(false);
+  const fingerprintsRef = React.useRef<{
+    challans: string;
+    customers: string;
+    products: string;
+    quotations: string;
+    profile: string;
+  }>({
+    challans: '',
+    customers: '',
+    products: '',
+    quotations: '',
+    profile: '',
+  });
 
   useEffect(() => {
     setCurrentUser(getCurrentUser());
@@ -103,17 +136,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     store.initDemoStore();
 
-    setProfile(store.getProfile());
+    const initProfile = store.getProfile();
+    const initCustomers = store.getCustomers();
+    const initProducts = store.getProducts();
+    const initChallans = store.getChallans();
+    const initQuotations = store.getQuotations();
+
+    setProfile(initProfile);
     setIsSetupComplete(store.isSetupComplete());
-    setCustomers(store.getCustomers());
-    setProducts(store.getProducts());
-    setChallans(store.getChallans());
-    setQuotations(store.getQuotations());
+    setCustomers(initCustomers);
+    setProducts(initProducts);
+    setChallans(initChallans);
+    setQuotations(initQuotations);
+    fingerprintsRef.current = {
+      challans: computeCollectionFingerprint(initChallans),
+      customers: computeCollectionFingerprint(initCustomers),
+      products: computeCollectionFingerprint(initProducts),
+      quotations: computeCollectionFingerprint(initQuotations),
+      profile: initProfile ? JSON.stringify(initProfile) : '',
+    };
     setIsLoading(false);
 
-    // Initial fetch from Authoritative Server Database APIs (flush any unsynced device challans first)
-    import('@/lib/firebase-service').then(async ({ fetchChallansFromServerSynced, flushPendingSyncChallans }) => {
+    // Single batched initial cloud sync so dashboard & pages don't flash 4 times in a row
+    let isMounted = true;
+    (async () => {
       try {
+        const [{ fetchChallansFromServerSynced, flushPendingSyncChallans, fetchCustomersFromServer }, { getClientAuthToken }] =
+          await Promise.all([import('@/lib/firebase-service'), import('@/lib/auth')]);
+
         await flushPendingSyncChallans(
           (id) => store.getChallans().find((c) => c.id === id),
           (resolved) => {
@@ -124,103 +174,133 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             });
           }
         ).catch(() => {});
-        const serverResult = await fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false }));
+
+        const token = getClientAuthToken();
+        const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+
+        const [serverResult, remoteCustServer, quotesRes, empRes] = await Promise.all([
+          fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false })),
+          fetchCustomersFromServer().catch(() => []),
+          fetch('/api/quotations', { headers, cache: 'no-store' })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+          fetch('/api/employees', { headers, cache: 'no-store' })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+        ]);
+
+        if (!isMounted) return;
+        let anyChanged = false;
+
         if (serverResult.challans.length > 0) {
           store.syncFromFirebase(serverResult.challans, Boolean(serverResult.cloudSynced));
-          setChallans([...store.getChallans()]);
+          const nextCh = [...store.getChallans()];
+          const nextFp = computeCollectionFingerprint(nextCh);
+          if (nextFp !== fingerprintsRef.current.challans) {
+            fingerprintsRef.current.challans = nextFp;
+            setChallans(nextCh);
+            anyChanged = true;
+          }
+        }
+
+        if (remoteCustServer.length > 0) {
+          store.syncCustomersFromFirebase(remoteCustServer);
+          const nextCust = store.getCustomers();
+          const nextFp = computeCollectionFingerprint(nextCust);
+          if (nextFp !== fingerprintsRef.current.customers) {
+            fingerprintsRef.current.customers = nextFp;
+            setCustomers(nextCust);
+            anyChanged = true;
+          }
+        }
+
+        if (quotesRes && quotesRes.success && Array.isArray(quotesRes.quotations)) {
+          store.syncQuotations(quotesRes.quotations);
+          const nextQ = [...store.getQuotations()];
+          const nextFp = computeCollectionFingerprint(nextQ);
+          if (nextFp !== fingerprintsRef.current.quotations) {
+            fingerprintsRef.current.quotations = nextFp;
+            setQuotations(nextQ);
+            anyChanged = true;
+          }
+        }
+
+        if (empRes && empRes.success && Array.isArray(empRes.employees) && typeof window !== 'undefined') {
+          localStorage.setItem('showhouse_employee_cache', JSON.stringify(empRes.employees));
+        }
+
+        lastReloadAtRef.current = Date.now();
+        if (anyChanged) {
           setDataVersion((v) => v + 1);
         }
       } catch (err) {
-        console.warn('Challans initial cloud sync note:', err);
+        console.warn('Initial cloud sync note:', err);
+      } finally {
+        if (isMounted) {
+          setIsCloudReady(true);
+        }
       }
-    }).catch(() => { });
+    })();
 
-    // Fetch and sync customers from Server Database API (live across App & Website)
-    import('@/lib/firebase-service').then(async ({ fetchCustomersFromServer }) => {
-      const remoteCustServer = await fetchCustomersFromServer().catch(() => []);
-      if (remoteCustServer.length > 0) {
-        store.syncCustomersFromFirebase(remoteCustServer);
-        setCustomers(store.getCustomers());
-        setDataVersion((v) => v + 1);
-      }
-    }).catch(() => { });
-
-    // Fetch and sync products from Cloud Firestore
-    import('@/lib/firebase-service').then(({ fetchProductsFromFirebase, subscribeToProducts }) => {
-      fetchProductsFromFirebase().then((remoteProducts) => {
-        if (remoteProducts && remoteProducts.length > 0) {
+    // Fetch products & profile (only update React state if fingerprint actually changed)
+    let unsubProducts: (() => void) | null = null;
+    let unsubProfile: (() => void) | null = null;
+    import('@/lib/firebase-service')
+      .then(({ fetchProductsFromFirebase, subscribeToProducts, fetchProfileFromFirebase, subscribeToProfile }) => {
+        fetchProductsFromFirebase().then((remoteProducts) => {
+          if (!isMounted || !remoteProducts?.length) return;
           store.syncProductsFromFirebase(remoteProducts);
-          setProducts(store.getProducts());
-          setDataVersion((v) => v + 1);
-        }
-      });
-      subscribeToProducts((remoteProducts) => {
-        if (remoteProducts && remoteProducts.length > 0) {
+          const nextP = store.getProducts();
+          const nextFp = computeCollectionFingerprint(nextP);
+          if (nextFp !== fingerprintsRef.current.products) {
+            fingerprintsRef.current.products = nextFp;
+            setProducts(nextP);
+          }
+        });
+        unsubProducts = subscribeToProducts((remoteProducts) => {
+          if (!isMounted || !remoteProducts?.length) return;
           store.syncProductsFromFirebase(remoteProducts);
-          setProducts(store.getProducts());
-          setDataVersion((v) => v + 1);
-        }
-      });
-    }).catch(() => { });
-
-    // Fetch and sync quotations from Server API & Firestore
-    try {
-      const { getClientAuthToken } = require('@/lib/auth');
-      const token = getClientAuthToken();
-      fetch('/api/quotations', {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (data && data.success && Array.isArray(data.quotations)) {
-            store.syncQuotations(data.quotations);
-            setQuotations([...store.getQuotations()]);
-            setDataVersion((v) => v + 1);
+          const nextP = store.getProducts();
+          const nextFp = computeCollectionFingerprint(nextP);
+          if (nextFp !== fingerprintsRef.current.products) {
+            fingerprintsRef.current.products = nextFp;
+            setProducts(nextP);
           }
-        })
-        .catch(() => { });
-    } catch { }
+        });
 
-    // Fetch and subscribe to profile / employees from Firebase Firestore & Server API
-    import('@/lib/firebase-service').then(({ fetchProfileFromFirebase, subscribeToProfile }) => {
-      fetchProfileFromFirebase().then((remoteProfile) => {
-        if (remoteProfile) {
+        fetchProfileFromFirebase().then((remoteProfile) => {
+          if (!isMounted || !remoteProfile) return;
           store.syncProfile(remoteProfile);
-          setProfile(store.getProfile());
-        }
-      });
-
-      subscribeToProfile((remoteProfile) => {
-        if (remoteProfile) {
-          store.syncProfile(remoteProfile);
-          setProfile(store.getProfile());
-        }
-      });
-    }).catch(() => { });
-
-    // Sync employee accounts cache for contact numbers and PO prefixes
-    try {
-      const { getClientAuthToken } = require('@/lib/auth');
-      const token = getClientAuthToken();
-      fetch('/api/employees', {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      })
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.success && Array.isArray(data.employees)) {
-            if (typeof window !== 'undefined') {
-              localStorage.setItem('showhouse_employee_cache', JSON.stringify(data.employees));
-            }
+          const nextProf = store.getProfile();
+          const nextFp = nextProf ? JSON.stringify(nextProf) : '';
+          if (nextFp !== fingerprintsRef.current.profile) {
+            fingerprintsRef.current.profile = nextFp;
+            setProfile(nextProf);
           }
-        })
-        .catch(() => { });
-    } catch { }
+        });
+        unsubProfile = subscribeToProfile((remoteProfile) => {
+          if (!isMounted || !remoteProfile) return;
+          store.syncProfile(remoteProfile);
+          const nextProf = store.getProfile();
+          const nextFp = nextProf ? JSON.stringify(nextProf) : '';
+          if (nextFp !== fingerprintsRef.current.profile) {
+            fingerprintsRef.current.profile = nextFp;
+            setProfile(nextProf);
+          }
+        });
+      })
+      .catch(() => {});
 
-    // Challans real-time sync is served via Server APIs + reloadAllData + BroadcastChannel
-    // to stay well within Firebase Spark's 50,000 daily read quota.
+    return () => {
+      isMounted = false;
+      if (unsubProducts) unsubProducts();
+      if (unsubProfile) unsubProfile();
+    };
   }, []);
 
   const reloadAllData = useCallback(async () => {
+    if (isReloadingRef.current) return;
+    isReloadingRef.current = true;
     lastReloadAtRef.current = Date.now();
     try {
       const {
@@ -241,29 +321,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       ).catch(() => {});
 
-      // Use authoritative Server APIs during periodic/resume sync to avoid burning Firestore Spark read quotas
       const [serverResult, serverCust, serverQuotes] = await Promise.all([
         fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false })),
         fetchCustomersFromServer().catch(() => []),
         fetchQuotationsFromServer().catch(() => []),
       ]);
 
+      let anyChanged = false;
+
       if (serverResult.challans.length > 0) {
         store.syncFromFirebase(serverResult.challans, Boolean(serverResult.cloudSynced));
-        setChallans([...store.getChallans()]);
+        const nextCh = [...store.getChallans()];
+        const nextFp = computeCollectionFingerprint(nextCh);
+        if (nextFp !== fingerprintsRef.current.challans) {
+          fingerprintsRef.current.challans = nextFp;
+          setChallans(nextCh);
+          anyChanged = true;
+        }
       }
 
       if (serverCust.length > 0) {
         store.syncCustomersFromFirebase(serverCust);
-        setCustomers(store.getCustomers());
+        const nextCust = store.getCustomers();
+        const nextFp = computeCollectionFingerprint(nextCust);
+        if (nextFp !== fingerprintsRef.current.customers) {
+          fingerprintsRef.current.customers = nextFp;
+          setCustomers(nextCust);
+          anyChanged = true;
+        }
       }
 
       if (serverQuotes && serverQuotes.length > 0) {
         store.syncQuotations(serverQuotes);
-        setQuotations([...store.getQuotations()]);
+        const nextQ = [...store.getQuotations()];
+        const nextFp = computeCollectionFingerprint(nextQ);
+        if (nextFp !== fingerprintsRef.current.quotations) {
+          fingerprintsRef.current.quotations = nextFp;
+          setQuotations(nextQ);
+          anyChanged = true;
+        }
       }
 
-      // Refresh employee accounts cache
+      // Refresh employee accounts cache silently without triggering React state churn
       try {
         const { getClientAuthToken } = await import('@/lib/auth');
         const token = getClientAuthToken();
@@ -278,38 +377,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       } catch { }
 
-      setDataVersion((v) => v + 1);
+      if (anyChanged) {
+        setDataVersion((v) => v + 1);
+      }
     } catch (err) {
       console.warn('reloadAllData error:', err);
+    } finally {
+      isReloadingRef.current = false;
     }
   }, []);
 
-  // Standalone PWA / Mobile Background & Visibility Resume Sync
-  // Automatically updates data as soon as user opens or resumes the app from home screen
+  // Standalone PWA / Mobile Background & Visibility Resume Sync (with 30s cooldown + diff check so UI never flickers)
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     const handleResume = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 20000) {
+      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 30000) {
         reloadAllData();
       }
     };
 
     document.addEventListener('visibilitychange', handleResume);
-    window.addEventListener('focus', handleResume);
     window.addEventListener('online', handleResume);
     window.addEventListener('app-reload-data', reloadAllData);
 
-    // Periodic refresh while app is actively viewed (every 60s)
     const interval = setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 85000) {
         reloadAllData();
       }
-    }, 60000);
+    }, 90000);
 
     return () => {
       document.removeEventListener('visibilitychange', handleResume);
-      window.removeEventListener('focus', handleResume);
       window.removeEventListener('online', handleResume);
       window.removeEventListener('app-reload-data', reloadAllData);
       clearInterval(interval);
@@ -617,6 +716,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const value: AppContextType = {
     isLoading,
+    isCloudReady,
     isSetupComplete,
     profile,
     customers,

@@ -1989,19 +1989,19 @@ function MasterPartyLedgerContent() {
       } catch {}
     }
 
+    let lastFocusSyncMs = 0;
     const onFocusOrVisible = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && Date.now() - lastFocusSyncMs >= 30000) {
+        lastFocusSyncMs = Date.now();
         fetchLedger(true);
       }
     };
     document.addEventListener('visibilitychange', onFocusOrVisible);
-    window.addEventListener('focus', onFocusOrVisible);
     window.addEventListener('online', onFocusOrVisible);
 
     return () => {
       window.removeEventListener('storage', onStorage);
       document.removeEventListener('visibilitychange', onFocusOrVisible);
-      window.removeEventListener('focus', onFocusOrVisible);
       window.removeEventListener('online', onFocusOrVisible);
       if (bcChallan) bcChallan.close();
       if (bcLedger) bcLedger.close();
