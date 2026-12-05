@@ -228,32 +228,65 @@ export default function DashboardPage() {
     return list.slice(0, 10);
   }, [mounted, isLoading, accessibleChallans, search]);
 
+  // Exact invoice/net challan amount helper — shared across Billed This Month, Period Sales & Employee Sales
+  const getActualChallanAmount = useMemo(() => {
+    return (c: Challan): number => {
+      if (c.total_amount != null && !isNaN(Number(c.total_amount))) {
+        return Math.max(0, Number(c.total_amount));
+      }
+      const itemsSum = (c.items || []).reduce((s, it) => {
+        if (it.amount != null && !isNaN(Number(it.amount))) return s + Number(it.amount);
+        const qty = Number(it.quantity) || 0;
+        const rate = Number(it.rate) || 0;
+        const itemDisc =
+          Number(it.discount_amount) ||
+          (Number(it.discount_percent) > 0 ? Math.round(((qty * rate * Number(it.discount_percent)) / 100) * 100) / 100 : 0);
+        return s + Math.max(0, qty * rate - itemDisc);
+      }, 0);
+      const rawSub = itemsSum + (Number(c.transportation_charges) || 0) + (Number(c.loading_charges) || 0);
+      const overallDisc =
+        Number(c.discount_amount) ||
+        (Number(c.discount_percent) > 0 ? Math.round(((rawSub * Number(c.discount_percent)) / 100) * 100) / 100 : 0);
+      const sub = Math.max(0, rawSub - overallDisc);
+      const cgst = c.apply_gst ? (Number(c.cgst_amount) || (sub > 0 ? Math.round(sub * 0.09 * 100) / 100 : 0)) : 0;
+      const sgst = c.apply_gst ? (Number(c.sgst_amount) || (sub > 0 ? Math.round(sub * 0.09 * 100) / 100 : 0)) : 0;
+      const add9 = c.apply_additional_9 ? (Number(c.additional_9_amount) || (sub > 0 ? Math.round(sub * 0.09 * 100) / 100 : 0)) : 0;
+      return Math.round((sub + cgst + sgst + add9) * 100) / 100;
+    };
+  }, []);
+
   const monthBilledAmount = useMemo(() => {
     const now = new Date();
     const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
     const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
     const curYearMonth = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}`;
-    return accessibleChallans
-      .filter((c) => (c.challan_date || c.created_at || '').startsWith(curYearMonth) && c.status !== 'cancelled' && c.status !== 'void')
-      .reduce((sum, c) => sum + (Number(c.total_amount) || 0), 0);
-  }, [accessibleChallans]);
+    return Math.round(
+      accessibleChallans
+        .filter((c) => (c.challan_date || c.created_at || '').slice(0, 7) === curYearMonth && c.status !== 'cancelled' && c.status !== 'void' && !c.is_deleted)
+        .reduce((sum, c) => sum + getActualChallanAmount(c), 0) * 100
+    ) / 100;
+  }, [accessibleChallans, getActualChallanAmount]);
 
   // Employee Personal Sales (Total amount across all challans created/prepared by the employee)
   const employeeTotalSales = useMemo(() => {
-    return accessibleChallans
-      .filter((c) => c.status !== 'cancelled' && c.status !== 'void')
-      .reduce((sum, c) => sum + (Number(c.total_amount) || 0), 0);
-  }, [accessibleChallans]);
+    return Math.round(
+      accessibleChallans
+        .filter((c) => c.status !== 'cancelled' && c.status !== 'void' && !c.is_deleted)
+        .reduce((sum, c) => sum + getActualChallanAmount(c), 0) * 100
+    ) / 100;
+  }, [accessibleChallans, getActualChallanAmount]);
 
   const employeeMonthSales = useMemo(() => {
     const now = new Date();
     const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
     const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
     const curYearMonth = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}`;
-    return accessibleChallans
-      .filter((c) => (c.challan_date || c.created_at || '').startsWith(curYearMonth) && c.status !== 'cancelled' && c.status !== 'void')
-      .reduce((sum, c) => sum + (Number(c.total_amount) || 0), 0);
-  }, [accessibleChallans]);
+    return Math.round(
+      accessibleChallans
+        .filter((c) => (c.challan_date || c.created_at || '').slice(0, 7) === curYearMonth && c.status !== 'cancelled' && c.status !== 'void' && !c.is_deleted)
+        .reduce((sum, c) => sum + getActualChallanAmount(c), 0) * 100
+    ) / 100;
+  }, [accessibleChallans, getActualChallanAmount]);
 
   const { todaySales, todaySalesCount, periodSalesStats } = useMemo(() => {
     const now = new Date();
@@ -261,23 +294,18 @@ export default function DashboardPage() {
     const istNow = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffsetMs);
     const todayStr = `${istNow.getFullYear()}-${String(istNow.getMonth() + 1).padStart(2, '0')}-${String(istNow.getDate()).padStart(2, '0')}`;
     const curMonthStr = todayStr.slice(0, 7);
+    const monthStartStr = `${curMonthStr}-01`;
     const curYearStr = todayStr.slice(0, 4);
 
-    // Start of current week (Monday) in IST
+    // Start of current week (Monday) in IST, clamped to current month start so Week never exceeds Current Month
     const dayOfWeek = istNow.getDay();
     const diffToMon = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
     const weekStartDate = new Date(istNow);
     weekStartDate.setDate(istNow.getDate() - diffToMon);
-    const weekStartStr = `${weekStartDate.getFullYear()}-${String(weekStartDate.getMonth() + 1).padStart(2, '0')}-${String(weekStartDate.getDate()).padStart(2, '0')}`;
+    const rawWeekStartStr = `${weekStartDate.getFullYear()}-${String(weekStartDate.getMonth() + 1).padStart(2, '0')}-${String(weekStartDate.getDate()).padStart(2, '0')}`;
+    const weekStartStr = rawWeekStartStr < monthStartStr ? monthStartStr : rawWeekStartStr;
 
     const active = accessibleChallans.filter((c) => c.status !== 'cancelled' && c.status !== 'void' && !c.is_deleted);
-    const getChAmt = (c: Challan) => {
-      if (c.total_amount != null && !isNaN(Number(c.total_amount)) && Number(c.total_amount) > 0) {
-        return Number(c.total_amount);
-      }
-      const itemsSum = (c.items || []).reduce((s, it) => s + (Number(it.amount) || (Number(it.quantity) || 0) * (Number(it.rate) || 0)), 0);
-      return itemsSum + (Number(c.transportation_charges) || 0) + (Number(c.loading_charges) || 0);
-    };
 
     const todayList = active.filter((c) => (c.challan_date || c.created_at || '').slice(0, 10) === todayStr);
     const weekList = active.filter((c) => {
@@ -288,7 +316,7 @@ export default function DashboardPage() {
     const yearList = active.filter((c) => (c.challan_date || c.created_at || '').slice(0, 4) === curYearStr);
     const customList = active.filter((c) => (c.challan_date || c.created_at || '').slice(0, 10) === customSalesDate);
 
-    const sumList = (arr: Challan[]) => Math.round(arr.reduce((s, c) => s + getChAmt(c), 0) * 100) / 100;
+    const sumList = (arr: Challan[]) => Math.round(arr.reduce((s, c) => s + getActualChallanAmount(c), 0) * 100) / 100;
 
     return {
       todaySales: sumList(todayList),
