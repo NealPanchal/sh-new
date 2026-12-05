@@ -2216,7 +2216,13 @@ export function computeCustomerLedger(
       let particularsLabel = '';
 
       const mode = (p.payment_mode || '').toLowerCase();
-      if (mode === 'upi') {
+      const isAdvPayment = Boolean((p as any).is_advance) || mode === 'advance' || mode === 'advance_payment' || /advance/i.test(p.notes || '');
+      if (isAdvPayment) {
+        paymentTypeLabel = 'Advance Payment';
+        particularsLabel = p.reference_no
+          ? `By Advance Payment (${p.reference_no})`
+          : 'By Advance Payment';
+      } else if (mode === 'upi') {
         paymentTypeLabel = 'UPI';
         particularsLabel = p.reference_no
           ? `By UPI (${p.reference_no})`
@@ -2255,6 +2261,7 @@ export function computeCustomerLedger(
         credit: amt,
         payment_id: p.id,
         is_paid: true,
+        ...(isAdvPayment ? { is_advance: true } : {}),
         paid_amount: amt,
         payment_status: 'paid',
         created_at: p.created_at || p.payment_date,

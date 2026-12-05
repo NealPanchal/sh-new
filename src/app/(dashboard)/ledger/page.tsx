@@ -481,7 +481,7 @@ function MasterPartyLedgerContent() {
   const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
   const [entryParticulars, setEntryParticulars] = useState('');
   const [entryType, setEntryType] = useState<
-    'Receipt' | 'Sales GST' | 'Payment' | 'Journal' | 'Party Challan' | 'UPI' | 'Bank Transfer' | 'Cash' | 'Cheque' | 'Goods Return'
+    'Receipt' | 'Sales GST' | 'Payment' | 'Journal' | 'Party Challan' | 'UPI' | 'Bank Transfer' | 'Cash' | 'Cheque' | 'Goods Return' | 'Advance Payment'
   >('Receipt');
   const [entryVoucherNo, setEntryVoucherNo] = useState('');
   const [entryAmount, setEntryAmount] = useState('');
@@ -4828,23 +4828,41 @@ function MasterPartyLedgerContent() {
 
                       {/* Period 2 Entries */}
                       {period2Entries.map((e, idx) => {
+                        const isGoodsReturn =
+                          e.voucher_type === 'goods_return' ||
+                          e.source_type === 'goods_return' ||
+                          (e.particulars && /goods return/i.test(e.particulars)) ||
+                          (e.payment_type && /goods return/i.test(e.payment_type));
                         const isAdvancePayment =
-                          Boolean((e as any).is_advance) ||
-                          (e.payment_type && /advance/i.test(e.payment_type)) ||
-                          (e.particulars && /advance\s*payment/i.test(e.particulars));
+                          !isGoodsReturn &&
+                          (Boolean((e as any).is_advance) ||
+                            (e.payment_type && /advance/i.test(e.payment_type)) ||
+                            (e.particulars && /advance\s*payment/i.test(e.particulars)));
                         return (
-                        <tr key={e.id} className={cn("hover:bg-surface-50/80 transition-colors", isAdvancePayment && "bg-emerald-50/50 hover:bg-emerald-50/80")}>
+                        <tr
+                          key={e.id}
+                          className={cn(
+                            "hover:bg-surface-50/80 transition-colors",
+                            isGoodsReturn && "bg-red-50/40 hover:bg-red-50/70",
+                            !isGoodsReturn && isAdvancePayment && "bg-emerald-50/50 hover:bg-emerald-50/80"
+                          )}
+                        >
                           <td className="py-2 px-3 text-center font-bold text-surface-500 border border-surface-200">
                             {period1Entries.length + 2 + idx}
                           </td>
                           <td className="py-2 px-3 text-center text-surface-600 whitespace-nowrap border border-surface-200">
                             {formatDateDisplay(e.date)}
                           </td>
-                          <td className={cn("py-2 px-3 font-semibold border border-surface-200", isAdvancePayment ? "text-emerald-700 font-bold" : "text-surface-900")}>
+                          <td className={cn("py-2 px-3 font-semibold border border-surface-200", isGoodsReturn ? "text-red-600 font-bold" : isAdvancePayment ? "text-emerald-700 font-bold" : "text-surface-900")}>
                             <div className="flex items-center justify-between gap-1.5">
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <span>{cleanTallyParticulars(e.particulars, (Number(e.debit) || 0) > 0)}</span>
-                                {isAdvancePayment && (
+                                {isGoodsReturn && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-red-100 text-red-700 border border-red-300 shadow-2xs whitespace-nowrap">
+                                    CREDIT NOTE
+                                  </span>
+                                )}
+                                {!isGoodsReturn && isAdvancePayment && (
                                   <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-2xs whitespace-nowrap">
                                     ADVANCE PAYMENT
                                   </span>
@@ -4894,8 +4912,12 @@ function MasterPartyLedgerContent() {
                           <td className="py-2 px-3 text-right font-mono font-bold text-surface-900 border border-surface-200">
                             {formatAmountDisplay(e.debit)}
                           </td>
-                          <td className={cn("py-2 px-3 text-right font-mono font-bold border border-surface-200", isAdvancePayment ? "text-emerald-700 font-bold bg-emerald-50/70" : "text-surface-900")}>
-                            {formatAmountDisplay(e.credit)}
+                          <td className={cn("py-2 px-3 text-right font-mono font-bold border border-surface-200", isGoodsReturn ? "text-red-600 font-bold bg-red-50/60" : isAdvancePayment ? "text-emerald-700 font-bold bg-emerald-50/70" : "text-surface-900")}>
+                            {isGoodsReturn && Number(e.credit) > 0 ? (
+                              <span className="text-red-600 font-bold">-{formatAmountDisplay(e.credit)}</span>
+                            ) : (
+                              formatAmountDisplay(e.credit)
+                            )}
                           </td>
                           <td className="py-2 px-3 text-center border border-surface-200 print:hidden">
                             {isAdminUser ? (
@@ -6112,7 +6134,7 @@ function MasterPartyLedgerContent() {
                     onChange={(e) => {
                       const val = e.target.value;
                       setEntryType(val as any);
-                      const isCr = ['UPI', 'Cash', 'Cheque', 'Bank Transfer', 'Receipt', 'Credit Adjustment', 'Goods Return'].includes(val);
+                      const isCr = ['UPI', 'Cash', 'Cheque', 'Bank Transfer', 'Receipt', 'Credit Adjustment', 'Goods Return', 'Advance Payment'].includes(val);
                       setEntryDebitOrCredit(isCr ? 'credit' : 'debit');
                       if (val === 'Party Challan' || val === 'Sales GST') {
                         setEntryParticulars('To SALE GST 18%');
@@ -6128,6 +6150,8 @@ function MasterPartyLedgerContent() {
                         setEntryParticulars('By Receipt');
                       } else if (val === 'Goods Return') {
                         setEntryParticulars('By Goods Return');
+                      } else if (val === 'Advance Payment') {
+                        setEntryParticulars('By Advance Payment');
                       } else {
                         setEntryParticulars(cleanTallyParticulars(entryParticulars, !isCr));
                       }
@@ -6140,7 +6164,8 @@ function MasterPartyLedgerContent() {
                     <option value="Bank Transfer">Bank Transfer (HDFC Bank - Credit)</option>
                     <option value="Cheque">Cheque (Receipt - Credit)</option>
                     <option value="Receipt">Generic Receipt (Credit)</option>
-                    <option value="Goods Return">Goods Return (Credit)</option>
+                    <option value="Advance Payment">Advance Payment (Green - Credit)</option>
+                    <option value="Goods Return">Goods Return (Red - Credit)</option>
                     <option value="Sales GST">Sales GST (Debit)</option>
                     <option value="Debit Adjustment">Debit Adjustment (+)</option>
                     <option value="Credit Adjustment">Credit Adjustment (-)</option>
