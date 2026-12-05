@@ -159,7 +159,7 @@ export async function deleteChallanFromFirebase(id: string): Promise<void> {
         headers['Authorization'] = `Bearer ${token}`;
       }
 
-      const params = new URLSearchParams({ id, permanent: 'true' });
+      const params = new URLSearchParams({ id });
       await fetch(`/api/challans?${params.toString()}`, {
         method: 'DELETE',
         credentials: 'same-origin',
@@ -172,10 +172,22 @@ export async function deleteChallanFromFirebase(id: string): Promise<void> {
     }
   }
 
-  // 2. Sync to Cloud Firestore: delete strictly this single document by doc ID
+  // 2. Sync to Cloud Firestore: soft-delete (move to Recycle Bin) instead of permanent delete
   try {
     const docRef = doc(firestore, COLLECTIONS.CHALLANS, id);
-    await withTimeout(deleteDoc(docRef), 2000, undefined);
+    await withTimeout(
+      setDoc(
+        docRef,
+        {
+          is_deleted: true,
+          deleted_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+        { merge: true }
+      ),
+      2000,
+      undefined
+    );
   } catch (err: any) {
     console.warn('Firebase deleteChallan warning:', err?.message || err);
   }

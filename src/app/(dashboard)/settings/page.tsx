@@ -253,6 +253,15 @@ export default function SettingsPage() {
       if (res.ok && data.success) {
         setDeletedChallans((prev) => prev.filter((item) => item.id !== ch.id));
         if (typeof window !== 'undefined') {
+          try {
+            const rawDel = localStorage.getItem('showhouse_deleted_challans');
+            if (rawDel) {
+              const arr = JSON.parse(rawDel);
+              if (Array.isArray(arr)) {
+                localStorage.setItem('showhouse_deleted_challans', JSON.stringify(arr.filter((x: any) => x !== ch.id)));
+              }
+            }
+          } catch {}
           window.dispatchEvent(new Event('app-reload-data'));
         }
         showToast(`Challan ${ch.challan_number || ''} restored successfully!`, 'success');
