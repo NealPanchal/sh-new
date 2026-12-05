@@ -199,6 +199,47 @@ function recordDeletedLedgerRef(...identifiers: Array<string | undefined | null>
   } catch {}
 }
 
+const LOCAL_CLEARED_CUSTOMERS_KEY = 'showhouse_cleared_customers';
+
+function getClearedCustomersMap(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(LOCAL_CLEARED_CUSTOMERS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function recordClearedCustomer(customerId?: string | null, customerName?: string | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    const map = getClearedCustomersMap();
+    const nowIso = new Date().toISOString();
+    if (customerId) map[customerId.trim().toLowerCase()] = nowIso;
+    if (customerName) map[customerName.trim().toLowerCase()] = nowIso;
+    localStorage.setItem(LOCAL_CLEARED_CUSTOMERS_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function unmarkClearedCustomer(customerId?: string | null, customerName?: string | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    const map = getClearedCustomersMap();
+    let changed = false;
+    if (customerId && map[customerId.trim().toLowerCase()]) {
+      delete map[customerId.trim().toLowerCase()];
+      changed = true;
+    }
+    if (customerName && map[customerName.trim().toLowerCase()]) {
+      delete map[customerName.trim().toLowerCase()];
+      changed = true;
+    }
+    if (changed) localStorage.setItem(LOCAL_CLEARED_CUSTOMERS_KEY, JSON.stringify(map));
+  } catch {}
+}
+
 function isChallanLedgerEligible(c: any): boolean {
   if (!c || c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') {
     return false;
@@ -665,6 +706,7 @@ function MasterPartyLedgerContent() {
           const baseParties: any[] = [...basePartiesInput];
           const allLocalCusts = [...(customersRef.current || []), ...(contextCustomersRef.current || [])];
           const localManuals = getLocalManualEntries();
+          const clearedMap = getClearedCustomersMap();
           const liveChallans = (contextChallansRef.current || []).filter(
             (c: any) =>
               !(c as any).is_cleared &&
@@ -776,9 +818,36 @@ function MasterPartyLedgerContent() {
               if (gr.site_name) siteSet.add(gr.site_name);
             });
 
-            const total_debit = Math.round(((Number(p.total_debit) || 0) + extraDebit) * 100) / 100;
-            const total_credit = Math.round(((Number(p.total_credit) || 0) + extraCredit) * 100) / 100;
-            const opening_balance = Math.round((Number(p.opening_balance) || 0) * 100) / 100;
+            const baseIsCleared = Boolean(
+              clearedMap[pId] ||
+              (pName && clearedMap[pName]) ||
+              (pBiz && clearedMap[pBiz])
+            );
+            const clearedAtMs = baseIsCleared
+              ? new Date(clearedMap[pId] || clearedMap[pName] || clearedMap[pBiz] || 0).getTime()
+              : 0;
+
+            const baseDebit = baseIsCleared ? 0 : (Number(p.total_debit) || 0);
+            const baseCredit = baseIsCleared ? 0 : (Number(p.total_credit) || 0);
+            const baseOpening = baseIsCleared ? 0 : (Number(p.opening_balance) || 0);
+
+            // Only count extra items created after any local clear timestamp
+            if (baseIsCleared && clearedAtMs > 0) {
+              extraDebit = 0;
+              extraCredit = 0;
+              localManuals.forEach((lme: any) => {
+                if (!matchParty(lme.customer_id, lme.customer_name)) return;
+                const ts = new Date(lme.created_at || lme.date || 0).getTime();
+                if (ts > clearedAtMs) {
+                  extraDebit += Number(lme.debit) || 0;
+                  extraCredit += Number(lme.credit) || 0;
+                }
+              });
+            }
+
+            const total_debit = Math.round((baseDebit + extraDebit) * 100) / 100;
+            const total_credit = Math.round((baseCredit + extraCredit) * 100) / 100;
+            const opening_balance = Math.round(baseOpening * 100) / 100;
             const closing_balance = Math.round((opening_balance + total_debit - total_credit) * 100) / 100;
 
             return {
@@ -881,10 +950,11 @@ function MasterPartyLedgerContent() {
         const cNumL = String(c.challan_number || c.reference_number || '').trim().toLowerCase();
         if ((cIdL && deletedRefs.has(cIdL)) || (cNumL && deletedRefs.has(cNumL))) return false;
 
-        const cId = (c.customer_id || '').toLowerCase();
-        const cName = (c.customer_name || '').toLowerCase();
+        const cId = (c.customer_id || '').trim().toLowerCase();
+        const cName = (c.customer_name || '').trim().toLowerCase();
         if (targetId && (cId === targetId || cName === targetId)) return true;
-        if (targetName && (cName === targetName || cName.includes(targetName) || targetName.includes(cName))) return true;
+        if (cId && cId.startsWith('cust_') && targetId && cId !== targetId) return false;
+        if (targetName && (cName === targetName || cId === targetName)) return true;
         if (
           (targetId === 'cust_rk_sales' || targetId.includes('rk') || targetName.includes('rk')) &&
           (cName.includes('r k') || cName.includes('rk sales'))
@@ -916,10 +986,12 @@ function MasterPartyLedgerContent() {
           sites: [],
         };
 
-        // Only treat customer as explicitly cleared if server explicitly flagged isCleared (never confuse empty cold cache for cleared!)
-        const isCustomerClearedZero = Boolean(baseLedger.isCleared);
+        const clearedMap = getClearedCustomersMap();
+        const localClearedIso = clearedMap[targetId] || (targetName ? clearedMap[targetName] : '') || '';
+        const localClearedMs = localClearedIso ? new Date(localClearedIso).getTime() : 0;
+        const isCustomerClearedZero = Boolean(baseLedger.isCleared || localClearedIso);
 
-        // Filter out any locally tombstoned deleted entries so they never ghost back
+        // Filter out any locally tombstoned deleted entries or pre-clear entries so they never ghost back
         let mergedEntries: CustomerLedgerEntry[] = (baseLedger.entries || []).filter((e: any) => {
           const eIdL = String(e.id || '').trim().toLowerCase();
           const eChL = String(e.challan_id || '').trim().toLowerCase();
@@ -927,6 +999,10 @@ function MasterPartyLedgerContent() {
           const eManL = String(e.manual_id || '').trim().toLowerCase();
           if (deletedRefs.has(eIdL) || (eChL && deletedRefs.has(eChL)) || (eRefL && deletedRefs.has(eRefL)) || (eManL && deletedRefs.has(eManL))) {
             return false;
+          }
+          if (localClearedMs > 0) {
+            const eTs = new Date(e.created_at || e.date || 0).getTime();
+            if (eTs <= localClearedMs) return false;
           }
           return true;
         });
@@ -944,7 +1020,9 @@ function MasterPartyLedgerContent() {
           const lName = (lme.customer_name || '').trim().toLowerCase();
           let matches = false;
           if (targetId && (lId === targetId || lName === targetId)) matches = true;
-          if (targetName && (lName === targetName || lId === targetName || lName.includes(targetName) || targetName.includes(lName))) matches = true;
+          if (!matches && !(lId && lId.startsWith('cust_') && targetId && lId !== targetId)) {
+            if (targetName && (lName === targetName || lId === targetName)) matches = true;
+          }
           if (!matches) return;
 
           const lmeIdL = String(lme.id || '').trim().toLowerCase();
@@ -2877,6 +2955,7 @@ function MasterPartyLedgerContent() {
     });
 
     const custName = (selectedCustomer?.name || selectedCustomer?.business_name || '').trim();
+    unmarkClearedCustomer(custId, custName);
 
     // 2. Persist to local storage immediately so entries NEVER vanish
     saveLocalManualEntry({
@@ -3194,6 +3273,7 @@ function MasterPartyLedgerContent() {
       const delData = await res.json().catch(() => ({}));
       if (res.ok) {
         clearLocalManualEntriesForCustomer(selectedCustomerId, selectedCustomer?.name);
+        recordClearedCustomer(selectedCustomerId, selectedCustomer?.name || selectedCustomer?.business_name);
         // Tombstone all cleared entries & challans locally so client-side cache never re-adds them to All Parties Overview
         const selIdL = selectedCustomerId.trim().toLowerCase();
         const selNameL = (selectedCustomer?.name || selectedCustomer?.business_name || '').trim().toLowerCase();
@@ -3258,7 +3338,6 @@ function MasterPartyLedgerContent() {
           sites: [],
         });
         setCustomerChallans([]);
-        await fetchLedger(true);
       } else {
         showToast(delData?.error || 'Failed to clear ledger', 'error');
       }
