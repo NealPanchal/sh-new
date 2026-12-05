@@ -41,10 +41,18 @@ export function DeliveryMemoBill({
 
   const transportCharges = Number(challan.transportation_charges) || 0;
   const loadingCharges = Number(challan.loading_charges) || 0;
-  const hasExtraCharges = transportCharges > 0 || loadingCharges > 0;
+  const rawSubtotal = itemsSubtotal + transportCharges + loadingCharges;
+  const discountAmount =
+    Number(challan.discount_amount) ||
+    (Number(challan.discount_percent) > 0
+      ? Math.round(((rawSubtotal * Number(challan.discount_percent)) / 100) * 100) / 100
+      : 0);
+  const hasExtraCharges = transportCharges > 0 || loadingCharges > 0 || discountAmount > 0;
 
   const taxableSubtotal =
-    challan.subtotal_amount || (itemsSubtotal + transportCharges + loadingCharges);
+    challan.subtotal_amount != null
+      ? Number(challan.subtotal_amount)
+      : Math.max(0, Math.round((rawSubtotal - discountAmount) * 100) / 100);
 
   const applyGst = Boolean(challan.apply_gst);
   const applyAdditional9 = Boolean(challan.apply_additional_9);
@@ -53,13 +61,15 @@ export function DeliveryMemoBill({
   const additional9 = challan.additional_9_amount ?? (applyAdditional9 && taxableSubtotal > 0 ? Math.round(taxableSubtotal * 0.09 * 100) / 100 : 0);
 
   const calculatedGrandTotal =
-    challan.total_amount ||
-    (taxableSubtotal + cgst + sgst + additional9);
+    challan.total_amount != null && Number(challan.total_amount) > 0
+      ? Number(challan.total_amount)
+      : Math.round((taxableSubtotal + cgst + sgst + additional9) * 100) / 100;
 
   // Extra rows to render inside ledger
   const extraRowsCount =
     (transportCharges > 0 ? 1 : 0) +
     (loadingCharges > 0 ? 1 : 0) +
+    (discountAmount > 0 ? 1 : 0) +
     (applyGst ? (hasExtraCharges ? 3 : 2) : 0) +
     (applyAdditional9 ? 1 : 0);
 
@@ -349,6 +359,27 @@ export function DeliveryMemoBill({
                 </div>
                 <div className="col-span-2 px-2 py-1 text-right font-mono font-bold text-surface-900">
                   {loadingCharges.toLocaleString('en-IN')}
+                </div>
+              </div>
+            )}
+
+            {/* Overall Discount row if present */}
+            {discountAmount > 0 && (
+              <div className="grid grid-cols-12 min-h-[28px] items-center text-xs bg-rose-50/40">
+                <div className="col-span-6 px-2 py-1 border-r border-surface-300 font-semibold text-rose-700">
+                  {(challan.discount_type === 'percent' || (!challan.discount_amount && Number(challan.discount_percent) > 0)) &&
+                  (challan.discount_value || challan.discount_percent)
+                    ? `Discount (${challan.discount_value || challan.discount_percent}%)`
+                    : 'Discount'}
+                </div>
+                <div className="col-span-2 px-1 py-1 text-center border-r border-surface-300 text-surface-400">
+                  —
+                </div>
+                <div className="col-span-2 px-1 py-1 text-center border-r border-surface-300 text-surface-400">
+                  —
+                </div>
+                <div className="col-span-2 px-2 py-1 text-right font-mono font-bold text-rose-700">
+                  -{discountAmount.toLocaleString('en-IN')}
                 </div>
               </div>
             )}

@@ -343,7 +343,16 @@ export default function ChallanDetailPage() {
 
   const transportCharges = Number(challan?.transportation_charges) || 0;
   const loadingCharges = Number(challan?.loading_charges) || 0;
-  const taxableSubtotal = challan?.subtotal_amount || (itemsSubtotal + transportCharges + loadingCharges);
+  const rawSubtotal = itemsSubtotal + transportCharges + loadingCharges;
+  const discountAmount =
+    Number(challan?.discount_amount) ||
+    (Number(challan?.discount_percent) > 0
+      ? Math.round(((rawSubtotal * Number(challan?.discount_percent)) / 100) * 100) / 100
+      : 0);
+  const taxableSubtotal =
+    challan?.subtotal_amount != null
+      ? Number(challan.subtotal_amount)
+      : Math.max(0, Math.round((rawSubtotal - discountAmount) * 100) / 100);
   const applyGst = Boolean(challan?.apply_gst);
   const applyAdditional9 = Boolean(challan?.apply_additional_9);
   const cgstAmount = challan?.cgst_amount ?? (applyGst && taxableSubtotal > 0 ? Math.round(taxableSubtotal * 0.09 * 100) / 100 : 0);

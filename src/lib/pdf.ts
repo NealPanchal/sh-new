@@ -852,11 +852,19 @@ export function generateChallanPDF({
         totalsY += rowH;
       };
 
-      renderTotalRow('SUB TOTAL', formatAmountNum(taxableSubtotal));
-
-      if (challan.discount_amount && Number(challan.discount_amount) > 0) {
-        const discLabel = challan.discount_type === 'percent' ? `DISCOUNT (${challan.discount_value}%)` : 'DISCOUNT';
-        renderTotalRow(discLabel, `-${formatAmountNum(challan.discount_amount)}`);
+      if (discAmt > 0) {
+        renderTotalRow('SUB TOTAL', formatAmountNum(rawSubtotal));
+        const pctVal = challan.discount_value || challan.discount_percent;
+        const discLabel =
+          (challan.discount_type === 'percent' || (!challan.discount_amount && Number(challan.discount_percent) > 0)) && pctVal
+            ? `DISCOUNT (${pctVal}%)`
+            : 'DISCOUNT';
+        renderTotalRow(discLabel, `-${formatAmountNum(discAmt)}`);
+        if (applyGst || applyAdditional9) {
+          renderTotalRow('TAXABLE VALUE', formatAmountNum(taxableSubtotal));
+        }
+      } else {
+        renderTotalRow('SUB TOTAL', formatAmountNum(taxableSubtotal));
       }
 
       if (applyGst) {

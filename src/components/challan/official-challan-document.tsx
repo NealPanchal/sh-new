@@ -77,16 +77,27 @@ export function OfficialChallanDocument({
       sum + (Number(it.amount) || (Number(it.rate) || 0) * (Number(it.quantity) || 0)),
     0
   );
-  const taxableSubtotal = challan.subtotal_amount || (itemsSubtotal + transportCharges + loadingCharges);
+  const rawSubtotal = itemsSubtotal + transportCharges + loadingCharges;
+  const discountAmount =
+    Number(challan.discount_amount) ||
+    (Number(challan.discount_percent) > 0
+      ? Math.round(((rawSubtotal * Number(challan.discount_percent)) / 100) * 100) / 100
+      : 0);
+  const taxableSubtotal =
+    challan.subtotal_amount != null
+      ? Number(challan.subtotal_amount)
+      : Math.max(0, Math.round((rawSubtotal - discountAmount) * 100) / 100);
   const cgstAmount =
-    challan.cgst_amount ?? (applyGst && taxableSubtotal > 0 ? Math.round(taxableSubtotal * 0.09) : 0);
+    challan.cgst_amount ?? (applyGst && taxableSubtotal > 0 ? Math.round(taxableSubtotal * 0.09 * 100) / 100 : 0);
   const sgstAmount =
-    challan.sgst_amount ?? (applyGst && taxableSubtotal > 0 ? Math.round(taxableSubtotal * 0.09) : 0);
+    challan.sgst_amount ?? (applyGst && taxableSubtotal > 0 ? Math.round(taxableSubtotal * 0.09 * 100) / 100 : 0);
   const additional9Amount =
     challan.additional_9_amount ??
-    (applyAdditional9 && taxableSubtotal > 0 ? Math.round(taxableSubtotal * 0.09) : 0);
+    (applyAdditional9 && taxableSubtotal > 0 ? Math.round(taxableSubtotal * 0.09 * 100) / 100 : 0);
   const grandTotal =
-    challan.total_amount || (taxableSubtotal + cgstAmount + sgstAmount + additional9Amount);
+    challan.total_amount != null && Number(challan.total_amount) > 0
+      ? Number(challan.total_amount)
+      : Math.round((taxableSubtotal + cgstAmount + sgstAmount + additional9Amount) * 100) / 100;
 
   // Staff and Client details
   const creator = (challan.created_by || challan.prepared_by || 'VRUSHANK').toUpperCase();
@@ -353,10 +364,34 @@ export function OfficialChallanDocument({
           </div>
         ) : (
           <div className="divide-y divide-black text-xs font-bold">
-            <div className="flex justify-between p-2">
-              <span>SUB TOTAL</span>
-              <span className="font-mono">{taxableSubtotal.toLocaleString('en-IN')}</span>
-            </div>
+            {discountAmount > 0 ? (
+              <>
+                <div className="flex justify-between p-2">
+                  <span>SUB TOTAL</span>
+                  <span className="font-mono">{rawSubtotal.toLocaleString('en-IN')}</span>
+                </div>
+                <div className="flex justify-between p-2 text-rose-700 font-bold bg-rose-50/40">
+                  <span>
+                    {(challan.discount_type === 'percent' || (!challan.discount_amount && Number(challan.discount_percent) > 0)) &&
+                    (challan.discount_value || challan.discount_percent)
+                      ? `DISCOUNT (${challan.discount_value || challan.discount_percent}%)`
+                      : 'DISCOUNT'}
+                  </span>
+                  <span className="font-mono">-{discountAmount.toLocaleString('en-IN')}</span>
+                </div>
+                {(applyGst || applyAdditional9) && (
+                  <div className="flex justify-between p-2 bg-surface-50/60">
+                    <span>TAXABLE VALUE</span>
+                    <span className="font-mono">{taxableSubtotal.toLocaleString('en-IN')}</span>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="flex justify-between p-2">
+                <span>SUB TOTAL</span>
+                <span className="font-mono">{taxableSubtotal.toLocaleString('en-IN')}</span>
+              </div>
+            )}
 
             {applyGst && (
               <>
