@@ -558,6 +558,13 @@ export function deduplicateCustomerSites<T extends {
   incharge_phone?: string;
 }>(sites: T[] | null | undefined): T[] {
   if (!Array.isArray(sites) || sites.length === 0) return [];
+  const distinctCustomerIds = new Set(
+    sites
+      .map((s) => (s?.customer_id || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  // Scope deduplication per customer whenever multiple customers share the array (e.g. GET /api/sites)
+  const scopeByCustomer = distinctCustomerIds.size > 1;
   const byKey = new Map<string, T>();
   const order: string[] = [];
 
@@ -568,13 +575,15 @@ export function deduplicateCustomerSites<T extends {
     if (!rawName && !rawAddr) continue;
 
     const nameKey = normalizeSiteKey(rawName) || normalizeSiteKey(rawAddr) || (s.id || '');
-    const existing = byKey.get(nameKey);
+    const custKey = scopeByCustomer ? (s.customer_id || '').trim().toLowerCase() : '';
+    const dedupeKey = custKey ? `${custKey}::${nameKey}` : nameKey;
+    const existing = byKey.get(dedupeKey);
     const sContact = (s.contact_person || s.site_incharge || s.incharge || '').trim();
     const sPhone = (s.phone || s.contact_phone || s.incharge_phone || '').trim();
 
     if (!existing) {
-      order.push(nameKey);
-      byKey.set(nameKey, {
+      order.push(dedupeKey);
+      byKey.set(dedupeKey, {
         ...s,
         site_name: rawName || 'Site 1',
         name: rawName || s.name || 'Site 1',
@@ -587,7 +596,7 @@ export function deduplicateCustomerSites<T extends {
       const eAddr = (existing.site_address || existing.location || '').trim();
       const eContact = (existing.contact_person || existing.site_incharge || existing.incharge || '').trim();
       const ePhone = (existing.phone || existing.contact_phone || existing.incharge_phone || '').trim();
-      byKey.set(nameKey, {
+      byKey.set(dedupeKey, {
         ...existing,
         ...s,
         id: existing.id || s.id,
