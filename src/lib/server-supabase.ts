@@ -24,9 +24,15 @@ function triggerSupabaseCooldown(errMsg?: string) {
 }
 
 export function getSupabase(): SupabaseClient {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+  const url =
+    process.env.NEXT_PUBLIC_SUPABASE_URL_1 ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.SUPABASE_URL ||
+    '';
   const key =
+    process.env.SUPABASE_SERVICE_ROLE_KEY_1 ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY_1 ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     '';
 
