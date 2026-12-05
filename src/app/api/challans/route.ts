@@ -743,11 +743,12 @@ export async function POST(req: NextRequest) {
     let assignedPINumber = validChallan.pi_number ? validChallan.pi_number.trim() : null;
 
     if (idx < 0) {
-      const activeOthers = challans.filter((c) => c.id !== validChallan.id && !c.is_deleted && c.status !== 'void');
+      // Include ALL challans (even deleted/void) so a deleted challan number is NEVER reused
+      const allOthers = challans.filter((c) => c.id !== validChallan.id);
       const isPlaceholderOrConflict =
         !assignedChallanNumber ||
         assignedChallanNumber === 'SH/2026-27/0001' ||
-        activeOthers.some(
+        allOthers.some(
           (c) =>
             c.challan_number &&
             c.challan_number.trim().toLowerCase() === assignedChallanNumber.toLowerCase()
@@ -756,7 +757,7 @@ export async function POST(req: NextRequest) {
       if (isPlaceholderOrConflict) {
         const parts = parseMonthlyChallanParts(assignedChallanNumber, validChallan.challan_date || now);
         assignedChallanNumber = computeNextUniqueChallanNumber(
-          activeOthers,
+          allOthers,
           parts.prefix || 'SH/',
           validChallan.challan_date || now
         );
@@ -764,12 +765,12 @@ export async function POST(req: NextRequest) {
 
       const isPiConflict =
         !assignedPINumber ||
-        activeOthers.some(
+        allOthers.some(
           (c) => c.pi_number && c.pi_number.trim().toLowerCase() === assignedPINumber!.toLowerCase()
         );
 
       if (isPiConflict) {
-        assignedPINumber = computeNextUniquePINumber(activeOthers, validChallan.challan_date || now);
+        assignedPINumber = computeNextUniquePINumber(allOthers, validChallan.challan_date || now);
       }
     }
     const cleanItems = (validChallan.items || []).map((it, i) => {
