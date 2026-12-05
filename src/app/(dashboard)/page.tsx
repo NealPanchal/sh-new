@@ -139,7 +139,7 @@ export default function DashboardPage() {
 
         if (resLedger.ok) {
           const ld = await resLedger.json();
-          const netOut = ld?.allPartiesSummary?.totalClosing;
+          const netOut = ld?.allPartiesSummary?.summary?.totalOutstanding ?? ld?.allPartiesSummary?.summary?.totalReceivable;
           if (typeof netOut === 'number' && !isNaN(netOut)) {
             outTotal = netOut;
           }

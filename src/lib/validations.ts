@@ -7,6 +7,7 @@ export const UNIT_OPTIONS = [
   'bundles',
   'sq.ft',
   'running ft',
+  'running meter',
   'nos',
 ] as const;
 

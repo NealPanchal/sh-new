@@ -1957,19 +1957,12 @@ export function computeCustomerLedger(
     openingBalance = Number(cust.opening_balance) || 0;
   }
 
-  // Universal customer matcher (handles UUIDs, names, business aliases reliably)
+  // Universal customer matcher (exact ID or exact normalized name; never cross-match distinct customers by substring)
   const isMatchCust = (recCustId?: string | null, recCustName?: string | null): boolean => {
     const target = (customerId || '').trim().toLowerCase();
     const targetName = (options?.customerName || '').trim().toLowerCase();
     const rId = (recCustId || '').trim().toLowerCase();
     const rName = (recCustName || '').trim().toLowerCase();
-
-    if (rId && (rId === target || (targetName && rId === targetName))) return true;
-    if (rName && (rName === target || (targetName && rName === targetName))) return true;
-    if (target && rName && (rName.includes(target) || target.includes(rName))) return true;
-    if (targetName && rName && (rName.includes(targetName) || targetName.includes(rName))) return true;
-    if (target && rId && (rId.includes(target) || target.includes(rId))) return true;
-    if (targetName && rId && (rId.includes(targetName) || targetName.includes(rId))) return true;
 
     if (cust) {
       const cId = (cust.id || '').trim().toLowerCase();
@@ -1977,16 +1970,19 @@ export function computeCustomerLedger(
       const cBiz = (cust.business_name || '').trim().toLowerCase();
       const cComp = (cust.company_name || '').trim().toLowerCase();
 
-      if (rId && (rId === cId || rId === cName || rId === cBiz || rId === cComp)) return true;
+      if (rId && rId === cId) return true;
+      // If record carries a distinct customer ID belonging to another customer, never cross-assign by name
+      if (rId && rId.startsWith('cust_') && rId !== cId) return false;
+
+      if (rId && (rId === cName || rId === cBiz || rId === cComp)) return true;
       if (rName && (rName === cId || rName === cName || rName === cBiz || rName === cComp)) return true;
-      if (cName && (rName.includes(cName) || cName.includes(rName))) return true;
-      if (cBiz && (rName.includes(cBiz) || cBiz.includes(rName))) return true;
+      return false;
     }
+
+    if (rId && (rId === target || (targetName && rId === targetName))) return true;
+    if (rName && (rName === target || (targetName && rName === targetName))) return true;
     return false;
   };
-
-  // Run auto-purge for any cleared ledger records that exceeded the 45-day retention window
-  purgeExpiredClearedRecords();
 
   const rawEntries: Array<{
     date: string;

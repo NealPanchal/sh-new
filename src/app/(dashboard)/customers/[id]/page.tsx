@@ -127,6 +127,19 @@ export default function CustomerDetailPage() {
       ? [...customer.material_rates]
       : [];
     // Backfill customer's material selection from their challans when not explicitly recorded yet
+    const hasSavedMatch = (siteLbl: string | undefined, codeVal: string, descVal: string) => {
+      const sKey = normalizeSiteKey(siteLbl || '');
+      const cKey = codeVal.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const dKey = descVal.toLowerCase().replace(/\s+/g, ' ').trim();
+      return baseRates.some((r) => {
+        const rSite = normalizeSiteKey(r.site_name || r.site_id || '');
+        if (sKey && rSite && sKey !== rSite) return false;
+        const rCode = (r.code || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (cKey && cKey !== '—' && rCode && cKey === rCode) return true;
+        const rDesc = (r.particulars || r.material || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        return Boolean(dKey && rDesc && dKey === rDesc);
+      });
+    };
     const challanDerivedRates: CustomerMaterialRate[] = [];
     challans.forEach((c) => {
       if (c.is_deleted || c.status === 'void' || c.status === 'cancelled') return;
@@ -134,12 +147,14 @@ export default function CustomerDetailPage() {
       (c.items || []).forEach((it, idx) => {
         const desc = (it.item_description || '').trim();
         if (!desc) return;
+        const codeStr = (it.code || it.item_code || it.product_id || '').trim() || '—';
+        if (hasSavedMatch(siteLabel, codeStr, desc)) return;
         challanDerivedRates.push({
           id: `chrate_${c.id}_${it.id || idx}`,
           material: desc,
           room: 'Challan Selection',
           particulars: desc,
-          code: (it.code || it.item_code || it.product_id || '').trim() || '—',
+          code: codeStr,
           company_name: (it.brand || '').trim() || 'Showhouse',
           rate: Number(it.rate) || 0,
           site_id: c.site_id || null,

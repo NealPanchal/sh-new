@@ -47,6 +47,10 @@ const challanItemSchema = z.object({
   colour_finish: z.string().nullish(),
   size: z.string().nullish(),
   unit: z.string().nullish().default('sheets'),
+  length: z.union([z.number(), z.string()]).nullish(),
+  width: z.union([z.number(), z.string()]).nullish(),
+  dimension_unit: z.string().nullish(),
+  calculated_sqft: z.union([z.number(), z.string()]).nullish(),
   quantity: z.coerce.number().nonnegative().default(0),
   rate: z.coerce.number().nullish(),
   discount_type: z.enum(['percent', 'amount']).nullish(),
@@ -86,6 +90,8 @@ const challanSchema = z.object({
       'partially_delivered',
       'cancelled',
       'goods_returned',
+      'signed_copy',
+      'signed_copy_received',
       'draft',
       'final',
       'void',
@@ -221,6 +227,46 @@ async function addDeletedChallanId(id: string): Promise<void> {
   } catch {}
 }
 
+async function getSequenceCounters(): Promise<{ counters: Record<string, number>; issued: string[] }> {
+  const local = safeReadDataFile<{ counters?: Record<string, number>; issued?: string[] }>('challan_sequences.json', {
+    counters: {},
+    issued: [],
+  });
+  try {
+    const remote = await fetchDocFromSupabase('challans', 'sequence_counters');
+    if (remote && typeof remote === 'object') {
+      const counters = { ...(local.counters || {}) };
+      for (const [k, v] of Object.entries(remote.counters || {})) {
+        counters[k] = Math.max(Number(counters[k]) || 0, Number(v) || 0);
+      }
+      const issued = Array.from(new Set([...(local.issued || []), ...(Array.isArray(remote.issued) ? remote.issued : [])]));
+      return { counters, issued };
+    }
+  } catch {}
+  return { counters: local.counters || {}, issued: local.issued || [] };
+}
+
+async function recordIssuedSequence(challanNumber: string, fallbackDate?: string | null): Promise<void> {
+  if (!challanNumber) return;
+  try {
+    const state = await getSequenceCounters();
+    const parts = parseMonthlyChallanParts(challanNumber, fallbackDate);
+    const key = `${parts.prefix}${parts.monthStr}`.toLowerCase();
+    if (parts.seq > (state.counters[key] || 0)) {
+      state.counters[key] = parts.seq;
+    }
+    const norm = challanNumber.trim().toLowerCase();
+    if (!state.issued.includes(norm)) {
+      state.issued.push(norm);
+    }
+    safeWriteDataFile('challan_sequences.json', state);
+    await saveDocToSupabase('challans', 'sequence_counters', {
+      ...state,
+      updated_at: new Date().toISOString(),
+    });
+  } catch {}
+}
+
 let challansCache: { list: any[]; deletedIds: Set<string>; cloudSynced: boolean; ts: number } | null = null;
 const CHALLANS_CACHE_TTL_MS = 8000;
 
@@ -313,7 +359,7 @@ function computeNextUniqueChallanNumber(
   let maxSeq = 0;
 
   for (const c of existingChallans) {
-    if (!c || c.is_deleted || c.status === 'void' || !c.challan_number) continue;
+    if (!c || !c.challan_number) continue;
     const norm = c.challan_number.trim().toLowerCase();
     usedNumbers.add(norm);
     const m = c.challan_number.trim().match(monthPattern);
@@ -323,7 +369,7 @@ function computeNextUniqueChallanNumber(
     }
   }
 
-  let nextSeq = startFromSeq && startFromSeq > 0 ? startFromSeq : maxSeq + 1;
+  let nextSeq = Math.max(maxSeq + 1, startFromSeq && startFromSeq > 0 ? startFromSeq : 1);
   while (usedNumbers.has(`${cleanPrefix}${monthStr}/${String(nextSeq).padStart(3, '0')}`.toLowerCase())) {
     nextSeq++;
   }
@@ -345,7 +391,7 @@ function computeNextUniquePINumber(existingChallans: any[], fallbackDate?: strin
   const fyPattern = new RegExp(`^${prefix}\\/${fy}\\/(\\d+)$`, 'i');
 
   for (const c of existingChallans) {
-    if (!c || c.is_deleted || c.status === 'void' || !c.pi_number) continue;
+    if (!c || !c.pi_number) continue;
     usedPIs.add(c.pi_number.trim().toLowerCase());
     const m = c.pi_number.trim().match(fyPattern);
     if (m && m[1]) {
@@ -813,11 +859,14 @@ export async function POST(req: NextRequest) {
     let assignedPINumber = validChallan.pi_number ? validChallan.pi_number.trim() : null;
 
     if (idx < 0) {
-      // Include ALL challans (even deleted/void) so a deleted challan number is NEVER reused
+      // Include ALL challans (even deleted/void) + permanent sequence ledger so a deleted challan number is NEVER reused
+      const seqState = await getSequenceCounters();
+      const issuedSet = new Set(seqState.issued.map((s) => s.toLowerCase()));
       const allOthers = challans.filter((c) => c.id !== validChallan.id);
       const isPlaceholderOrConflict =
         !assignedChallanNumber ||
         assignedChallanNumber === 'SH/2026-27/0001' ||
+        issuedSet.has(assignedChallanNumber.toLowerCase()) ||
         allOthers.some(
           (c) =>
             c.challan_number &&
@@ -826,11 +875,23 @@ export async function POST(req: NextRequest) {
 
       if (isPlaceholderOrConflict) {
         const parts = parseMonthlyChallanParts(assignedChallanNumber, validChallan.challan_date || now);
+        const key = `${parts.prefix || 'SH/'}${parts.monthStr}`.toLowerCase();
+        const minSeq = (seqState.counters[key] || 0) + 1;
         assignedChallanNumber = computeNextUniqueChallanNumber(
           allOthers,
           parts.prefix || 'SH/',
-          validChallan.challan_date || now
+          validChallan.challan_date || now,
+          minSeq
         );
+        while (issuedSet.has(assignedChallanNumber.toLowerCase())) {
+          const p2 = parseMonthlyChallanParts(assignedChallanNumber, validChallan.challan_date || now);
+          assignedChallanNumber = computeNextUniqueChallanNumber(
+            allOthers,
+            p2.prefix || 'SH/',
+            validChallan.challan_date || now,
+            p2.seq + 1
+          );
+        }
       }
 
       const isPiConflict =
@@ -842,6 +903,8 @@ export async function POST(req: NextRequest) {
       if (isPiConflict) {
         assignedPINumber = computeNextUniquePINumber(allOthers, validChallan.challan_date || now);
       }
+
+      await recordIssuedSequence(assignedChallanNumber, validChallan.challan_date || now);
     }
     const cleanItems = (validChallan.items || []).map((it, i) => {
       const codeVal = it.code || it.item_code || it.product_id || null;

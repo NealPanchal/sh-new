@@ -617,8 +617,11 @@ export default function CustomersPage() {
         ) : (
           displayCustomers.map((c) => {
             const isArch = isCustomerArchitect(c);
-            const totalChallans = getCustomerChallans(c.id).length;
-            const ratesCount = Array.isArray(c.material_rates) ? deduplicateMaterialRates(c.material_rates, c.sites).length : 0;
+            const custChallans = getCustomerChallans(c.id);
+            const totalChallans = custChallans.length;
+            const challanItemsCount = custChallans.reduce((acc, ch) => acc + (Array.isArray(ch.items) ? ch.items.length : 0), 0);
+            const savedRatesCount = Array.isArray(c.material_rates) ? deduplicateMaterialRates(c.material_rates, c.sites).length : 0;
+            const ratesCount = savedRatesCount > 0 ? savedRatesCount : challanItemsCount;
 
             return (
               <div
@@ -773,8 +776,11 @@ export default function CustomersPage() {
               ) : (
                 displayCustomers.map((c) => {
                   const isArch = isCustomerArchitect(c);
-                  const totalChallans = getCustomerChallans(c.id).length;
-                  const ratesCount = Array.isArray(c.material_rates) ? deduplicateMaterialRates(c.material_rates, c.sites).length : 0;
+                  const custChallans = getCustomerChallans(c.id);
+                  const totalChallans = custChallans.length;
+                  const challanItemsCount = custChallans.reduce((acc, ch) => acc + (Array.isArray(ch.items) ? ch.items.length : 0), 0);
+                  const savedRatesCount = Array.isArray(c.material_rates) ? deduplicateMaterialRates(c.material_rates, c.sites).length : 0;
+                  const ratesCount = savedRatesCount > 0 ? savedRatesCount : challanItemsCount;
 
                   return (
                     <tr

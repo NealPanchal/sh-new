@@ -1283,7 +1283,7 @@ export default function EditChallanPage() {
                       <div className="ml-auto text-[11px] font-semibold text-amber-900 bg-amber-100/90 px-2 py-0.5 rounded border border-amber-300">
                         Total {item.unit === 'sq.ft' ? 'Area' : 'Length'}:{' '}
                         <span className="font-bold">{item.calculated_sqft}</span>{' '}
-                        {item.unit === 'sq.ft' ? 'Sq.Ft' : 'R.Ft'}
+                        {item.unit === 'sq.ft' ? 'Sq.Ft' : (item.unit as string) === 'running meter' ? 'R.Mtr' : 'R.Ft'}
                         {item.rate && Number(item.rate) > 0 ? ` @ ₹${item.rate}` : ''}
                       </div>
                     )}

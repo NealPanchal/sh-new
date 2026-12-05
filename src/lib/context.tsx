@@ -249,57 +249,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     lastReloadAtRef.current = Date.now();
     try {
       const {
-        fetchChallansFromFirebase,
         fetchChallansFromServerSynced,
-        fetchCustomersFromFirebase,
         fetchCustomersFromServer,
         fetchQuotationsFromServer,
-        fetchProductsFromFirebase,
-        fetchProfileFromFirebase,
       } = await import('@/lib/firebase-service');
 
-      const [firestoreChallans, serverResult, fbCust, serverCust, serverQuotes, remoteProd, remoteProf] = await Promise.all([
-        fetchChallansFromFirebase().catch(() => []),
+      // Use authoritative Server APIs during periodic/resume sync to avoid burning Firestore Spark read quotas
+      const [serverResult, serverCust, serverQuotes] = await Promise.all([
         fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false })),
-        fetchCustomersFromFirebase().catch(() => []),
         fetchCustomersFromServer().catch(() => []),
         fetchQuotationsFromServer().catch(() => []),
-        fetchProductsFromFirebase().catch(() => []),
-        fetchProfileFromFirebase().catch(() => null),
       ]);
 
       if (serverResult.challans.length > 0) {
         store.syncFromFirebase(serverResult.challans, true);
-      } else if (firestoreChallans.length > 0) {
-        store.syncFromFirebase(firestoreChallans, false);
-      }
-      if (firestoreChallans.length > 0 || serverResult.challans.length > 0) {
         setChallans([...store.getChallans()]);
       }
 
-      if (fbCust.length > 0) {
-        store.syncCustomersFromFirebase(fbCust);
-      }
       if (serverCust.length > 0) {
         store.syncCustomersFromFirebase(serverCust);
-      }
-      if (fbCust.length > 0 || serverCust.length > 0) {
         setCustomers(store.getCustomers());
       }
 
       if (serverQuotes && serverQuotes.length > 0) {
         store.syncQuotations(serverQuotes);
         setQuotations([...store.getQuotations()]);
-      }
-
-      if (remoteProd && remoteProd.length > 0) {
-        store.syncProductsFromFirebase(remoteProd);
-        setProducts(store.getProducts());
-      }
-
-      if (remoteProf) {
-        store.syncProfile(remoteProf);
-        setProfile(store.getProfile());
       }
 
       // Refresh employee accounts cache
@@ -329,7 +303,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === 'undefined') return;
 
     const handleResume = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 10000) {
+      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 20000) {
         reloadAllData();
       }
     };
@@ -339,12 +313,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('online', handleResume);
     window.addEventListener('app-reload-data', reloadAllData);
 
-    // Periodic refresh while app is actively viewed (every 30s) for App <-> Website sync without DB throttling
+    // Periodic refresh while app is actively viewed (every 60s)
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') {
         reloadAllData();
       }
-    }, 30000);
+    }, 60000);
 
     return () => {
       document.removeEventListener('visibilitychange', handleResume);
