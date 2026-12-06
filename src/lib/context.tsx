@@ -527,16 +527,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const updateChallanFn = useCallback(async (id: string, data: Partial<Challan>, items?: Partial<ChallanItem>[]) => {
-    const res = store.updateChallan(id, data, items);
-    setChallans([...store.getChallans()]);
-    setDataVersion((v) => v + 1);
+    const res = store.updateChallan(id, data, items, true);
+    let finalRes: Challan | null = res;
     if (res) {
       try {
         const { saveChallanToFirebase } = await import('@/lib/firebase-service');
-        await saveChallanToFirebase(res);
+        const serverResolved = await saveChallanToFirebase(res);
+        const serverSaved = Boolean((serverResolved as any)?.__serverSaved);
+        if (serverSaved && serverResolved && serverResolved.id) {
+          finalRes = store.updateChallan(
+            id,
+            {
+              challan_number: serverResolved.challan_number,
+              pi_number: serverResolved.pi_number,
+              total_amount: serverResolved.total_amount,
+              status: serverResolved.status,
+              updated_at: serverResolved.updated_at,
+            },
+            undefined,
+            true
+          ) || serverResolved;
+        }
+        if (finalRes) {
+          (finalRes as any).__serverSaved = serverSaved;
+        }
       } catch { }
     }
-    return res;
+    const nextCh = [...store.getChallans()];
+    fingerprintsRef.current.challans = computeCollectionFingerprint(nextCh);
+    setChallans(nextCh);
+    setDataVersion((v) => v + 1);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('showhouse_last_ledger_sync', String(Date.now()));
+        if ('BroadcastChannel' in window) {
+          const bc = new BroadcastChannel('showhouse_ledger_sync');
+          bc.postMessage({ type: 'LEDGER_UPDATED', challanId: id });
+          bc.close();
+        }
+      } catch { }
+    }
+    return finalRes;
   }, []);
 
   const updateChallanStatusFn = useCallback(async (id: string, status: ChallanStatus, meta?: { delivered_by?: string }) => {
@@ -545,16 +576,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       delivered_by: meta?.delivered_by || user?.name || 'Staff',
       ...meta,
     };
-    const res = store.updateChallanStatus(id, status, finalMeta);
-    setChallans([...store.getChallans()]);
-    setDataVersion((v) => v + 1);
+    const res = store.updateChallanStatus(id, status, finalMeta, true);
+    let finalRes: Challan | null = res;
     if (res) {
       try {
         const { saveChallanToFirebase } = await import('@/lib/firebase-service');
-        await saveChallanToFirebase(res);
+        const serverResolved = await saveChallanToFirebase(res);
+        const serverSaved = Boolean((serverResolved as any)?.__serverSaved);
+        if (finalRes) {
+          (finalRes as any).__serverSaved = serverSaved;
+        }
       } catch { }
     }
-    return res;
+    const nextCh = [...store.getChallans()];
+    fingerprintsRef.current.challans = computeCollectionFingerprint(nextCh);
+    setChallans(nextCh);
+    setDataVersion((v) => v + 1);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('showhouse_last_ledger_sync', String(Date.now()));
+        if ('BroadcastChannel' in window) {
+          const bc = new BroadcastChannel('showhouse_ledger_sync');
+          bc.postMessage({ type: 'LEDGER_UPDATED', challanId: id });
+          bc.close();
+        }
+      } catch { }
+    }
+    return finalRes;
   }, []);
 
   const updateShareStatusFn = useCallback(async (id: string, status: ShareStatus) => {

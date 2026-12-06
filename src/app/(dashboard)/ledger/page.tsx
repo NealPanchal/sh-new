@@ -253,8 +253,13 @@ function isChallanLedgerEligible(c: any): boolean {
     st === 'approved' ||
     st === 'delivered' ||
     st === 'partially_delivered' ||
+    st === 'signed_copy' ||
+    st === 'signed_copy_received' ||
+    st === 'final' ||
     dst === 'approved' ||
     dst === 'delivered' ||
+    dst === 'partially_delivered' ||
+    dst === 'signed_copy' ||
     dst === 'signed_copy_received'
   );
 }
@@ -1576,9 +1581,7 @@ function MasterPartyLedgerContent() {
         const d = await res.json();
         const serverList = (d.challans || [])
           .filter((c: any) => {
-            if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return false;
-            const isApproved = Boolean(c.is_approved) || c.status === 'approved' || c.delivery_status === 'approved';
-            if (!isApproved) return false;
+            if (c.is_cleared || c.cleared_at || !isChallanLedgerEligible(c)) return false;
 
             const cId = (c.customer_id || '').toLowerCase();
             const cName = (c.customer_name || '').toLowerCase();

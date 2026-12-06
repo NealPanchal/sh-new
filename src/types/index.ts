@@ -345,8 +345,10 @@ export interface Challan {
   status: ChallanStatus;
   delivery_status?: ChallanStatus;
   share_status: ShareStatus;
-  is_approved?: boolean;
-  is_delivered?: boolean;
+  is_approved?: boolean | null;
+  signed_copy_received?: boolean | null;
+  signed_copy_at?: string | null;
+  is_delivered?: boolean | null;
   delivered_at?: string | null;
   delivered_by?: string | null;
   delivery_confirmed_at?: string | null;

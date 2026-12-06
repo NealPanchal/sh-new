@@ -209,32 +209,18 @@ export default function DeliveryManagementPage() {
         status: 'approved',
         delivery_status: 'approved',
         is_approved: true,
+        signed_copy_received: true,
+        signed_copy_at: approvedAt,
         is_delivered: true,
         delivered_at: challan.delivered_at || approvedAt,
         approved_at: approvedAt,
         approved_by: approvedBy,
       });
 
-      // Persist immediately to server before navigating to Party Ledger (race with 4.5s timeout)
-      if (updated) {
-        const { saveChallanToFirebase } = await import('@/lib/firebase-service');
-        await Promise.race([
-          saveChallanToFirebase(updated).catch(() => null),
-          new Promise((r) => setTimeout(r, 10000)),
-        ]);
-      }
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.setItem('showhouse_last_ledger_sync', String(Date.now()));
-        } catch {}
-        if ('BroadcastChannel' in window) {
-          try {
-            const bc = new BroadcastChannel('showhouse_ledger_sync');
-            bc.postMessage({ type: 'LEDGER_UPDATED', challanId: challan.id });
-            bc.close();
-          } catch {}
-        }
-        window.dispatchEvent(new Event('app-reload-data'));
+      if (!updated || !(updated as any).__serverSaved) {
+        await reloadAllData().catch(() => {});
+        showToast(`Failed to sync approval for ${challan.challan_number} to cloud database. Please retry.`, 'error');
+        return;
       }
 
       showToast(`Challan ${challan.challan_number} APPROVED by Admin! Added to Party Ledger & Challans. ✓`, 'success');
@@ -260,7 +246,7 @@ export default function DeliveryManagementPage() {
       const deliveredAt = new Date().toISOString();
       const deliveredBy = currentUser?.name || currentUser?.username || 'Staff';
 
-      // Single merged update & immediate server persistence
+      // Single merged update & immediate authoritative server persistence
       const updated = await updateChallan(challan.id, {
         status: 'delivered',
         delivery_status: 'delivered',
@@ -270,25 +256,10 @@ export default function DeliveryManagementPage() {
         ...(targetPhone && !challan.customer_phone ? { customer_phone: targetPhone } : {}),
       });
 
-      if (updated) {
-        const { saveChallanToFirebase } = await import('@/lib/firebase-service');
-        await Promise.race([
-          saveChallanToFirebase(updated).catch(() => null),
-          new Promise((r) => setTimeout(r, 10000)),
-        ]);
-      }
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.setItem('showhouse_last_ledger_sync', String(Date.now()));
-        } catch {}
-        if ('BroadcastChannel' in window) {
-          try {
-            const bc = new BroadcastChannel('showhouse_ledger_sync');
-            bc.postMessage({ type: 'LEDGER_UPDATED', challanId: challan.id });
-            bc.close();
-          } catch {}
-        }
-        window.dispatchEvent(new Event('app-reload-data'));
+      if (!updated || !(updated as any).__serverSaved) {
+        await reloadAllData().catch(() => {});
+        showToast(`Failed to sync delivery status for ${challan.challan_number} to cloud database. Please retry.`, 'error');
+        return;
       }
 
       showToast(`Challan ${challan.challan_number} marked as DELIVERED & synced to Party Ledger! 🚚`, 'success');
@@ -382,30 +353,20 @@ export default function DeliveryManagementPage() {
       const updatedChallanData: Partial<Challan> = {
         status: newStatus,
         delivery_status: newStatus,
-        is_delivered: false,
+        is_delivered: newStatus === 'partially_delivered',
+        is_approved: false,
+        approved_at: null,
+        approved_by: null,
+        signed_copy_received: false,
+        signed_copy_at: null,
         updated_at: now,
       };
 
       const updated = await updateChallan(challan.id, updatedChallanData);
-      if (updated) {
-        const { saveChallanToFirebase } = await import('@/lib/firebase-service');
-        await Promise.race([
-          saveChallanToFirebase(updated).catch(() => null),
-          new Promise((r) => setTimeout(r, 3500)),
-        ]);
-      }
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.setItem('showhouse_last_ledger_sync', String(Date.now()));
-        } catch {}
-        if ('BroadcastChannel' in window) {
-          try {
-            const bc = new BroadcastChannel('showhouse_ledger_sync');
-            bc.postMessage({ type: 'LEDGER_UPDATED', challanId: challan.id });
-            bc.close();
-          } catch {}
-        }
-        window.dispatchEvent(new Event('app-reload-data'));
+      if (!updated || !(updated as any).__serverSaved) {
+        await reloadAllData().catch(() => {});
+        showToast(`Failed to update status for ${challan.challan_number} in cloud database. Please retry.`, 'error');
+        return;
       }
 
       const statusLabels: Record<string, string> = {

@@ -1149,7 +1149,8 @@ export function createChallan(
 export function updateChallan(
   id: string,
   data: Partial<Challan>,
-  items?: Partial<ChallanItem>[]
+  items?: Partial<ChallanItem>[],
+  skipServerSync = false
 ): Challan | null {
   const idx = state.challans.findIndex((c) => c.id === id);
   if (idx === -1) return null;
@@ -1310,7 +1311,7 @@ export function updateChallan(
   saveState(state);
 
   const updated = getChallan(id);
-  if (updated) {
+  if (updated && !skipServerSync) {
     saveChallanToFirebase(updated).catch((err) =>
       console.warn('Firebase updateChallan sync:', err)
     );
@@ -1320,22 +1321,34 @@ export function updateChallan(
   return updated || null;
 }
 
-export function updateChallanStatus(id: string, status: ChallanStatus, meta?: { delivered_by?: string }): Challan | null {
+export function updateChallanStatus(
+  id: string,
+  status: ChallanStatus,
+  meta?: { delivered_by?: string },
+  skipServerSync = false
+): Challan | null {
   const idx = state.challans.findIndex((c) => c.id === id);
   if (idx === -1) return null;
+  const now = new Date().toISOString();
   state.challans[idx].status = status;
   if (status === 'delivered') {
     state.challans[idx].is_delivered = true;
-    state.challans[idx].delivered_at = new Date().toISOString();
+    state.challans[idx].delivered_at = now;
     if (meta?.delivered_by) {
       state.challans[idx].delivered_by = meta.delivered_by;
     }
+  } else if (status === 'approved') {
+    state.challans[idx].is_approved = true;
+    state.challans[idx].signed_copy_received = true;
+    state.challans[idx].signed_copy_at = now;
+    state.challans[idx].approved_at = now;
+    state.challans[idx].is_delivered = true;
   }
-  state.challans[idx].updated_at = new Date().toISOString();
+  state.challans[idx].updated_at = now;
   addActivityLog(id, `status_changed`, `Status changed to ${status}`);
   saveState(state);
   const updated = getChallan(id);
-  if (updated) {
+  if (updated && !skipServerSync) {
     saveChallanToFirebase(updated).catch((err) =>
       console.warn('Firebase statusChallan sync:', err)
     );
