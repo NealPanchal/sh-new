@@ -224,11 +224,69 @@ function loadState(): DemoState {
 
 function saveState(state: DemoState): void {
   if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // ignore
-  }
+  
+  const trySave = (data: DemoState, attempt = 0): boolean => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      return true;
+    } catch (err: any) {
+      const isQuotaExceeded = 
+        err?.name === 'QuotaExceededError' || 
+        err?.code === 22 || 
+        err?.name === 'NS_ERROR_DOM_QUOTA_REACHED';
+      if (isQuotaExceeded && attempt < 3) {
+        console.warn(`[demo-store] localStorage quota exceeded, trimming data (attempt ${attempt + 1})`);
+        
+        // Trim non-essential heavy data
+        const trimmed = { ...data };
+        
+        if (attempt === 0) {
+          // First attempt: trim verbose revision_history on challans (keep last 3)
+          if (trimmed.challans) {
+            trimmed.challans = trimmed.challans.map((c: any) => ({
+              ...c,
+              revision_history: Array.isArray(c.revision_history) && c.revision_history.length > 3
+                ? c.revision_history.slice(-3)
+                : c.revision_history,
+            }));
+          }
+          // Trim activity log to last 100 entries
+          if (trimmed.activityLog && trimmed.activityLog.length > 100) {
+            trimmed.activityLog = trimmed.activityLog.slice(-100);
+          }
+          // Trim challan items to essential fields only if still too large
+          if (trimmed.challanItems && trimmed.challanItems.length > 5000) {
+            trimmed.challanItems = trimmed.challanItems.slice(-5000);
+          }
+        } else if (attempt === 1) {
+          // Second attempt: more aggressive trimming
+          if (trimmed.challans) {
+            trimmed.challans = trimmed.challans.map((c: any) => ({
+              ...c,
+              revision_history: undefined,
+              items: undefined, // items are in challanItems
+            }));
+          }
+          trimmed.activityLog = [];
+          trimmed.quotations = trimmed.quotations?.slice(-50) || [];
+        } else {
+          // Final attempt: keep only critical data
+          trimmed.customers = trimmed.customers?.slice(-200) || [];
+          trimmed.products = trimmed.products?.slice(-200) || [];
+          trimmed.challans = trimmed.challans?.slice(-500) || [];
+          trimmed.challanItems = trimmed.challanItems?.slice(-3000) || [];
+          trimmed.quotations = [];
+          trimmed.activityLog = [];
+        }
+        
+        return trySave(trimmed, attempt + 1);
+      }
+      console.error('[demo-store] Failed to save to localStorage:', err);
+      return false;
+    }
+  };
+  
+  trySave(state);
 }
 
 let state: DemoState = getDefaultState();

@@ -43,6 +43,7 @@ interface SyncConfig {
   wrapAs?: string;
   saveIndividualToCollection?: string;
   idField?: string;
+  skipFirestoreBundle?: boolean;
 }
 
 const FIRESTORE_SYNC_MAP: Record<string, SyncConfig> = {
@@ -99,6 +100,7 @@ const FIRESTORE_SYNC_MAP: Record<string, SyncConfig> = {
     wrapAs: 'list',
     saveIndividualToCollection: 'challans',
     idField: 'id',
+    skipFirestoreBundle: true,
   },
   'customer_sites.json': {
     collection: 'customer_sites',
@@ -127,6 +129,8 @@ export function safeWriteDataFile<T = any>(filename: string, data: T): boolean {
   firestoreHydrated.add(filename);
 
   const content = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+  const contentSize = Buffer.byteLength(content, 'utf8');
+  const isLargeDoc = contentSize > 900_000; // Auto-skip Firestore bundle if > 900KB (1 MiB limit)
   let writtenSuccessfully = false;
 
   // 2. Always write to /tmp/showhouse_data/ (guaranteed writable on Linux/Vercel/Lambda/Mac)
@@ -158,12 +162,18 @@ export function safeWriteDataFile<T = any>(filename: string, data: T): boolean {
       ? data
       : { value: data };
 
-    // Primary document or aggregate bundle save
-    saveDocToFirestoreRest(mapping.collection, mapping.docId, payload).catch((syncErr) => {
-      console.warn(`[server-storage] Firestore REST sync warning for ${filename}:`, syncErr);
-    });
+    // Primary document or aggregate bundle save - skip Firestore bundle for large collections
+    const shouldSkipFirestore = mapping.skipFirestoreBundle || isLargeDoc;
+    if (!shouldSkipFirestore) {
+      saveDocToFirestoreRest(mapping.collection, mapping.docId, payload).catch((syncErr) => {
+        console.warn(`[server-storage] Firestore REST sync warning for ${filename}:`, syncErr);
+      });
+    } else {
+      const reason = mapping.skipFirestoreBundle ? 'skipFirestoreBundle=true' : `size=${contentSize} bytes > 900KB`;
+      console.log(`[server-storage] Skipping Firestore bundle write for ${filename} (${reason})`);
+    }
 
-    // Background sync to Supabase PostgreSQL (Unlimited Free)
+    // Background sync to Supabase PostgreSQL (Unlimited Free) - ALWAYS sync to Supabase
     saveDocToSupabase(mapping.collection, mapping.docId, payload).catch(() => {});
 
     // Save individual documents in top-level collection so they are visible in Firebase Console
@@ -212,13 +222,15 @@ export async function safeWriteDataFileAsync<T = any>(filename: string, data: T)
 
   // 4. Primary cloud persistence: Supabase PostgreSQL FIRST (fast, ~150ms, no rate limit)
   const mapping = FIRESTORE_SYNC_MAP[filename];
+  const payload = mapping.wrapAs
+    ? { [mapping.wrapAs]: data, count: Array.isArray(data) ? data.length : 1 }
+    : typeof data === 'object' && data !== null
+    ? data
+    : { value: data };
+  const contentSize = Buffer.byteLength(JSON.stringify(payload), 'utf8');
+  const isLargeDoc = contentSize > 900_000; // Auto-skip Firestore bundle if > 900KB (1 MiB limit)
   let cloudSaved = false;
   if (mapping) {
-    const payload = mapping.wrapAs
-      ? { [mapping.wrapAs]: data, count: Array.isArray(data) ? data.length : 1 }
-      : typeof data === 'object' && data !== null
-      ? data
-      : { value: data };
 
     try {
       const supaOk = await saveDocToSupabase(mapping.collection, mapping.docId, payload);
@@ -231,20 +243,29 @@ export async function safeWriteDataFileAsync<T = any>(filename: string, data: T)
     }
 
     // Secondary cloud mirror: fire-and-forget when Supabase succeeded so saves never stall on Firestore 429s
+    // BUT skip Firestore bundle write if skipFirestoreBundle is true OR document is too large
+    const shouldSkipFirestore = mapping.skipFirestoreBundle || isLargeDoc;
     if (cloudSaved) {
-      void saveDocToFirestoreRest(mapping.collection, mapping.docId, payload).catch(() => {});
+      if (!shouldSkipFirestore) {
+        void saveDocToFirestoreRest(mapping.collection, mapping.docId, payload).catch(() => {});
+      } else {
+        const reason = mapping.skipFirestoreBundle ? 'skipFirestoreBundle=true' : `size=${contentSize} bytes > 900KB`;
+        console.log(`[server-storage] Skipping Firestore bundle write for ${filename} (${reason})`);
+      }
     } else {
-      try {
-        const fsOk = await Promise.race([
-          saveDocToFirestoreRest(mapping.collection, mapping.docId, payload),
-          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000)),
-        ]);
-        if (fsOk) {
-          cloudSaved = true;
-          writtenSuccessfully = true;
+      if (!shouldSkipFirestore) {
+        try {
+          const fsOk = await Promise.race([
+            saveDocToFirestoreRest(mapping.collection, mapping.docId, payload),
+            new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000)),
+          ]);
+          if (fsOk) {
+            cloudSaved = true;
+            writtenSuccessfully = true;
+          }
+        } catch (syncErr) {
+          console.warn(`[server-storage] Firestore REST sync warning for ${filename}:`, syncErr);
         }
-      } catch (syncErr) {
-        console.warn(`[server-storage] Firestore REST sync warning for ${filename}:`, syncErr);
       }
     }
     return cloudSaved;

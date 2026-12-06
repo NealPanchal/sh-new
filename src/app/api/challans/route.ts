@@ -548,6 +548,11 @@ export async function GET(req: NextRequest) {
   const includeDeleted = searchParams.get('include_deleted') === 'true';
   const customerId = searchParams.get('customerId') || searchParams.get('customer_id');
   const customerName = searchParams.get('customerName') || searchParams.get('customer_name');
+  const hasPageParam = searchParams.has('page');
+  const hasLimitParam = searchParams.has('limit');
+  const shouldPaginate = hasPageParam || hasLimitParam;
+  const page = shouldPaginate ? Math.max(1, parseInt(searchParams.get('page') || '1', 10)) : 1;
+  const limit = shouldPaginate ? Math.min(200, Math.max(1, parseInt(searchParams.get('limit') || '50', 10))) : Infinity;
 
   // Single challan lookup
   const targetId = id || challanNumber;
@@ -671,13 +676,31 @@ export async function GET(req: NextRequest) {
     });
   }
 
+  // Opt-in pagination only (preserves backward compatibility for existing callers)
+  let responseChallans = list;
+  let paginationMeta = undefined;
+  if (shouldPaginate) {
+    const total = list.length;
+    const totalPages = Math.ceil(total / limit);
+    responseChallans = list.slice((page - 1) * limit, page * limit);
+    paginationMeta = {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasNext: page < totalPages,
+      hasPrev: page > 1,
+    };
+  }
+
   return NextResponse.json(
     {
       success: true,
-      challans: list,
+      challans: responseChallans,
       ...(deletedChallans ? { deleted_challans: deletedChallans } : {}),
       deleted_ids: Array.from(deletedIds),
       cloud_synced: cloudSynced,
+      ...(paginationMeta ? { pagination: paginationMeta } : {}),
     },
     {
       headers: {
