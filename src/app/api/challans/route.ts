@@ -235,38 +235,25 @@ async function addDeletedChallanId(id: string): Promise<void> {
   } catch {}
 }
 
-async function getSequenceCounters(): Promise<{ counters: Record<string, number>; issued: string[] }> {
-  const local = safeReadDataFile<{ counters?: Record<string, number>; issued?: string[] }>('challan_sequences.json', {
-    counters: {},
-    issued: [],
-  });
+async function syncSequenceCountersFromChallans(challans: any[]): Promise<void> {
   try {
-    const remote = await fetchDocFromSupabase('challans', 'sequence_counters');
-    if (remote && typeof remote === 'object') {
-      const counters = { ...(local.counters || {}) };
-      for (const [k, v] of Object.entries(remote.counters || {})) {
-        counters[k] = Math.max(Number(counters[k]) || 0, Number(v) || 0);
+    const counters: Record<string, number> = {};
+    const issued: string[] = [];
+    const seenIssued = new Set<string>();
+    for (const c of challans) {
+      if (!c || c.is_deleted || c.status === 'void' || !c.challan_number) continue;
+      const norm = String(c.challan_number).trim().toLowerCase();
+      if (norm && !seenIssued.has(norm)) {
+        seenIssued.add(norm);
+        issued.push(norm);
       }
-      const issued = Array.from(new Set([...(local.issued || []), ...(Array.isArray(remote.issued) ? remote.issued : [])]));
-      return { counters, issued };
+      const parts = parseMonthlyChallanParts(c.challan_number, c.challan_date || c.created_at);
+      const key = `${parts.prefix}${parts.monthStr}`.toLowerCase();
+      if (parts.seq > (counters[key] || 0)) {
+        counters[key] = parts.seq;
+      }
     }
-  } catch {}
-  return { counters: local.counters || {}, issued: local.issued || [] };
-}
-
-async function recordIssuedSequence(challanNumber: string, fallbackDate?: string | null): Promise<void> {
-  if (!challanNumber) return;
-  try {
-    const state = await getSequenceCounters();
-    const parts = parseMonthlyChallanParts(challanNumber, fallbackDate);
-    const key = `${parts.prefix}${parts.monthStr}`.toLowerCase();
-    if (parts.seq > (state.counters[key] || 0)) {
-      state.counters[key] = parts.seq;
-    }
-    const norm = challanNumber.trim().toLowerCase();
-    if (!state.issued.includes(norm)) {
-      state.issued.push(norm);
-    }
+    const state = { counters, issued };
     safeWriteDataFile('challan_sequences.json', state);
     await saveDocToSupabase('challans', 'sequence_counters', {
       ...state,
@@ -364,14 +351,23 @@ function parseMonthlyChallanParts(challanNumber?: string | null, fallbackDate?: 
   return { prefix: 'SH/', monthStr, seq: 0, padLen: 3 };
 }
 
+function getISTMonthStr(targetDate?: string | null): string {
+  if (targetDate && /^\d{4}-\d{2}-\d{2}/.test(targetDate.trim())) {
+    return targetDate.trim().slice(5, 7);
+  }
+  const baseMs = targetDate ? new Date(targetDate).getTime() : Date.now();
+  const safeMs = !isNaN(baseMs) ? baseMs : Date.now();
+  const ist = new Date(safeMs + 5.5 * 60 * 60 * 1000);
+  return String(ist.getUTCMonth() + 1).padStart(2, '0');
+}
+
 function computeNextUniqueChallanNumber(
   existingChallans: any[],
   targetPrefix = 'SH/',
   targetDate?: string | null,
   startFromSeq?: number
 ): string {
-  const d = targetDate ? new Date(targetDate) : new Date();
-  const monthStr = String(!isNaN(d.getTime()) ? d.getMonth() + 1 : new Date().getMonth() + 1).padStart(2, '0');
+  const monthStr = getISTMonthStr(targetDate);
   const cleanPrefix = targetPrefix.endsWith('/') ? targetPrefix : `${targetPrefix}/`;
   const escaped = cleanPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const monthPattern = new RegExp(`^${escaped}${monthStr}\\/(\\d+)$`, 'i');
@@ -380,7 +376,7 @@ function computeNextUniqueChallanNumber(
   let maxSeq = 0;
 
   for (const c of existingChallans) {
-    if (!c || !c.challan_number) continue;
+    if (!c || c.is_deleted || c.status === 'void' || !c.challan_number) continue;
     const norm = c.challan_number.trim().toLowerCase();
     usedNumbers.add(norm);
     const m = c.challan_number.trim().match(monthPattern);
@@ -617,25 +613,15 @@ export async function GET(req: NextRequest) {
           )
       : undefined;
 
-  // Global next sequential number preview for all 10 concurrent users (must see across all staff)
+  // Global next sequential number preview for all 10 concurrent users (derived directly from live active challans list)
   if (searchParams.get('next_number') === 'true') {
     const targetDate = searchParams.get('date') || undefined;
     const prefix = searchParams.get('prefix') || 'SH/';
-    const seqState = await getSequenceCounters();
-    const parts = parseMonthlyChallanParts('', targetDate);
-    const cleanPfx = prefix.endsWith('/') ? prefix : `${prefix}/`;
-    const seqKey = `${cleanPfx}${parts.monthStr}`.toLowerCase();
-    const minSeq = (seqState.counters[seqKey] || 0) + 1;
-    const issuedSet = new Set(seqState.issued.map((s) => s.toLowerCase()));
-    let nextNum = computeNextUniqueChallanNumber(list, prefix, targetDate, minSeq);
-    while (issuedSet.has(nextNum.toLowerCase())) {
-      const p2 = parseMonthlyChallanParts(nextNum, targetDate);
-      nextNum = computeNextUniqueChallanNumber(list, prefix, targetDate, p2.seq + 1);
-    }
+    const activeList = list.filter((c) => isValidChallanEntry(c) && !c.is_deleted && c.status !== 'void');
     return NextResponse.json({
       success: true,
-      next_challan_number: nextNum,
-      next_pi_number: computeNextUniquePINumber(list, targetDate),
+      next_challan_number: computeNextUniqueChallanNumber(activeList, prefix, targetDate),
+      next_pi_number: computeNextUniquePINumber(activeList, targetDate),
     });
   }
 
@@ -966,15 +952,12 @@ export async function POST(req: NextRequest) {
     let assignedPINumber = validChallan.pi_number ? validChallan.pi_number.trim() : null;
 
     if (idx < 0) {
-      // Include ALL challans (even deleted/void) + permanent sequence ledger so a deleted challan number is NEVER reused
-      const seqState = await getSequenceCounters();
-      const issuedSet = new Set(seqState.issued.map((s) => s.toLowerCase()));
-      const allOthers = challans.filter((c) => c.id !== validChallan.id);
+      // Derive next sequential number strictly from live active challans list so manual renumbering/deletions reflect immediately
+      const activeOthers = challans.filter((c) => c.id !== validChallan.id && !c.is_deleted && c.status !== 'void');
       const isPlaceholderOrConflict =
         !assignedChallanNumber ||
         assignedChallanNumber === 'SH/2026-27/0001' ||
-        issuedSet.has(assignedChallanNumber.toLowerCase()) ||
-        allOthers.some(
+        activeOthers.some(
           (c) =>
             c.challan_number &&
             c.challan_number.trim().toLowerCase() === assignedChallanNumber.toLowerCase()
@@ -982,33 +965,21 @@ export async function POST(req: NextRequest) {
 
       if (isPlaceholderOrConflict) {
         const parts = parseMonthlyChallanParts(assignedChallanNumber, validChallan.challan_date || now);
-        const key = `${parts.prefix || 'SH/'}${parts.monthStr}`.toLowerCase();
-        const minSeq = (seqState.counters[key] || 0) + 1;
         assignedChallanNumber = computeNextUniqueChallanNumber(
-          allOthers,
+          activeOthers,
           parts.prefix || 'SH/',
-          validChallan.challan_date || now,
-          minSeq
+          validChallan.challan_date || now
         );
-        while (issuedSet.has(assignedChallanNumber.toLowerCase())) {
-          const p2 = parseMonthlyChallanParts(assignedChallanNumber, validChallan.challan_date || now);
-          assignedChallanNumber = computeNextUniqueChallanNumber(
-            allOthers,
-            p2.prefix || 'SH/',
-            validChallan.challan_date || now,
-            p2.seq + 1
-          );
-        }
       }
 
       const isPiConflict =
         !assignedPINumber ||
-        allOthers.some(
+        activeOthers.some(
           (c) => c.pi_number && c.pi_number.trim().toLowerCase() === assignedPINumber!.toLowerCase()
         );
 
       if (isPiConflict) {
-        assignedPINumber = computeNextUniquePINumber(allOthers, validChallan.challan_date || now);
+        assignedPINumber = computeNextUniquePINumber(activeOthers, validChallan.challan_date || now);
       }
     }
     const isNewCreation = idx < 0;
@@ -1181,9 +1152,6 @@ export async function POST(req: NextRequest) {
           });
           if (allContenders[0]?.id !== finalRecord.id) {
             const parts = parseMonthlyChallanParts(finalRecord.challan_number, finalRecord.challan_date || now);
-            const seqState = await getSequenceCounters();
-            const key = `${parts.prefix || 'SH/'}${parts.monthStr}`.toLowerCase();
-            const minSeq = (seqState.counters[key] || 0) + 1;
             const combinedMap = new Map<string, any>();
             for (const item of [...challans, ...freshRemote]) {
               if (item && item.id) combinedMap.set(item.id, item);
@@ -1192,8 +1160,7 @@ export async function POST(req: NextRequest) {
             finalRecord.challan_number = computeNextUniqueChallanNumber(
               combined,
               parts.prefix || 'SH/',
-              finalRecord.challan_date || now,
-              minSeq
+              finalRecord.challan_date || now
             );
             if (
               finalRecord.pi_number &&
@@ -1249,9 +1216,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Record issued sequence ONLY after persistence succeeds so failed/aborted saves never burn a number
+    // Sync sequence counter snapshot from live challans list whenever created or renumbered
     if (isNewCreation || finalRecord.challan_number !== previousChallanNumber) {
-      await recordIssuedSequence(finalRecord.challan_number, finalRecord.challan_date || now);
+      await syncSequenceCountersFromChallans(challans);
     }
 
     // Auto-sync customer master & customer sites ONLY after hydrating from Supabase so cold Lambdas never overwrite all_customers
@@ -1366,6 +1333,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     if (deletedItem) {
+      await syncSequenceCountersFromChallans(challans);
       recordAuditLog({
         entity_type: 'challan',
         entity_id: id,

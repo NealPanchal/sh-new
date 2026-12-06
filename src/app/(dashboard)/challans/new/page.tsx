@@ -593,7 +593,7 @@ function CreateChallanContent() {
 
     // Fetch authoritative global next sequential number across ALL 10 concurrent users
     import('@/lib/firebase-service')
-      .then(({ fetchNextGlobalChallanNumbers }) => fetchNextGlobalChallanNumbers())
+      .then(({ fetchNextGlobalChallanNumbers }) => fetchNextGlobalChallanNumbers(getTodayISO()))
       .then((globalNums) => {
         if (!active || !globalNums) return;
         if (globalNums.challanNumber) setChallanNumberPreview(globalNums.challanNumber);
