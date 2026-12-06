@@ -96,7 +96,6 @@ export function isChallanApprovedForLedger(c: any): boolean {
     st === 'partially_delivered' ||
     st === 'signed_copy' ||
     st === 'signed_copy_received' ||
-    st === 'final' ||
     dst === 'approved' ||
     dst === 'delivered' ||
     dst === 'partially_delivered' ||
@@ -2095,7 +2094,7 @@ export function computeCustomerLedger(
     const isAdvanceOverride =
       !isDebit &&
       ((mle.payment_type && /advance/i.test(mle.payment_type)) ||
-        (mle.particulars && /(advance\s*payment|by\s+payment\s*-\s*challan)/i.test(mle.particulars)));
+        (mle.particulars && /advance\s*payment/i.test(mle.particulars)));
     if (isDebit) {
       const refKey = (mle.voucher_no || '').trim().toLowerCase();
       const idKey = (mle.challan_id || '').toLowerCase();
@@ -2141,7 +2140,10 @@ export function computeCustomerLedger(
       return_id: mle.id && mle.id.startsWith('vch_gr_') ? mle.id.replace(/^vch_gr_/, '') : undefined,
       replacement_challan_id: (mle as any).replacement_challan_id,
       replacement_challan_number: (mle as any).replacement_challan_number,
-      payment_type: mle.payment_type || (isDebit ? 'Sales GST' : 'Receipt'),
+      payment_type:
+        !isDebit && (mle.payment_type === 'Sales GST' || mle.payment_type === 'Party Challan')
+          ? 'Receipt'
+          : (mle.payment_type || (isDebit ? 'Sales GST' : 'Receipt')),
       site_name: mle.site_name,
       debit: Number(mle.debit) || 0,
       credit: Number(mle.credit) || 0,

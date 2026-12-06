@@ -67,9 +67,15 @@ function formatAmountDisplay(val: number | undefined | null): string {
   return val.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+function formatIstDateInput(d: Date): string {
+  const istOffsetMs = (5 * 60 + 30) * 60 * 1000;
+  const ist = new Date(d.getTime() + d.getTimezoneOffset() * 60000 + istOffsetMs);
+  return `${ist.getFullYear()}-${String(ist.getMonth() + 1).padStart(2, '0')}-${String(ist.getDate()).padStart(2, '0')}`;
+}
+
 function toInputDateFormat(val?: string | Date | null): string {
-  if (!val) return new Date().toISOString().slice(0, 10);
-  if (val instanceof Date) return val.toISOString().slice(0, 10);
+  if (!val) return formatIstDateInput(new Date());
+  if (val instanceof Date) return formatIstDateInput(val);
   const trimmed = String(val).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
   if (trimmed.includes('T')) return trimmed.slice(0, 10);
@@ -94,9 +100,9 @@ function toInputDateFormat(val?: string | Date | null): string {
   }
   const parsed = new Date(trimmed);
   if (!isNaN(parsed.getTime())) {
-    return parsed.toISOString().slice(0, 10);
+    return formatIstDateInput(parsed);
   }
-  return new Date().toISOString().slice(0, 10);
+  return formatIstDateInput(new Date());
 }
 
 function renderPaymentTypeBadge(type?: string, isDebit?: boolean) {
@@ -255,7 +261,6 @@ function isChallanLedgerEligible(c: any): boolean {
     st === 'partially_delivered' ||
     st === 'signed_copy' ||
     st === 'signed_copy_received' ||
-    st === 'final' ||
     dst === 'approved' ||
     dst === 'delivered' ||
     dst === 'partially_delivered' ||
@@ -1259,7 +1264,7 @@ function MasterPartyLedgerContent() {
             const isAdv =
               Boolean(me.is_advance) ||
               (me.payment_type && /advance/i.test(me.payment_type)) ||
-              (me.particulars && /(advance\s*payment|by\s+payment\s*-\s*challan)/i.test(me.particulars));
+              (me.particulars && /advance\s*payment/i.test(me.particulars));
             if (!isAdv) return false;
             if (cidL && me.challan_id && String(me.challan_id).toLowerCase() === cidL) return true;
             if (refL && me.reference && String(me.reference).trim().toLowerCase() === refL) return true;
@@ -1776,7 +1781,7 @@ function MasterPartyLedgerContent() {
   }, [allPartiesData?.parties, allPartiesFilter, allPartiesSearch]);
 
 
-  // Comprehensive Customer Transactions & Challans for Auto-Fill
+  // Comprehensive Customer Transactions & Challans for Auto-Fill (with exact Paid & Due Balance per challan)
   const availableCustomerTransactions = useMemo(() => {
     const list: Array<{
       id: string;
@@ -1784,6 +1789,8 @@ function MasterPartyLedgerContent() {
       voucher_no: string;
       date: string;
       amount: number;
+      paidAmount: number;
+      dueAmount: number;
       particulars: string;
       site_name?: string;
       type: 'Party Challan' | 'Sales GST' | 'Receipt' | 'Payment' | 'UPI' | 'Bank Transfer' | 'Cash' | 'Cheque';
@@ -1800,8 +1807,9 @@ function MasterPartyLedgerContent() {
       const cid = (cId || '').trim().toLowerCase();
       const cname = (cName || '').trim().toLowerCase();
       if (targetId && (cid === targetId || cname === targetId)) return true;
-      if (custName && (cname === custName || cname.includes(custName))) return true;
-      if (custBiz && (cname === custBiz || cname.includes(custBiz))) return true;
+      if (cid && cid.startsWith('cust_') && targetId && cid !== targetId) return false;
+      if (custName && (cname === custName || cid === custName)) return true;
+      if (custBiz && (cname === custBiz || cid === custBiz)) return true;
       if (
         (targetId === 'cust_rk_sales' || targetId.includes('rk') || custName.includes('rk')) &&
         (cname.includes('r k') || cname.includes('rk sales'))
@@ -1811,19 +1819,87 @@ function MasterPartyLedgerContent() {
       return false;
     };
 
+    // Build map of credits already applied per challan (advances, receipts, UPI/Cash payments, goods returns)
+    const creditsByChallanId = new Map<string, number>();
+    const creditsByChallanRef = new Map<string, number>();
+    const hasAdvCreditByChallanId = new Set<string>();
+    const hasAdvCreditByChallanRef = new Set<string>();
+
+    (ledgerData.entries || []).forEach((e) => {
+      const cr = Number(e.credit) || 0;
+      if (cr <= 0) return;
+      const chIdL = (e.challan_id || '').trim().toLowerCase();
+      const refL = (e.reference || '').trim().toLowerCase();
+      const partL = (e.particulars || '').toLowerCase();
+      const isAdv =
+        Boolean((e as any).is_advance) ||
+        (e.payment_type && /advance/i.test(e.payment_type)) ||
+        /advance\s*payment/i.test(partL);
+
+      if (chIdL) {
+        creditsByChallanId.set(chIdL, (creditsByChallanId.get(chIdL) || 0) + cr);
+        if (isAdv) hasAdvCreditByChallanId.add(chIdL);
+      }
+      if (refL) {
+        creditsByChallanRef.set(refL, (creditsByChallanRef.get(refL) || 0) + cr);
+        if (isAdv) hasAdvCreditByChallanRef.add(refL);
+      }
+      // Match Goods Return "[SH/12/272]" against original challan number if challan_id wasn't linked
+      const bracketCh = partL.match(/\[\s*([a-z0-9/_-]+)\s*\]/);
+      if (bracketCh && bracketCh[1] && bracketCh[1] !== refL && !chIdL) {
+        const bRef = bracketCh[1].trim().toLowerCase();
+        creditsByChallanRef.set(bRef, (creditsByChallanRef.get(bRef) || 0) + cr);
+      }
+    });
+
+    const calcChallanDue = (chId: string, vchNo: string, totalAmt: number, challanAdvance?: number | null) => {
+      const idL = (chId || '').trim().toLowerCase();
+      const refL = (vchNo || '').trim().toLowerCase();
+      let paid = (idL ? (creditsByChallanId.get(idL) || 0) : 0);
+      // Avoid double counting if both id and ref map exist; take max of id-linked or ref-linked credits
+      const refPaid = refL ? (creditsByChallanRef.get(refL) || 0) : 0;
+      if (refPaid > paid) paid = refPaid;
+      // Include challan's advance_payment when challan is not yet approved or no advance credit row matched yet
+      const adv = Number(challanAdvance) || 0;
+      const hasAdvAlready = (idL && hasAdvCreditByChallanId.has(idL)) || (refL && hasAdvCreditByChallanRef.has(refL));
+      if (adv > 0 && !hasAdvAlready) {
+        paid += adv;
+      }
+      paid = Math.round(paid * 100) / 100;
+      const due = Math.max(0, Math.round((totalAmt - paid) * 100) / 100);
+      return { paidAmount: paid, dueAmount: due };
+    };
+
+    // Look up advance_payment on live challans by ID/number
+    const contextChallanAdvMap = new Map<string, number>();
+    (contextChallans || []).forEach((c) => {
+      if (c.is_deleted || c.status === 'void' || c.status === 'cancelled') return;
+      const adv = Number(c.advance_payment) || 0;
+      if (adv > 0) {
+        if (c.id) contextChallanAdvMap.set(c.id.toLowerCase(), adv);
+        if (c.challan_number) contextChallanAdvMap.set(c.challan_number.trim().toLowerCase(), adv);
+      }
+    });
+
     // 1. From customerChallans (API fetched)
     customerChallans.forEach((c) => {
       const key = `ch_${c.id}`;
       if (!seen.has(key)) {
         seen.add(key);
         const vch = c.challan_number || 'CH';
+        const amt = Number(c.amount) || 0;
+        const advFallback = contextChallanAdvMap.get((c.id || '').toLowerCase()) ?? contextChallanAdvMap.get(vch.trim().toLowerCase()) ?? 0;
+        const { paidAmount, dueAmount } = calcChallanDue(c.id, vch, amt, advFallback);
         const dStr = c.date ? formatDateDisplay(c.date) : 'No date';
+        const statusTag = dueAmount === 0 && amt > 0 ? 'Paid' : paidAmount > 0 ? `Due: ₹${dueAmount.toLocaleString('en-IN')}` : 'Debit';
         list.push({
           id: c.id,
-          label: `Challan #${vch} — ₹${Number(c.amount).toLocaleString('en-IN')} (${dStr}) [Debit]`,
+          label: `Challan #${vch} — ₹${amt.toLocaleString('en-IN')} (${dStr}) [${statusTag}]`,
           voucher_no: vch,
           date: toInputDateFormat(c.date),
-          amount: Number(c.amount) || 0,
+          amount: amt,
+          paidAmount,
+          dueAmount,
           particulars: `To SALE GST 18% - Challan ${vch}`,
           site_name: c.site_name || '',
           type: 'Party Challan',
@@ -1835,19 +1911,23 @@ function MasterPartyLedgerContent() {
 
     // 2. From contextChallans (useApp / client store)
     (contextChallans || []).forEach((c) => {
-      if (isMatchThisCust(c.customer_id, c.customer_name) && !c.is_deleted && c.status !== 'void') {
+      if (isMatchThisCust(c.customer_id, c.customer_name) && !c.is_deleted && c.status !== 'void' && c.status !== 'cancelled') {
         const key = `ch_${c.id}`;
         if (!seen.has(key)) {
           seen.add(key);
           const vch = c.challan_number || c.reference_number || 'CH';
           const amt = Number(c.total_amount) || 0;
+          const { paidAmount, dueAmount } = calcChallanDue(c.id, vch, amt, c.advance_payment);
           const dStr = c.challan_date ? formatDateDisplay(c.challan_date) : 'No date';
+          const statusTag = dueAmount === 0 && amt > 0 ? 'Paid' : paidAmount > 0 ? `Due: ₹${dueAmount.toLocaleString('en-IN')}` : 'Debit';
           list.push({
             id: c.id,
-            label: `Challan #${vch} — ₹${amt.toLocaleString('en-IN')} (${dStr}) [Debit]`,
+            label: `Challan #${vch} — ₹${amt.toLocaleString('en-IN')} (${dStr}) [${statusTag}]`,
             voucher_no: vch,
             date: toInputDateFormat(c.challan_date),
             amount: amt,
+            paidAmount,
+            dueAmount,
             particulars: c.apply_gst ? `To SALE GST 18% - Challan ${vch}` : `To SALE - Challan ${vch}`,
             site_name: c.site_name || c.delivery_address || '',
             type: 'Party Challan',
@@ -1861,7 +1941,6 @@ function MasterPartyLedgerContent() {
     // 3. From ledgerData.entries (existing sales, receipts, payments, vouchers)
     (ledgerData.entries || []).forEach((e) => {
       const isSales = e.voucher_type === 'sales_gst' || (e.debit > 0 && e.credit === 0);
-      const isReceipt = e.voucher_type === 'receipt' || (e.credit > 0 && e.debit === 0);
       const amt = isSales ? e.debit : e.credit;
       const ref = e.reference || e.particulars || 'VCH';
       const key = `entry_${e.id || ref}_${amt}`;
@@ -1871,12 +1950,17 @@ function MasterPartyLedgerContent() {
         const tag = isSales ? 'Sales / Challan' : 'Payment / Receipt';
         const eff = isSales ? 'Debit' : 'Credit';
         const dStr = e.date ? formatDateDisplay(e.date) : '';
+        const { paidAmount, dueAmount } = isSales
+          ? calcChallanDue(e.challan_id || '', e.reference || '', Number(amt) || 0, 0)
+          : { paidAmount: 0, dueAmount: Number(amt) || 0 };
         list.push({
           id: e.id || key,
           label: `[${tag}] ${ref} — ₹${Number(amt).toLocaleString('en-IN')} (${dStr}) [${eff}]`,
           voucher_no: e.reference || '',
           date: toInputDateFormat(e.date),
           amount: Number(amt) || 0,
+          paidAmount,
+          dueAmount,
           particulars: e.particulars || (isSales ? `To SALE GST 18% - ${ref}` : `By Payment - ${ref}`),
           site_name: e.site_name || '',
           type: isSales ? 'Sales GST' : 'Receipt',
@@ -3041,7 +3125,11 @@ function MasterPartyLedgerContent() {
     const safeDate = toInputDateFormat(entryDate);
     const safeVoucher = (entryVoucherNo || '').trim() || (isDebit ? `VCH-${Date.now().toString().slice(-4)}` : `REC-${Date.now().toString().slice(-4)}`);
     const safeSite = (entrySiteName || '').trim();
-    const safeType = entryType === 'Party Challan' ? 'Sales GST' : entryType;
+    const safeType = !isDebit && (entryType === 'Party Challan' || entryType === 'Sales GST' || (entryType as string) === 'Debit Adjustment')
+      ? (/upi/i.test(formattedParticulars) ? 'UPI' : /cash/i.test(formattedParticulars) ? 'Cash' : /cheque/i.test(formattedParticulars) ? 'Cheque' : /bank|hdfc/i.test(formattedParticulars) ? 'Bank Transfer' : 'Receipt')
+      : entryType === 'Party Challan'
+      ? 'Sales GST'
+      : entryType;
     const custId = selectedCustomer?.id || selectedCustomerId;
 
     // 1. Immediate optimistic UI update
@@ -6157,18 +6245,26 @@ function MasterPartyLedgerContent() {
                     const match = availableCustomerTransactions.find((c) => c.id === cId || c.voucher_no === cId);
                     if (match) {
                       setEntryVoucherNo(match.voucher_no);
-                      setEntryAmount(String(match.amount || ''));
-                      if (entryDebitOrCredit === 'credit') {
-                        // Credit entry made against a challan is dated TODAY
+                      if (match.site_name) setEntrySiteName(match.site_name);
+                      const useCredit = entryDebitOrCredit === 'credit';
+                      if (useCredit) {
+                        const creditAmt = match.isChallan ? match.dueAmount : match.amount;
+                        setEntryAmount(String(creditAmt));
                         setEntryDate(toInputDateFormat(new Date()));
                         setEntryParticulars(`By Payment - Challan ${match.voucher_no}`);
+                        if (entryType === 'Party Challan' || entryType === 'Sales GST' || (entryType as string) === 'Debit Adjustment') {
+                          setEntryType('Cash');
+                        }
                       } else {
+                        setEntryAmount(String(match.amount || ''));
                         if (match.date) setEntryDate(toInputDateFormat(match.date));
                         setEntryParticulars(match.particulars);
+                        setEntryType(match.type);
+                        setEntryDebitOrCredit(match.effect);
+                        if (match.effect === 'credit') {
+                          setEntryDate(toInputDateFormat(new Date()));
+                        }
                       }
-                      if (match.site_name) setEntrySiteName(match.site_name);
-                      setEntryType(match.type);
-                      setEntryDebitOrCredit(match.effect);
                     }
                   }}
                   className="input text-xs w-full font-bold bg-white border-amber-300"
@@ -6180,9 +6276,44 @@ function MasterPartyLedgerContent() {
                     </option>
                   ))}
                 </select>
-                <p className="text-[10px] text-amber-800/80">
-                  Selecting any challan or transaction will auto-fill voucher details, amount, and debit/credit effect.
-                </p>
+                {(() => {
+                  const selectedMatch = selectedChallanForEntry
+                    ? availableCustomerTransactions.find((c) => c.id === selectedChallanForEntry || c.voucher_no === selectedChallanForEntry)
+                    : null;
+                  if (selectedMatch && selectedMatch.isChallan) {
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] bg-white/80 border border-amber-200 rounded-lg px-2 py-1 text-amber-950 font-semibold">
+                        <span>
+                          Challan {selectedMatch.voucher_no}: Total ₹{selectedMatch.amount.toLocaleString('en-IN')}
+                          {selectedMatch.paidAmount > 0 ? ` − Paid/Adv ₹${selectedMatch.paidAmount.toLocaleString('en-IN')}` : ''}
+                          {' '}= <strong className={selectedMatch.dueAmount > 0 ? 'text-rose-700' : 'text-emerald-700'}>Due ₹{selectedMatch.dueAmount.toLocaleString('en-IN')}</strong>
+                        </span>
+                        {selectedMatch.dueAmount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEntryDebitOrCredit('credit');
+                              setEntryAmount(String(selectedMatch.dueAmount));
+                              setEntryDate(toInputDateFormat(new Date()));
+                              setEntryParticulars(`By Payment - Challan ${selectedMatch.voucher_no}`);
+                              if (entryType === 'Party Challan' || entryType === 'Sales GST' || (entryType as string) === 'Debit Adjustment') {
+                                setEntryType('Cash');
+                              }
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                          >
+                            Use Due (₹{selectedMatch.dueAmount.toLocaleString('en-IN')})
+                          </button>
+                        )}
+                      </div>
+                    );
+                  }
+                  return (
+                    <p className="text-[10px] text-amber-800/80">
+                      Selecting a challan in Credit mode auto-fills its remaining Due Balance; in Debit mode it fills the Challan total.
+                    </p>
+                  );
+                })()}
               </div>
 
               {/* Accounting Effect: Debit vs Credit Toggle */}
@@ -6193,7 +6324,17 @@ function MasterPartyLedgerContent() {
                     type="button"
                     onClick={() => {
                       setEntryDebitOrCredit('debit');
-                      setEntryParticulars(cleanTallyParticulars(entryParticulars, true));
+                      const selectedMatch = selectedChallanForEntry
+                        ? availableCustomerTransactions.find((c) => c.id === selectedChallanForEntry || c.voucher_no === selectedChallanForEntry)
+                        : null;
+                      if (selectedMatch && selectedMatch.isChallan) {
+                        setEntryAmount(String(selectedMatch.amount || ''));
+                        if (selectedMatch.date) setEntryDate(toInputDateFormat(selectedMatch.date));
+                        setEntryParticulars(selectedMatch.particulars);
+                        setEntryType(selectedMatch.type);
+                      } else {
+                        setEntryParticulars(cleanTallyParticulars(entryParticulars, true));
+                      }
                     }}
                     className={cn(
                       'py-2 px-3 rounded-lg text-xs font-bold border flex items-center justify-center gap-1.5 transition-all cursor-pointer',
@@ -6212,7 +6353,16 @@ function MasterPartyLedgerContent() {
                       setEntryDebitOrCredit('credit');
                       // Credit / payment entry made today strictly defaults to today's date
                       setEntryDate(toInputDateFormat(new Date()));
-                      if (entryParticulars.includes('To SALE')) {
+                      if (entryType === 'Party Challan' || entryType === 'Sales GST' || (entryType as string) === 'Debit Adjustment') {
+                        setEntryType('Cash');
+                      }
+                      const selectedMatch = selectedChallanForEntry
+                        ? availableCustomerTransactions.find((c) => c.id === selectedChallanForEntry || c.voucher_no === selectedChallanForEntry)
+                        : null;
+                      if (selectedMatch && selectedMatch.isChallan) {
+                        setEntryAmount(String(selectedMatch.dueAmount));
+                        setEntryParticulars(`By Payment - Challan ${selectedMatch.voucher_no}`);
+                      } else if (entryParticulars.includes('To SALE')) {
                         setEntryParticulars(
                           entryParticulars
                             .replace('To SALE GST 18%', 'By Payment')
@@ -6256,22 +6406,34 @@ function MasterPartyLedgerContent() {
                       setEntryType(val as any);
                       const isCr = ['UPI', 'Cash', 'Cheque', 'Bank Transfer', 'Receipt', 'Credit Adjustment', 'Goods Return', 'Advance Payment'].includes(val);
                       setEntryDebitOrCredit(isCr ? 'credit' : 'debit');
+                      const selectedMatch = selectedChallanForEntry
+                        ? availableCustomerTransactions.find((c) => c.id === selectedChallanForEntry || c.voucher_no === selectedChallanForEntry)
+                        : null;
+                      if (selectedMatch && selectedMatch.isChallan) {
+                        if (isCr) {
+                          setEntryAmount(String(selectedMatch.dueAmount));
+                          setEntryDate(toInputDateFormat(new Date()));
+                        } else {
+                          setEntryAmount(String(selectedMatch.amount || ''));
+                        }
+                      }
+                      const chSuffix = selectedMatch?.voucher_no ? ` - Challan ${selectedMatch.voucher_no}` : '';
                       if (val === 'Party Challan' || val === 'Sales GST') {
-                        setEntryParticulars('To SALE GST 18%');
+                        setEntryParticulars(selectedMatch?.isChallan ? selectedMatch.particulars : 'To SALE GST 18%');
                       } else if (val === 'UPI') {
-                        setEntryParticulars('By UPI');
+                        setEntryParticulars(`By UPI${chSuffix}`);
                       } else if (val === 'Cash') {
-                        setEntryParticulars('By Cash');
+                        setEntryParticulars(`By Cash${chSuffix}`);
                       } else if (val === 'Cheque') {
-                        setEntryParticulars('By Cheque');
+                        setEntryParticulars(`By Cheque${chSuffix}`);
                       } else if (val === 'Bank Transfer') {
-                        setEntryParticulars('By HDFC BANK-50200003880041');
+                        setEntryParticulars(`By HDFC BANK-50200003880041${chSuffix}`);
                       } else if (val === 'Receipt') {
-                        setEntryParticulars('By Receipt');
+                        setEntryParticulars(`By Receipt${chSuffix}`);
                       } else if (val === 'Goods Return') {
-                        setEntryParticulars('By Goods Return');
+                        setEntryParticulars(`By Goods Return${chSuffix}`);
                       } else if (val === 'Advance Payment') {
-                        setEntryParticulars('By Advance Payment');
+                        setEntryParticulars(`By Advance Payment${chSuffix}`);
                       } else {
                         setEntryParticulars(cleanTallyParticulars(entryParticulars, !isCr));
                       }
