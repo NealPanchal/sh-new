@@ -621,9 +621,20 @@ export async function GET(req: NextRequest) {
   if (searchParams.get('next_number') === 'true') {
     const targetDate = searchParams.get('date') || undefined;
     const prefix = searchParams.get('prefix') || 'SH/';
+    const seqState = await getSequenceCounters();
+    const parts = parseMonthlyChallanParts('', targetDate);
+    const cleanPfx = prefix.endsWith('/') ? prefix : `${prefix}/`;
+    const seqKey = `${cleanPfx}${parts.monthStr}`.toLowerCase();
+    const minSeq = (seqState.counters[seqKey] || 0) + 1;
+    const issuedSet = new Set(seqState.issued.map((s) => s.toLowerCase()));
+    let nextNum = computeNextUniqueChallanNumber(list, prefix, targetDate, minSeq);
+    while (issuedSet.has(nextNum.toLowerCase())) {
+      const p2 = parseMonthlyChallanParts(nextNum, targetDate);
+      nextNum = computeNextUniqueChallanNumber(list, prefix, targetDate, p2.seq + 1);
+    }
     return NextResponse.json({
       success: true,
-      next_challan_number: computeNextUniqueChallanNumber(list, prefix, targetDate),
+      next_challan_number: nextNum,
       next_pi_number: computeNextUniquePINumber(list, targetDate),
     });
   }
@@ -999,9 +1010,9 @@ export async function POST(req: NextRequest) {
       if (isPiConflict) {
         assignedPINumber = computeNextUniquePINumber(allOthers, validChallan.challan_date || now);
       }
-
-      await recordIssuedSequence(assignedChallanNumber, validChallan.challan_date || now);
     }
+    const isNewCreation = idx < 0;
+    const previousChallanNumber = idx >= 0 ? challans[idx]?.challan_number : null;
     const cleanItems = (validChallan.items || []).map((it, i) => {
       const codeVal = it.code || it.item_code || it.product_id || null;
       return {
@@ -1184,7 +1195,6 @@ export async function POST(req: NextRequest) {
               finalRecord.challan_date || now,
               minSeq
             );
-            await recordIssuedSequence(finalRecord.challan_number, finalRecord.challan_date || now);
             if (
               finalRecord.pi_number &&
               freshRemote.some(
@@ -1237,6 +1247,11 @@ export async function POST(req: NextRequest) {
         { success: false, error: 'Failed to persist challan to cloud database. Please retry.' },
         { status: 503 }
       );
+    }
+
+    // Record issued sequence ONLY after persistence succeeds so failed/aborted saves never burn a number
+    if (isNewCreation || finalRecord.challan_number !== previousChallanNumber) {
+      await recordIssuedSequence(finalRecord.challan_number, finalRecord.challan_date || now);
     }
 
     // Auto-sync customer master & customer sites ONLY after hydrating from Supabase so cold Lambdas never overwrite all_customers

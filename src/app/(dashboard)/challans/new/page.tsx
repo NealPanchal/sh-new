@@ -1005,6 +1005,7 @@ function CreateChallanContent() {
   };
 
   const handleSave = async (status: 'final' | 'draft', action?: 'print' | 'whatsapp') => {
+    if (saving) return;
     if (!validate()) {
       showToast('Please enter customer name and item quantity', 'error');
       return;
