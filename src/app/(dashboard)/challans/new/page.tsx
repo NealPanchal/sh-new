@@ -27,7 +27,18 @@ import {
   FileSpreadsheet,
   RotateCcw,
 } from 'lucide-react';
-import { getTodayISO, cn, formatCurrency, formatDate, deduplicateMaterialRates, deduplicateCustomerSites, normalizeSiteKey } from '@/lib/utils';
+import {
+  getTodayISO,
+  cn,
+  formatCurrency,
+  formatDate,
+  deduplicateMaterialRates,
+  deduplicateCustomerSites,
+  normalizeSiteKey,
+  DIMENSION_UNIT_OPTIONS,
+  getEditableChallanItemCode,
+  computeDimensionBasedLineTotals,
+} from '@/lib/utils';
 import { UNIT_OPTIONS } from '@/lib/validations';
 import { ChallanItemFormData, UnitType, Customer, Product, CustomerSite, CustomerCreditStatus, Challan, Quotation, CustomerMaterialRate } from '@/types';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -848,9 +859,12 @@ function CreateChallanContent() {
     const customerSavedRate = findCustomerMaterialRate(product.name, product.id, product.brand);
     const effectiveRate = customerSavedRate != null ? customerSavedRate : (product.default_rate || 0);
 
+    const prodCode = product.sku || '';
     newItems[rowIndex] = {
       ...newItems[rowIndex],
       product_id: product.id,
+      code: prodCode,
+      item_code: prodCode,
       item_description: product.name,
       brand: product.brand || '',
       colour_finish: product.colour_design || '',
@@ -880,65 +894,75 @@ function CreateChallanContent() {
   };
 
   const updateItem = (index: number, field: keyof ChallanItemFormData, value: string) => {
-    const newItems = [...items];
-    const it = {
-      ...newItems[index],
-      [field]: value,
-    };
+    setItems((prev) => {
+      const newItems = [...prev];
+      const current = newItems[index];
+      if (!current) return prev;
 
-    if (field === 'item_description') {
-      const matchedEntry = findCustomerMaterialRateEntry(value);
-      if (matchedEntry) {
-        if ((!it.rate || it.rate === '0') && Number(matchedEntry.rate) > 0) {
-          it.rate = String(matchedEntry.rate);
-          showToast(`⚡ Price Memory: Auto-applied saved party rate ₹${matchedEntry.rate}`, 'info');
-        }
-        if (!it.brand && matchedEntry.company_name) {
-          it.brand = matchedEntry.company_name;
-        }
-        if ((!it.code || !it.product_id) && matchedEntry.code) {
-          it.code = matchedEntry.code;
-          it.item_code = matchedEntry.code;
-          it.product_id = matchedEntry.code;
-        }
-      } else if (!it.rate || it.rate === '0') {
-        const memoryRate = findCustomerMaterialRate(value);
-        if (memoryRate != null) {
-          it.rate = String(memoryRate);
-          showToast(`⚡ Price Memory: Auto-applied saved party rate ₹${memoryRate}`, 'info');
+      const it: ChallanItemFormData = {
+        ...current,
+        [field]: value,
+      };
+
+      if (field === 'code' || field === 'item_code' || field === 'product_id') {
+        it.code = value;
+        it.item_code = value;
+        it.product_id = value;
+      }
+
+      if (field === 'unit' && !it.length && !it.width) {
+        if (value === 'running meter') {
+          it.dimension_unit = 'm';
+        } else if (value === 'running ft' || value === 'sq.ft') {
+          it.dimension_unit = 'ft';
         }
       }
-    }
 
-    const qty = Number(it.quantity) || 0;
-    const rate = it.rate ? Number(it.rate) : 0;
-    const len = Number(it.length) || 0;
-    const wid = Number(it.width) || 0;
-    const dimUnit = it.dimension_unit || 'ft';
+      if (field === 'item_description') {
+        const matchedEntry = findCustomerMaterialRateEntry(value);
+        if (matchedEntry) {
+          if ((!it.rate || it.rate === '0') && Number(matchedEntry.rate) > 0) {
+            it.rate = String(matchedEntry.rate);
+            showToast(`⚡ Price Memory: Auto-applied saved party rate ₹${matchedEntry.rate}`, 'info');
+          }
+          if (!it.brand && matchedEntry.company_name) {
+            it.brand = matchedEntry.company_name;
+          }
+          if (!it.code && !it.item_code && !it.product_id && matchedEntry.code) {
+            it.code = matchedEntry.code;
+            it.item_code = matchedEntry.code;
+            it.product_id = matchedEntry.code;
+          }
+        } else if (!it.rate || it.rate === '0') {
+          const memoryRate = findCustomerMaterialRate(value);
+          if (memoryRate != null) {
+            it.rate = String(memoryRate);
+            showToast(`⚡ Price Memory: Auto-applied saved party rate ₹${memoryRate}`, 'info');
+          }
+        }
+      }
 
-    let baseAmount = 0;
-    // Dimension calculation for sq.ft & running ft
-    if (it.unit === 'sq.ft' && len > 0 && wid > 0) {
-      // Area in sq.ft: if in inches (L*W)/144, if in feet L*W
-      const sqftPerPc = dimUnit === 'in' ? (len * wid) / 144 : len * wid;
-      const totalSqft = Math.round(qty * sqftPerPc * 100) / 100;
-      it.calculated_sqft = String(totalSqft);
-      baseAmount = rate > 0 ? Math.round(totalSqft * rate) : 0;
-    } else if ((it.unit === 'running ft' || (it.unit as string) === 'running meter') && len > 0) {
-      const totalRft = Math.round(qty * len * 100) / 100;
-      it.calculated_sqft = String(totalRft);
-      baseAmount = rate > 0 ? Math.round(totalRft * rate) : 0;
-    } else {
-      it.calculated_sqft = '';
-      baseAmount = rate > 0 && qty > 0 ? Math.round(qty * rate * 100) / 100 : 0;
-    }
+      const qty = Number(it.quantity) || 0;
+      const rate = it.rate ? Number(it.rate) : 0;
+      const len = Number(it.length) || 0;
+      const wid = Number(it.width) || 0;
+      const { calculatedMeasure, baseAmount } = computeDimensionBasedLineTotals({
+        unit: it.unit,
+        quantity: qty,
+        rate,
+        length: len,
+        width: wid,
+        dimensionUnit: it.dimension_unit,
+      });
 
-    it.discount_value = '';
-    it.discount_amount = '';
-    it.amount = baseAmount > 0 ? String(baseAmount) : '';
+      it.calculated_sqft = calculatedMeasure;
+      it.discount_value = '';
+      it.discount_amount = '';
+      it.amount = baseAmount > 0 ? String(baseAmount) : '';
 
-    newItems[index] = it;
-    setItems(newItems);
+      newItems[index] = it;
+      return newItems;
+    });
   };
 
   // Calculations
@@ -2055,12 +2079,8 @@ function CreateChallanContent() {
                   </label>
                   <input
                     type="text"
-                    value={item.code || item.item_code || item.product_id || ''}
-                    onChange={(e) => {
-                      updateItem(idx, 'code' as any, e.target.value);
-                      updateItem(idx, 'item_code' as any, e.target.value);
-                      updateItem(idx, 'product_id', e.target.value);
-                    }}
+                    value={getEditableChallanItemCode(item)}
+                    onChange={(e) => updateItem(idx, 'code', e.target.value)}
                     placeholder="e.g. 9571 szm, PLM 1001"
                     className="input text-xs py-1.5 font-mono font-bold text-blue-700 bg-white w-full"
                   />
@@ -2107,8 +2127,11 @@ function CreateChallanContent() {
                       onChange={(e) => updateItem(idx, 'dimension_unit', e.target.value)}
                       className="input text-xs py-1 px-1.5 bg-white text-[11px]"
                     >
-                      <option value="ft">Feet (ft)</option>
-                      <option value="in">Inches (in)</option>
+                      {DIMENSION_UNIT_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
                     </select>
 
                     {item.calculated_sqft && Number(item.calculated_sqft) > 0 && (

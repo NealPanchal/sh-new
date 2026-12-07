@@ -874,4 +874,78 @@ export function sortChallansByNumber<
   });
 }
 
+export const DIMENSION_UNIT_OPTIONS = [
+  { value: 'ft', label: 'Feet (ft)' },
+  { value: 'in', label: 'Inches (in)' },
+  { value: 'm', label: 'Meters (m)' },
+] as const;
+
+/**
+ * Resolves the editable Item Code / Shade string for challan line items.
+ * Preserves explicit empty strings so clearing the input does not snap back to stale fields.
+ */
+export function getEditableChallanItemCode(item: {
+  code?: string | null;
+  item_code?: string | null;
+  product_id?: string | null;
+}): string {
+  if (item.code != null) return item.code;
+  if (item.item_code != null) return item.item_code;
+  const pid = item.product_id || '';
+  if (pid && !/^(prod_|p_|it_)/i.test(pid)) return pid;
+  return '';
+}
+
+const METERS_TO_FEET = 1 / 0.3048;
+const FEET_TO_METERS = 0.3048;
+const INCHES_TO_METERS = 0.0254;
+
+/**
+ * Computes total converted area/length and line amount across Feet (ft), Inches (in), and Meters (m).
+ */
+export function computeDimensionBasedLineTotals(params: {
+  unit: string;
+  quantity: number;
+  rate: number;
+  length: number;
+  width: number;
+  dimensionUnit?: string | null;
+}): { calculatedMeasure: string; baseAmount: number } {
+  const { unit, quantity, rate, length, width } = params;
+  const dimUnit = (params.dimensionUnit || 'ft').toLowerCase();
+
+  if (unit === 'sq.ft' && length > 0 && width > 0) {
+    let lengthFt = length;
+    let widthFt = width;
+    if (dimUnit === 'in') {
+      lengthFt = length / 12;
+      widthFt = width / 12;
+    } else if (dimUnit === 'm') {
+      lengthFt = length * METERS_TO_FEET;
+      widthFt = width * METERS_TO_FEET;
+    }
+    const totalSqft = Math.round(quantity * lengthFt * widthFt * 100) / 100;
+    const baseAmount = rate > 0 ? Math.round(totalSqft * rate) : 0;
+    return { calculatedMeasure: String(totalSqft), baseAmount };
+  }
+
+  if ((unit === 'running ft' || unit === 'running meter') && length > 0) {
+    let perPcMeasure = length;
+    if (unit === 'running ft') {
+      if (dimUnit === 'in') perPcMeasure = length / 12;
+      else if (dimUnit === 'm') perPcMeasure = length * METERS_TO_FEET;
+    } else {
+      if (dimUnit === 'ft') perPcMeasure = length * FEET_TO_METERS;
+      else if (dimUnit === 'in') perPcMeasure = length * INCHES_TO_METERS;
+    }
+    const totalLength = Math.round(quantity * perPcMeasure * 100) / 100;
+    const baseAmount = rate > 0 ? Math.round(totalLength * rate) : 0;
+    return { calculatedMeasure: String(totalLength), baseAmount };
+  }
+
+  const baseAmount = rate > 0 && quantity > 0 ? Math.round(quantity * rate * 100) / 100 : 0;
+  return { calculatedMeasure: '', baseAmount };
+}
+
+
 

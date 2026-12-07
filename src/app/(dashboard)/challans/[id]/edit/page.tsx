@@ -22,7 +22,12 @@ import {
   MapPin,
   CheckCircle2,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import {
+  cn,
+  DIMENSION_UNIT_OPTIONS,
+  getEditableChallanItemCode,
+  computeDimensionBasedLineTotals,
+} from '@/lib/utils';
 import { getCurrentUser, isEmployee, isAdmin } from '@/lib/auth';
 import { UNIT_OPTIONS } from '@/lib/validations';
 import { ChallanItemFormData, UnitType, Customer, Product, CustomerSite } from '@/types';
@@ -392,9 +397,12 @@ export default function EditChallanPage() {
   const selectProduct = (index: number, p: Product) => {
     const newItems = [...items];
     const rateVal = p.default_rate ?? p.rate;
+    const prodCode = p.sku || '';
     newItems[index] = {
       ...newItems[index],
       product_id: p.id,
+      code: prodCode,
+      item_code: prodCode,
       item_description: p.name,
       brand: p.brand || '',
       colour_finish: p.colour_design || p.colour_finish || '',
@@ -420,47 +428,49 @@ export default function EditChallanPage() {
   };
 
   const updateItem = (index: number, field: keyof ChallanItemFormData, value: string) => {
-    const newItems = [...items];
-    const it = {
-      ...newItems[index],
-      [field]: value,
-    };
+    setItems((prev) => {
+      const newItems = [...prev];
+      const current = newItems[index];
+      if (!current) return prev;
 
-    const qty = Number(it.quantity) || 0;
-    const rate = it.rate ? Number(it.rate) : 0;
-    const len = Number(it.length) || 0;
-    const wid = Number(it.width) || 0;
-    const dimUnit = it.dimension_unit || 'ft';
+      const it: ChallanItemFormData = {
+        ...current,
+        [field]: value,
+      };
 
-    // Dimension calculation for sq.ft & running ft
-    if (it.unit === 'sq.ft' && len > 0 && wid > 0) {
-      const sqftPerPc = dimUnit === 'in' ? (len * wid) / 144 : len * wid;
-      const totalSqft = Math.round(qty * sqftPerPc * 100) / 100;
-      it.calculated_sqft = String(totalSqft);
-      if (rate > 0) {
-        it.amount = String(Math.round(totalSqft * rate));
-      } else {
-        it.amount = '';
+      if (field === 'code' || field === 'item_code' || field === 'product_id') {
+        it.code = value;
+        it.item_code = value;
+        it.product_id = value;
       }
-    } else if ((it.unit === 'running ft' || (it.unit as string) === 'running meter') && len > 0) {
-      const totalRft = Math.round(qty * len * 100) / 100;
-      it.calculated_sqft = String(totalRft);
-      if (rate > 0) {
-        it.amount = String(Math.round(totalRft * rate));
-      } else {
-        it.amount = '';
-      }
-    } else {
-      it.calculated_sqft = '';
-      if (rate > 0 && qty > 0) {
-        it.amount = String(Math.round(qty * rate * 100) / 100);
-      } else {
-        it.amount = '';
-      }
-    }
 
-    newItems[index] = it;
-    setItems(newItems);
+      if (field === 'unit' && !it.length && !it.width) {
+        if (value === 'running meter') {
+          it.dimension_unit = 'm';
+        } else if (value === 'running ft' || value === 'sq.ft') {
+          it.dimension_unit = 'ft';
+        }
+      }
+
+      const qty = Number(it.quantity) || 0;
+      const rate = it.rate ? Number(it.rate) : 0;
+      const len = Number(it.length) || 0;
+      const wid = Number(it.width) || 0;
+      const { calculatedMeasure, baseAmount } = computeDimensionBasedLineTotals({
+        unit: it.unit,
+        quantity: qty,
+        rate,
+        length: len,
+        width: wid,
+        dimensionUnit: it.dimension_unit,
+      });
+
+      it.calculated_sqft = calculatedMeasure;
+      it.amount = baseAmount > 0 ? String(baseAmount) : '';
+
+      newItems[index] = it;
+      return newItems;
+    });
   };
 
   const totalQuantity = useMemo(() => {
@@ -1223,12 +1233,8 @@ export default function EditChallanPage() {
                   </label>
                   <input
                     type="text"
-                    value={item.code || item.item_code || item.product_id || ''}
-                    onChange={(e) => {
-                      updateItem(idx, 'code' as any, e.target.value);
-                      updateItem(idx, 'item_code' as any, e.target.value);
-                      updateItem(idx, 'product_id', e.target.value);
-                    }}
+                    value={getEditableChallanItemCode(item)}
+                    onChange={(e) => updateItem(idx, 'code', e.target.value)}
                     placeholder="e.g. 9571 szm, PLM 1001"
                     className="input text-xs py-1.5 font-mono font-bold text-blue-700 bg-white w-full"
                   />
@@ -1275,8 +1281,11 @@ export default function EditChallanPage() {
                       onChange={(e) => updateItem(idx, 'dimension_unit', e.target.value)}
                       className="input text-xs py-1 px-1.5 bg-white text-[11px]"
                     >
-                      <option value="ft">Feet (ft)</option>
-                      <option value="in">Inches (in)</option>
+                      {DIMENSION_UNIT_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
                     </select>
 
                     {item.calculated_sqft && Number(item.calculated_sqft) > 0 && (
