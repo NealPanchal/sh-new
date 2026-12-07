@@ -6,7 +6,7 @@
 
 import ExcelJS from 'exceljs';
 import { Challan, BusinessProfile } from '@/types';
-import { formatDateIndian, sortChallansByNumber } from '@/lib/utils';
+import { formatDateIndian, sortChallansByNumber, formatChallanQtyUnit } from '@/lib/utils';
 
 export interface ExportSalesExcelOptions {
   challans: Challan[];
@@ -410,7 +410,7 @@ export function buildMonthSalesWorkbook({
   sortedChallans.forEach((c, idx) => {
     const itemsList = c.items || [];
     const itemsText = itemsList
-      .map((it) => `${it.item_description} (${it.quantity} ${it.unit || 'sheets'})`)
+      .map((it) => `${it.item_description} (${it.quantity} ${formatChallanQtyUnit(it.unit)})`)
       .join(', ');
     const fin = computeChallanFinancials(c);
     const statusUpper = (c.status || 'draft').toUpperCase();
@@ -651,7 +651,7 @@ export function buildMonthSalesWorkbook({
         rawCode,
         it.size || '',
         q,
-        it.unit || 'sheets',
+        formatChallanQtyUnit(it.unit),
         rate > 0 ? rate : 0,
         disc,
         amt,

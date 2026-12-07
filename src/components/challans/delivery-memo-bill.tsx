@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Challan, BusinessProfile } from '@/types';
-import { formatPhone, cleanChallanItemDescription, resolveSiteInchargeDetails } from '@/lib/utils';
+import { formatPhone, cleanChallanItemDescription, resolveSiteInchargeDetails, formatChallanQtyUnit } from '@/lib/utils';
 import { useApp } from '@/lib/context';
 import { MapPin, Phone, Mail } from 'lucide-react';
 import { PaidRubberStamp } from '@/components/accounting/paid-rubber-stamp';
@@ -315,7 +315,7 @@ export function DeliveryMemoBill({
                     )}
                   </div>
                   <div className="col-span-2 px-1 py-1 text-center border-r border-surface-300 font-semibold text-surface-800">
-                    {item.quantity} {item.unit === 'running ft' ? 'ft.' : item.unit}
+                    {item.quantity} {item.unit === 'running ft' ? 'ft.' : formatChallanQtyUnit(item.unit)}
                   </div>
                   <div className="col-span-2 px-1 py-1 text-center border-r border-surface-300 font-mono text-surface-700">
                     {lineRate ? `${lineRate}/-` : '—'}

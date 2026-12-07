@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Challan, BusinessProfile, Customer } from '@/types';
-import { formatPhone, cleanChallanItemDescription, extractItemOfficeDetails, resolveSiteInchargeDetails, cn } from '@/lib/utils';
+import { formatPhone, cleanChallanItemDescription, extractItemOfficeDetails, resolveSiteInchargeDetails, formatChallanDisplayUnit, cn } from '@/lib/utils';
 import { SHOWHOUSE_EMBLEM_BASE64 } from '@/lib/logo-data';
 import { SHOWHOUSE_PAYMENT_QR_BASE64 } from '@/lib/payment-qr';
 import { PaidRubberStamp } from '@/components/accounting/paid-rubber-stamp';
@@ -205,8 +205,7 @@ export function OfficialChallanDocument({
               desc += ` [ Disc: -${discText} ]`;
             }
 
-            const unitStr =
-              item.unit === 'running ft' ? 'RFT' : (item.unit || 'Sheets').toUpperCase();
+            const unitStr = formatChallanDisplayUnit(item.unit);
             const rate = Number(item.rate) || 0;
             const amt = Number(item.amount) || (rate > 0 ? rate * Number(item.quantity) : 0);
 

@@ -995,6 +995,25 @@ export function resolveSmartBackPath(
   return fallbackPath;
 }
 
+/**
+ * Formats item quantity unit for display across challans, PDFs, ledgers, and exports.
+ * `sq.ft` is strictly a pricing measurement unit, so QTY always renders as `sheets`.
+ */
+export function formatChallanQtyUnit(unit?: string | null): string {
+  const raw = String(unit || '').trim();
+  if (!raw || raw.toLowerCase() === 'sq.ft') return 'sheets';
+  return raw;
+}
+
+/**
+ * Uppercase display badge for QTY column (`running ft` -> `RFT`, `sq.ft` -> `SHEETS`).
+ */
+export function formatChallanDisplayUnit(unit?: string | null): string {
+  const normalized = formatChallanQtyUnit(unit);
+  return normalized.toLowerCase() === 'running ft' ? 'RFT' : normalized.toUpperCase();
+}
+
+
 
 
 

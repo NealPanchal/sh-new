@@ -6,7 +6,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Challan, ChallanItem, BusinessProfile, Customer } from '@/types';
-import { formatDateIndian, formatPhone, cleanChallanItemDescription, extractItemOfficeDetails, resolveSiteInchargeDetails } from '@/lib/utils';
+import { formatDateIndian, formatPhone, cleanChallanItemDescription, extractItemOfficeDetails, resolveSiteInchargeDetails, formatChallanDisplayUnit } from '@/lib/utils';
 import { SHOWHOUSE_EMBLEM_BASE64 } from '@/lib/logo-data';
 import { SHOWHOUSE_PAYMENT_QR_BASE64 } from '@/lib/payment-qr';
 
@@ -466,7 +466,7 @@ export function generateChallanPDF({
       const brandStr = details.brand;
       const codeStr = details.code;
 
-      const unitStr = item.unit === 'running ft' ? 'RFT' : (item.unit || 'Sheets').toUpperCase();
+      const unitStr = formatChallanDisplayUnit(item.unit);
       const qtyStr = `${item.quantity} ${unitStr}`;
 
       if (hideRate) {
@@ -502,7 +502,7 @@ export function generateChallanPDF({
     }
     if (item.size) desc += ` ( ${item.size} )`;
 
-    const unitStr = item.unit === 'running ft' ? 'RFT' : (item.unit || 'Sheets').toUpperCase();
+    const unitStr = formatChallanDisplayUnit(item.unit);
     const qtyStr = `${item.quantity} ${unitStr}`;
 
     if (hideRate) {

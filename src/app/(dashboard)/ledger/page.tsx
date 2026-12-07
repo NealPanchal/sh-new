@@ -43,7 +43,7 @@ import {
 import { Customer, CustomerSite, CustomerLedgerEntry, PaymentMode } from '@/types';
 import { useApp } from '@/lib/context';
 import { getClientAuthToken, getCurrentUser, isAdmin, canManageAccounting } from '@/lib/auth';
-import { formatCurrency, formatDate, cn, cleanTallyParticulars } from '@/lib/utils';
+import { formatCurrency, formatDate, cn, cleanTallyParticulars, formatChallanQtyUnit } from '@/lib/utils';
 import { exportLedgerToPDF } from '@/lib/pdf-ledger';
 import { PaidRubberStamp } from '@/components/accounting/paid-rubber-stamp';
 
@@ -1209,7 +1209,7 @@ function MasterPartyLedgerContent() {
             const itemNames = itemsList
               .map((it: any) => {
                 const name = (it.item_description || it.name || it.brand || '').trim();
-                const qty = it.quantity ? ` (${it.quantity} ${it.unit || ''})`.trim() : '';
+                const qty = it.quantity ? ` (${it.quantity} ${formatChallanQtyUnit(it.unit)})`.trim() : '';
                 return `${name}${qty}`.trim();
               })
               .filter(Boolean);

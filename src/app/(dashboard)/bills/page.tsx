@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useApp } from '@/lib/context';
 import { Challan, ChallanItem } from '@/types';
-import { formatDateIndian, formatPhone, cn } from '@/lib/utils';
+import { formatDateIndian, formatPhone, formatChallanQtyUnit, cn } from '@/lib/utils';
 import { openWhatsApp, shareChallanViaWhatsApp, resolveCustomerPhone } from '@/lib/whatsapp';
 import {
   Receipt,
@@ -822,7 +822,7 @@ export default function DeliveryBillsPage() {
                           )}
                         </td>
                         <td className="text-right font-bold text-xs text-surface-900 whitespace-nowrap">
-                          {c.total_quantity} {c.items?.[0]?.unit || 'sheets'}
+                          {c.total_quantity} {formatChallanQtyUnit(c.items?.[0]?.unit)}
                         </td>
                         <td className="text-right font-mono font-bold text-xs text-surface-900 whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1.5">

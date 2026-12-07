@@ -6,7 +6,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Quotation, BusinessProfile } from '@/types';
-import { formatDateIndian, formatPhone, cleanChallanItemDescription, resolveSiteInchargeDetails } from '@/lib/utils';
+import { formatDateIndian, formatPhone, cleanChallanItemDescription, resolveSiteInchargeDetails, formatChallanDisplayUnit } from '@/lib/utils';
 import { SHOWHOUSE_EMBLEM_BASE64 } from '@/lib/logo-data';
 import { SHOWHOUSE_PAYMENT_QR_BASE64 } from '@/lib/payment-qr';
 
@@ -217,7 +217,7 @@ export function exportQuotationToPDF(
     }
     if (it.size) desc += ` ( ${it.size} )`;
 
-    const unitStr = it.unit === 'running ft' ? 'RFT' : (it.unit || 'Sheets').toUpperCase();
+    const unitStr = formatChallanDisplayUnit(it.unit);
     const qtyStr = `${it.quantity} ${unitStr}`;
 
     const rateNum = Number(it.rate || 0);

@@ -12,7 +12,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { cleanTallyParticulars } from './utils';
+import { cleanTallyParticulars, formatChallanQtyUnit } from './utils';
 import { safeReadDataFile, safeWriteDataFile, safeWriteDataFileAsync, isDataFileHydrated } from './server-storage';
 import { deleteDocFromFirestoreRest, saveChallanToFirestoreRest } from './server-firestore';
 import { deleteDocFromSupabase } from './server-supabase';
@@ -2266,7 +2266,7 @@ export function computeCustomerLedger(
         const itemNames = c.items
           .map((it) => {
             const desc = (it.item_description || it.brand || '').trim();
-            const qty = it.quantity ? ` (${it.quantity} ${it.unit || ''})`.trim() : '';
+            const qty = it.quantity ? ` (${it.quantity} ${formatChallanQtyUnit(it.unit)})`.trim() : '';
             return `${desc}${qty}`.trim();
           })
           .filter(Boolean);
