@@ -1,8 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { cleanTallyParticulars } from '@/lib/utils';
-import { syncFromFirestoreIfCold, safeWriteDataFileAsync } from '@/lib/server-storage';
-import { deleteDocFromFirestoreRest, saveChallanToFirestoreRest } from '@/lib/server-firestore';
+import { syncFromFirestoreIfCold, safeWriteDataFileAsync, safeWriteDataFile } from '@/lib/server-storage';
+import {
+  deleteDocFromFirestoreRest,
+  saveChallanToFirestoreRest,
+  fetchAllChallansFromFirestore,
+} from '@/lib/server-firestore';
+import { fetchDocFromSupabase } from '@/lib/server-supabase';
 import {
   computeCustomerLedger,
   computeAllPartiesLedgerSummary,
@@ -19,6 +24,30 @@ import {
 } from '@/lib/server-accounting';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+/**
+ * Hydrate challans.json for Ledger using BOTH all_challans bundle AND individual challans/* rows,
+ * taking the newest updated_at per challan ID so Signed Copy Received / Delivered reflects immediately.
+ */
+async function syncAuthoritativeChallansForLedger(): Promise<boolean> {
+  try {
+    const [remote, delDoc] = await Promise.all([
+      fetchAllChallansFromFirestore(true),
+      fetchDocFromSupabase('challans', 'deleted_ids').catch(() => null),
+    ]);
+    const deletedIds = new Set<string>(Array.isArray(delDoc?.ids) ? delDoc.ids.map(String) : []);
+    if (Array.isArray(remote) && remote.length > 0) {
+      const filtered = remote.filter((c) => c && c.id && !(deletedIds.has(c.id) && !c.is_deleted));
+      safeWriteDataFile('challans.json', filtered);
+      return true;
+    }
+  } catch (err) {
+    console.warn('[Ledger API] Authoritative challan sync fallback:', err);
+  }
+  const fallback = await syncFromFirestoreIfCold('challans.json', [], true);
+  return Array.isArray(fallback) && fallback.length > 0;
+}
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -37,7 +66,7 @@ export async function GET(req: NextRequest) {
       syncFromFirestoreIfCold('manual_ledger_entries.json', [], true),
       syncFromFirestoreIfCold('payments.json', [], true),
       syncFromFirestoreIfCold('customers.json', [], true),
-      syncFromFirestoreIfCold('challans.json', [], true),
+      syncAuthoritativeChallansForLedger(),
       syncFromFirestoreIfCold('quotations.json', [], true),
       syncFromFirestoreIfCold('goods_returns.json', [], true),
       syncFromFirestoreIfCold('site_adjustments.json', [], true),
@@ -522,17 +551,6 @@ export async function DELETE(req: NextRequest) {
   }
 
   try {
-    await Promise.all([
-      syncFromFirestoreIfCold('manual_ledger_entries.json', [], false),
-      syncFromFirestoreIfCold('payments.json', [], false),
-      syncFromFirestoreIfCold('customers.json', [], false),
-      syncFromFirestoreIfCold('challans.json', [], false),
-      syncFromFirestoreIfCold('quotations.json', [], false),
-      syncFromFirestoreIfCold('goods_returns.json', [], false),
-      syncFromFirestoreIfCold('site_adjustments.json', [], false),
-      syncFromFirestoreIfCold('customer_sites.json', [], false),
-    ]);
-
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id') || searchParams.get('entryId');
     const sourceType = searchParams.get('sourceType');
@@ -559,6 +577,36 @@ export async function DELETE(req: NextRequest) {
       bodyData.clear_all === true ||
       bodyData.action === 'clear_all';
 
+    const targetId = id || bodyData.id || bodyData.entryId;
+    const targetSourceType = sourceType || bodyData.sourceType;
+    const targetChallanId = challanId || bodyData.challanId;
+    const targetPaymentId = paymentId || bodyData.paymentId;
+    const targetReturnId = returnId || bodyData.returnId;
+    const targetManualId = manualId || bodyData.manualId;
+    const targetReference = reference || bodyData.reference;
+
+    const needsFullBundleSync =
+      isClearAllParties ||
+      isClearAll ||
+      targetSourceType === 'challan' ||
+      Boolean(targetChallanId) ||
+      Boolean(targetId && String(targetId).startsWith('adv_'));
+
+    await Promise.all([
+      syncFromFirestoreIfCold('manual_ledger_entries.json', [], false),
+      syncFromFirestoreIfCold('payments.json', [], false),
+      syncFromFirestoreIfCold('goods_returns.json', [], false),
+      syncFromFirestoreIfCold('site_adjustments.json', [], false),
+      ...(needsFullBundleSync
+        ? [
+            syncFromFirestoreIfCold('customers.json', [], false),
+            syncAuthoritativeChallansForLedger(),
+            syncFromFirestoreIfCold('quotations.json', [], false),
+            syncFromFirestoreIfCold('customer_sites.json', [], false),
+          ]
+        : []),
+    ]);
+
     // Reset ALL customers ledgers to 0.00
     if (isClearAllParties || (isClearAll && (!customerId || customerId === 'all'))) {
       const clearAllRes = await clearAllLedgersAsync(operatorName);
@@ -570,14 +618,6 @@ export async function DELETE(req: NextRequest) {
       const clearRes = await clearCustomerLedgerAsync(customerId, operatorName);
       return NextResponse.json({ ...clearRes });
     }
-
-    const targetId = id || bodyData.id || bodyData.entryId;
-    const targetSourceType = sourceType || bodyData.sourceType;
-    const targetChallanId = challanId || bodyData.challanId;
-    const targetPaymentId = paymentId || bodyData.paymentId;
-    const targetReturnId = returnId || bodyData.returnId;
-    const targetManualId = manualId || bodyData.manualId;
-    const targetReference = reference || bodyData.reference;
 
     if (!targetId && !targetChallanId && !targetPaymentId && !targetReturnId && !targetManualId && !targetReference) {
       return NextResponse.json(

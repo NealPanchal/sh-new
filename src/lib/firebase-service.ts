@@ -146,7 +146,7 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
           method: 'POST',
           credentials: 'same-origin',
           cache: 'no-store',
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(35000),
           headers,
           body: JSON.stringify({ challan: data }),
         });
@@ -237,7 +237,7 @@ export async function deleteChallanFromFirebase(id: string): Promise<void> {
         method: 'DELETE',
         credentials: 'same-origin',
         cache: 'no-store',
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(20000),
         headers,
       });
     } catch (err) {
@@ -525,7 +525,7 @@ export async function fetchCustomersFromServer(): Promise<Customer[]> {
     const res = await fetch(`/api/customers?_t=${Date.now()}`, {
       cache: 'no-store',
       credentials: 'same-origin',
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(25000),
       headers,
     });
     if (res.ok) {
@@ -553,7 +553,7 @@ export async function fetchQuotationsFromServer(): Promise<any[]> {
     const res = await fetch(`/api/quotations?_t=${Date.now()}`, {
       cache: 'no-store',
       credentials: 'same-origin',
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(25000),
       headers,
     });
     if (res.ok) {
@@ -697,7 +697,7 @@ export async function fetchChallansFromServerSynced(): Promise<{ challans: Chall
     const res = await fetch(`/api/challans?_t=${Date.now()}`, {
       cache: 'no-store',
       credentials: 'same-origin',
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(25000),
       headers,
     });
     if (res.ok) {
@@ -782,7 +782,7 @@ export function subscribeToChallans(
         const res = await fetch(`/api/challans?_t=${Date.now()}`, {
           cache: 'no-store',
           credentials: 'same-origin',
-          signal: AbortSignal.timeout(8000),
+          signal: AbortSignal.timeout(20000),
           headers,
         });
         if (res.ok) {

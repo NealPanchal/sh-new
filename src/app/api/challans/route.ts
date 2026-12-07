@@ -29,6 +29,7 @@ const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const DATA_FILE = path.join(DATA_DIR, 'challans.json');
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 // Ensure database & backup directories exist
 function ensureDirs() {
@@ -1120,18 +1121,37 @@ export async function POST(req: NextRequest) {
       challans.push(finalRecord);
     }
 
-    // 1. Primary persistence: save individual challan doc to Supabase + best-effort Firestore mirror
+    // 1. Primary persistence + 2. Fast race guard (on new creations) or parallel bundle write (on updates)
     let individualSaved = false;
-    try {
-      individualSaved = await saveChallanToFirestoreRest(finalRecord as Challan);
-    } catch (remoteErr) {
-      console.warn('Cloud individual challan save note:', remoteErr);
-    }
-
-    // 2. Fast Cross-Lambda Race Guard on New Creation (individual rows only, excluding 700KB+ bundle):
-    // If concurrent Lambdas claimed the same number within ms, deterministic tie-breaker keeps earliest and bumps others.
+    let bundleSaved = false;
     let freshRemote: any[] = [];
-    if (idx < 0) {
+    const shouldSyncSequences = isNewCreation || finalRecord.challan_number !== previousChallanNumber;
+
+    if (idx >= 0) {
+      // Updating existing challan (e.g. Signed Copy Received / Delivered / Edit): run individual + bundle writes in parallel
+      const [indRes, bundleRes] = await Promise.all([
+        saveChallanToFirestoreRest(finalRecord as Challan).catch((remoteErr) => {
+          console.warn('Cloud individual challan save note:', remoteErr);
+          return false;
+        }),
+        Promise.all([
+          safeWriteDataFileAsync('challans.json', challans).catch((writeErr) => {
+            console.warn('Async writeDb skipped:', writeErr);
+            return false;
+          }),
+          shouldSyncSequences ? syncSequenceCountersFromChallans(challans) : Promise.resolve(),
+        ]).then(([ok]) => ok),
+      ]);
+      individualSaved = indRes;
+      bundleSaved = bundleRes;
+    } else {
+      try {
+        individualSaved = await saveChallanToFirestoreRest(finalRecord as Challan);
+      } catch (remoteErr) {
+        console.warn('Cloud individual challan save note:', remoteErr);
+      }
+
+      // Fast Cross-Lambda Race Guard on New Creation (individual rows only, excluding 700KB+ bundle)
       try {
         await new Promise((r) => setTimeout(r, 40));
         const supaDocs = await fetchCollectionDocsFromSupabase('challans', [
@@ -1192,32 +1212,29 @@ export async function POST(req: NextRequest) {
       } catch (raceErr) {
         console.warn('Cross-lambda race check note:', raceErr);
       }
-    }
 
-    // 3. Authoritative bundle persistence: reuse merged list + any concurrent individual rows from race check
-    let bundleSaved = false;
-    const shouldSyncSequences = isNewCreation || finalRecord.challan_number !== previousChallanNumber;
-    try {
-      if (freshRemote.length > 0) {
-        const currentIds = new Set(challans.map((c: any) => c.id));
-        for (const rc of freshRemote) {
-          if (rc?.id && rc.id !== finalRecord.id && !currentIds.has(rc.id) && !deletedIds.has(rc.id)) {
-            challans.push(rc);
-            currentIds.add(rc.id);
+      try {
+        if (freshRemote.length > 0) {
+          const currentIds = new Set(challans.map((c: any) => c.id));
+          for (const rc of freshRemote) {
+            if (rc?.id && rc.id !== finalRecord.id && !currentIds.has(rc.id) && !deletedIds.has(rc.id)) {
+              challans.push(rc);
+              currentIds.add(rc.id);
+            }
           }
         }
-      }
-      const fIdx = challans.findIndex((c: any) => c.id === finalRecord.id);
-      if (fIdx >= 0) challans[fIdx] = finalRecord;
-      else challans.push(finalRecord);
+        const fIdx = challans.findIndex((c: any) => c.id === finalRecord.id);
+        if (fIdx >= 0) challans[fIdx] = finalRecord;
+        else challans.push(finalRecord);
 
-      const [writeOk] = await Promise.all([
-        safeWriteDataFileAsync('challans.json', challans),
-        shouldSyncSequences ? syncSequenceCountersFromChallans(challans) : Promise.resolve(),
-      ]);
-      bundleSaved = writeOk;
-    } catch (writeErr) {
-      console.warn('Async writeDb skipped:', writeErr);
+        const [writeOk] = await Promise.all([
+          safeWriteDataFileAsync('challans.json', challans),
+          shouldSyncSequences ? syncSequenceCountersFromChallans(challans) : Promise.resolve(),
+        ]);
+        bundleSaved = writeOk;
+      } catch (writeErr) {
+        console.warn('Async writeDb skipped:', writeErr);
+      }
     }
 
     if (!individualSaved && !bundleSaved) {
@@ -1291,6 +1308,8 @@ export async function POST(req: NextRequest) {
   }
   });
 }
+
+export const PUT = POST;
 
 /**
  * DELETE /api/challans?id=XYZ
@@ -1404,5 +1423,3 @@ export async function DELETE(req: NextRequest) {
   }
   });
 }
-
-export const PUT = POST;

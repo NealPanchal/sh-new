@@ -6,6 +6,7 @@ import { syncFromFirestoreIfCold, safeWriteDataFileAsync } from '@/lib/server-st
 import { PaymentRecord, PaymentMode } from '@/types';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   const session = getAuthenticatedSession(req);
@@ -71,7 +72,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Customer party is required' }, { status: 400 });
     }
 
-    await syncFromFirestoreIfCold('payments.json', []);
+    await syncFromFirestoreIfCold('payments.json', [], true);
     const payments = getPayments();
     const year = new Date().getFullYear();
     const seq = String(payments.length + 1).padStart(4, '0');

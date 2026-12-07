@@ -14,7 +14,7 @@ import fs from 'fs';
 import path from 'path';
 import { cleanTallyParticulars } from './utils';
 import { safeReadDataFile, safeWriteDataFile, safeWriteDataFileAsync, isDataFileHydrated } from './server-storage';
-import { deleteDocFromFirestoreRest } from './server-firestore';
+import { deleteDocFromFirestoreRest, saveChallanToFirestoreRest } from './server-firestore';
 import { deleteDocFromSupabase } from './server-supabase';
 import {
   Customer,
@@ -1273,8 +1273,18 @@ export function deleteLedgerEntry(
     const challans = getAllChallans();
     const idx = challans.findIndex((c) => c.id === chId || c.challan_number === chId);
     if (idx >= 0) {
+      const linkedQuotationId = challans[idx].source_quotation_id;
       challans[idx] = { ...challans[idx], advance_payment: 0, updated_at: new Date().toISOString() };
       saveAllChallans(challans);
+      // Also zero advance on source quotation so Section 3B never resurrects a deleted challan advance
+      if (linkedQuotationId) {
+        const quotes = getAllQuotations();
+        const qIdx = quotes.findIndex((q) => q.id === linkedQuotationId);
+        if (qIdx >= 0 && (Number(quotes[qIdx].advance_payment) || 0) > 0) {
+          quotes[qIdx] = { ...quotes[qIdx], advance_payment: 0, updated_at: new Date().toISOString() };
+          saveQuotations(quotes);
+        }
+      }
       return { success: true, deletedType: 'advance_payment' };
     }
   }
@@ -1444,6 +1454,13 @@ export async function deleteLedgerEntryAsync(
   } else if (res.deletedType === 'advance_payment') {
     saves.push(safeWriteDataFileAsync('challans.json', getAllChallans()));
     saves.push(safeWriteDataFileAsync('quotations.json', getAllQuotations()));
+    const advTargetChId = challanId || (entryId && entryId.startsWith('adv_ch_') ? entryId.replace(/^adv_ch_/, '').trim() : '');
+    if (advTargetChId) {
+      const updatedCh = getAllChallans().find((c) => c.id === advTargetChId || c.challan_number === advTargetChId);
+      if (updatedCh) {
+        saves.push(saveChallanToFirestoreRest(updatedCh).catch(() => false));
+      }
+    }
   } else if (res.deletedType === 'challan') {
     saves.push(safeWriteDataFileAsync('challans.json', getAllChallans()));
     saves.push(safeWriteDataFileAsync('manual_ledger_entries.json', getManualLedgerEntries()));
@@ -2347,8 +2364,12 @@ export function computeCustomerLedger(
 
   // 3B. Advance Payments recorded on Challans & Quotations -> CREDIT (Green Advance Payment)
   const challanAdvanceByQuotationId = new Set<string>();
+  const convertedQuotationIds = new Set<string>();
   challans.forEach((c) => {
     if (c.is_deleted || (c as any).is_cleared || (c as any).cleared_at || c.status === 'cancelled' || c.status === 'void') return;
+    if (c.source_quotation_id) {
+      convertedQuotationIds.add(c.source_quotation_id);
+    }
     if (!isMatchCust(c.customer_id, c.customer_name)) return;
     if (options?.siteId && c.site_id && c.site_id !== options.siteId) return;
     if (!matchesSiteOption(c.site_name || c.delivery_address, c.delivery_address)) return;
@@ -2393,13 +2414,13 @@ export function computeCustomerLedger(
     const advAmt = Number(q.advance_payment) || 0;
     if (advAmt <= 0) return;
 
-    // Avoid double-counting if quotation has already been converted to a challan carrying its advance
-    if (challanAdvanceByQuotationId.has(q.id)) return;
+    // Never re-emit quotation advance once a converted challan exists for this quotation
+    if (challanAdvanceByQuotationId.has(q.id) || convertedQuotationIds.has(q.id)) return;
     if (q.status === 'converted' && q.converted_challan_id) {
       const convertedChallan = challans.find(
         (c) => c.id === q.converted_challan_id && !c.is_deleted && c.status !== 'cancelled' && c.status !== 'void'
       );
-      if (convertedChallan && (Number(convertedChallan.advance_payment) || 0) > 0) {
+      if (convertedChallan) {
         return;
       }
     }

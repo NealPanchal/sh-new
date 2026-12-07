@@ -165,6 +165,7 @@ interface LocalManualEntry {
   created_at?: string;
   created_by?: string;
   reason?: string;
+  pendingSync?: boolean;
 }
 
 const LOCAL_MANUAL_ENTRIES_KEY = 'showhouse_manual_ledger_entries';
@@ -723,7 +724,8 @@ function MasterPartyLedgerContent() {
         const buildOverviewFromParties = (basePartiesInput: any[], returnsList: any[]) => {
           const baseParties: any[] = [...basePartiesInput];
           const allLocalCusts = [...(customersRef.current || []), ...(contextCustomersRef.current || [])];
-          const localManuals = getLocalManualEntries();
+          // Wait: when server responded, only offline-pending local entries should adjust summary totals
+          const localManuals = getLocalManualEntries().filter((lme: any) => lme?.pendingSync === true);
           const clearedMap = getClearedCustomersMap();
           const liveChallans = (contextChallansRef.current || []).filter(
             (c: any) =>
@@ -941,7 +943,7 @@ function MasterPartyLedgerContent() {
           const res = await fetch('/api/ledger?summary=all', {
             headers,
             cache: 'no-store',
-            signal: AbortSignal.timeout(9000),
+            signal: AbortSignal.timeout(30000),
           });
           if (res.ok) {
             const d = await res.json();
@@ -1071,7 +1073,18 @@ function MasterPartyLedgerContent() {
             .filter(Boolean)
         );
 
-        const localEntries = isCustomerClearedZero ? [] : getLocalManualEntries();
+        const allLocalEntries = isCustomerClearedZero ? [] : getLocalManualEntries();
+        // When server ledger is available, ignore legacy/already-synced localStorage cache entries
+        // so stale client entries (e.g. edited or removed receipts) never reappear as phantom rows.
+        const localEntries = hasServerLedger
+          ? allLocalEntries.filter((lme: any) => lme?.pendingSync === true)
+          : allLocalEntries;
+        if (hasServerLedger && typeof window !== 'undefined' && allLocalEntries.some((lme: any) => !lme?.pendingSync)) {
+          try {
+            const pendingOnly = allLocalEntries.filter((lme: any) => lme?.pendingSync === true);
+            localStorage.setItem(LOCAL_MANUAL_ENTRIES_KEY, JSON.stringify(pendingOnly));
+          } catch {}
+        }
         localEntries.forEach((lme) => {
           const lId = (lme.customer_id || '').trim().toLowerCase();
           const lName = (lme.customer_name || '').trim().toLowerCase();
@@ -1105,7 +1118,13 @@ function MasterPartyLedgerContent() {
 
           // Match strictly by exact manual entry ID or exact synced content (NEVER overwrite unrelated Advances or Receipts by challan_id/voucher_no)
           const existingIdx = mergedEntries.findIndex((e: any) => {
-            if (e.id === lme.id || (e.manual_id && e.manual_id === lme.id)) return true;
+            if (
+              e.id === lme.id ||
+              (e.manual_id && e.manual_id === lme.id) ||
+              (e.payment_id && e.payment_id === lme.id)
+            ) {
+              return true;
+            }
             if (!hasServerLedger) return false;
             const eIsDebit = (Number(e.debit) || 0) > 0;
             const eAmt = eIsDebit ? Number(e.debit) || 0 : Number(e.credit) || 0;
@@ -1524,7 +1543,7 @@ function MasterPartyLedgerContent() {
         const res = await fetch(`/api/ledger?${params.toString()}`, {
           headers,
           cache: 'no-store',
-          signal: AbortSignal.timeout(9000),
+          signal: AbortSignal.timeout(30000),
         });
         if (res.ok) {
           const d = await res.json();
@@ -2096,17 +2115,22 @@ function MasterPartyLedgerContent() {
 
     let lastFocusSyncMs = 0;
     const onFocusOrVisible = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastFocusSyncMs >= 30000) {
+      if (document.visibilityState === 'visible' && Date.now() - lastFocusSyncMs >= 3000) {
         lastFocusSyncMs = Date.now();
         fetchLedger(true);
+        if (selectedCustomerId && selectedCustomerId !== 'all') {
+          fetchCustomerChallans(selectedCustomerId);
+        }
       }
     };
     document.addEventListener('visibilitychange', onFocusOrVisible);
+    window.addEventListener('focus', onFocusOrVisible);
     window.addEventListener('online', onFocusOrVisible);
 
     return () => {
       window.removeEventListener('storage', onStorage);
       document.removeEventListener('visibilitychange', onFocusOrVisible);
+      window.removeEventListener('focus', onFocusOrVisible);
       window.removeEventListener('online', onFocusOrVisible);
       if (bcChallan) bcChallan.close();
       if (bcLedger) bcLedger.close();
@@ -3031,7 +3055,7 @@ function MasterPartyLedgerContent() {
         );
         const manualId = `mle_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
-        saveLocalManualEntry({
+        const localFallbackEntry: LocalManualEntry = {
           id: manualId,
           customer_id: targetCust.id,
           customer_name: targetCust.name || targetCust.business_name || rawName,
@@ -3043,11 +3067,13 @@ function MasterPartyLedgerContent() {
           credit: !isDebit ? txAmount : 0,
           site_name: createLedgerSite.trim() || undefined,
           created_at: new Date().toISOString(),
-        });
+          pendingSync: true,
+        };
 
-        await fetch('/api/ledger', {
+        const ledgerRes = await fetch('/api/ledger', {
           method: 'POST',
           headers,
+          signal: AbortSignal.timeout(30000),
           body: JSON.stringify({
             id: manualId,
             customer_id: targetCust.id,
@@ -3061,6 +3087,9 @@ function MasterPartyLedgerContent() {
             site_name: createLedgerSite.trim() || undefined,
           }),
         }).catch(() => null);
+        if (!ledgerRes || !ledgerRes.ok) {
+          saveLocalManualEntry(localFallbackEntry);
+        }
       }
 
       setShowCreateLedgerModal(false);
@@ -3480,20 +3509,6 @@ function MasterPartyLedgerContent() {
         showToast(d.error || 'Failed to record payment', 'error');
         return;
       }
-
-      // Persist payment receipt to local storage so payments never vanish
-      saveLocalManualEntry({
-        id: d.payment?.id || `pay_${Date.now()}`,
-        customer_id: selectedCustomerId,
-        customer_name: (selectedCustomer.name || selectedCustomer.business_name || '').trim() || undefined,
-        date: payDate,
-        particulars: `By ${payMode.toUpperCase()} PAYMENT${payRef.trim() ? ` [${payRef.trim()}]` : ''}`,
-        payment_type: payMode.toUpperCase(),
-        voucher_no: d.payment?.receipt_number || `REC-${Date.now().toString().slice(-4)}`,
-        debit: 0,
-        credit: numAmt,
-        site_name: paySiteName || undefined,
-      });
 
       if (typeof window !== 'undefined') {
         try {

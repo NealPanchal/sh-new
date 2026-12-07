@@ -10,7 +10,8 @@ let supabaseClient: SupabaseClient | null = null;
 let cachedSupabaseUrl = '';
 let cachedSupabaseKey = '';
 
-const SUPABASE_TIMEOUT_MS = 7000;
+const SUPABASE_TIMEOUT_MS = 20000;
+const SUPABASE_WRAPPER_TIMEOUT_MS = 22000;
 
 export function getSupabase(): SupabaseClient {
   const url =
@@ -51,7 +52,7 @@ async function withSupabaseTimeout<T>(fn: () => Promise<T>, fallback: T): Promis
     return await Promise.race([
       fn(),
       new Promise<T>((_, reject) =>
-        setTimeout(() => reject(new Error('Supabase query timed out')), SUPABASE_TIMEOUT_MS)
+        setTimeout(() => reject(new Error('Supabase query timed out')), SUPABASE_WRAPPER_TIMEOUT_MS)
       ),
     ]);
   } catch (err: any) {
@@ -61,7 +62,7 @@ async function withSupabaseTimeout<T>(fn: () => Promise<T>, fallback: T): Promis
 }
 
 /**
- * Universal document saver to Supabase showhouse_store (with 1 automatic retry on transient failure)
+ * Universal document saver to Supabase showhouse_store (with fast transient retry only)
  */
 export async function saveDocToSupabase(
   collection: string,
@@ -79,6 +80,7 @@ export async function saveDocToSupabase(
   };
 
   for (let attempt = 0; attempt < 2; attempt++) {
+    const startMs = Date.now();
     const ok = await withSupabaseTimeout(async () => {
       try {
         const supabase = getSupabase();
@@ -97,6 +99,8 @@ export async function saveDocToSupabase(
       }
     }, false);
     if (ok) return true;
+    // Do not stack a second 20s wait if attempt 1 already spent > 12s timing out
+    if (Date.now() - startMs > 12000) break;
   }
   return false;
 }

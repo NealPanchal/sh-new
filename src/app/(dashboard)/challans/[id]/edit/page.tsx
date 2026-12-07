@@ -639,27 +639,6 @@ export default function EditChallanPage() {
         })
       );
 
-      // Trigger server audit log
-      try {
-        const { getClientAuthToken } = await import('@/lib/auth');
-        const token = getClientAuthToken();
-        await fetch('/api/challans', {
-          method: 'PUT',
-          cache: 'no-store',
-          signal: AbortSignal.timeout(8000),
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({
-            challan: { ...(updated || rawChallan), id: challanId },
-            modification_reason: reason || 'Administrative correction',
-          }),
-        });
-      } catch (logErr) {
-        console.warn('Audit log trigger note:', logErr);
-      }
-
       if (updated) {
         showToast(`Challan ${challanNumber} updated successfully`);
         router.replace(`/challans/${challanId}`);
