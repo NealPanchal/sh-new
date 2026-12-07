@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { cleanTallyParticulars } from '@/lib/utils';
-import { syncFromFirestoreIfCold, safeWriteDataFileAsync, safeWriteDataFile } from '@/lib/server-storage';
+import { syncFromFirestoreIfCold, safeWriteDataFileAsync, safeWriteDataFile, isDataFileHydrated, readRuntimeTmpDataFile } from '@/lib/server-storage';
 import {
   deleteDocFromFirestoreRest,
   saveChallanToFirestoreRest,
   fetchAllChallansFromFirestore,
 } from '@/lib/server-firestore';
-import { fetchDocFromSupabase } from '@/lib/server-supabase';
+import { fetchDocFromSupabase, isSupabaseInCooldown } from '@/lib/server-supabase';
 import {
   computeCustomerLedger,
   computeAllPartiesLedgerSummary,
@@ -31,6 +31,13 @@ export const maxDuration = 60;
  * taking the newest updated_at per challan ID so Signed Copy Received / Delivered reflects immediately.
  */
 async function syncAuthoritativeChallansForLedger(): Promise<boolean> {
+  // When Supabase is in cooldown and runtime cache already has challans, avoid burning 300+ Firestore reads on every GET
+  if (isSupabaseInCooldown() && isDataFileHydrated('challans.json')) {
+    const cached = readRuntimeTmpDataFile<any[]>('challans.json', []);
+    if (Array.isArray(cached) && cached.length > 0) {
+      return true;
+    }
+  }
   try {
     const [remote, delDoc] = await Promise.all([
       fetchAllChallansFromFirestore(true),

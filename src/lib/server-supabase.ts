@@ -16,7 +16,7 @@ const SUPABASE_WRAPPER_TIMEOUT_MS = 9000;
 const SUPABASE_COOLDOWN_MS = 25000;
 let supabaseUnhealthyUntil = 0;
 
-function isSupabaseInCooldown(): boolean {
+export function isSupabaseInCooldown(): boolean {
   return Date.now() < supabaseUnhealthyUntil;
 }
 

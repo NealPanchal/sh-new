@@ -117,13 +117,20 @@ export default function DeliveryManagementPage() {
     let goodsReturned = 0;
 
     activeChallans.forEach((c) => {
-      const isDelivered = c.status === 'delivered' || (c as any).delivery_status === 'delivered' || Boolean(c.is_delivered);
-      if (isDelivered) {
+      const dst = String((c as any).delivery_status || '').toLowerCase();
+      const isApproved =
+        c.status === 'approved' ||
+        dst === 'approved' ||
+        Boolean(c.is_approved || (c as any).signed_copy_received);
+      const isDelivered =
+        !isApproved &&
+        (c.status === 'delivered' || dst === 'delivered' || Boolean(c.is_delivered));
+      if (isApproved) {
+        approved++;
+      } else if (isDelivered) {
         delivered++;
       } else if (c.status === 'out_for_delivery') {
         outForDelivery++;
-      } else if (c.status === 'approved') {
-        approved++;
       } else if (c.status === 'partially_delivered') {
         partiallyDelivered++;
       } else if (c.status === 'cancelled') {
@@ -150,14 +157,31 @@ export default function DeliveryManagementPage() {
   // Filtered challans based on active tab and search
   const filteredChallans = useMemo(() => {
     return activeChallans.filter((c) => {
-      const isDelivered = c.status === 'delivered' || (c as any).delivery_status === 'delivered' || Boolean(c.is_delivered);
+      const dst = String((c as any).delivery_status || '').toLowerCase();
+      const isApproved =
+        c.status === 'approved' ||
+        dst === 'approved' ||
+        Boolean(c.is_approved || (c as any).signed_copy_received);
+      const isDelivered =
+        !isApproved &&
+        (c.status === 'delivered' || dst === 'delivered' || Boolean(c.is_delivered));
 
       // Status tab filter
       if (statusTab !== 'all') {
+        if (statusTab === 'approved' && !isApproved) return false;
         if (statusTab === 'delivered' && !isDelivered) return false;
-        if (statusTab === 'out_for_delivery' && (c.status !== 'out_for_delivery' || isDelivered)) return false;
-        if (statusTab === 'pending' && (isDelivered || (c.status !== 'pending' && c.status !== 'draft'))) return false;
-        if (statusTab === 'approved' && c.status !== 'approved') return false;
+        if (statusTab === 'out_for_delivery' && (isApproved || isDelivered || c.status !== 'out_for_delivery')) return false;
+        if (
+          statusTab === 'pending' &&
+          (isApproved ||
+            isDelivered ||
+            c.status === 'out_for_delivery' ||
+            c.status === 'partially_delivered' ||
+            c.status === 'cancelled' ||
+            c.status === 'goods_returned')
+        ) {
+          return false;
+        }
         if (statusTab === 'partially_delivered' && c.status !== 'partially_delivered') return false;
         if (statusTab === 'cancelled' && c.status !== 'cancelled') return false;
         if (statusTab === 'goods_returned' && c.status !== 'goods_returned') return false;
