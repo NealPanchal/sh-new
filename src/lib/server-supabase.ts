@@ -10,19 +10,30 @@ let supabaseClient: SupabaseClient | null = null;
 let cachedSupabaseUrl = '';
 let cachedSupabaseKey = '';
 
-const SUPABASE_TIMEOUT_MS = 4500;
-const SUPABASE_WRITE_TIMEOUT_MS = 8000;
-const SUPABASE_WRAPPER_TIMEOUT_MS = 9000;
-const SUPABASE_COOLDOWN_MS = 25000;
+const SUPABASE_TIMEOUT_MS = 8500;
+const SUPABASE_WRITE_TIMEOUT_MS = 10000;
+const SUPABASE_WRAPPER_TIMEOUT_MS = 11000;
+const SUPABASE_COOLDOWN_MS = 8000;
 let supabaseUnhealthyUntil = 0;
+let consecutiveFailures = 0;
 
 export function isSupabaseInCooldown(): boolean {
   return Date.now() < supabaseUnhealthyUntil;
 }
 
+function recordSupabaseSuccess(): void {
+  consecutiveFailures = 0;
+  supabaseUnhealthyUntil = 0;
+}
+
 function tripSupabaseCooldown(reason?: string): void {
-  supabaseUnhealthyUntil = Date.now() + SUPABASE_COOLDOWN_MS;
-  console.warn(`[Supabase] Tripped 25s circuit breaker${reason ? `: ${reason}` : ''}`);
+  consecutiveFailures += 1;
+  if (consecutiveFailures >= 2) {
+    supabaseUnhealthyUntil = Date.now() + SUPABASE_COOLDOWN_MS;
+    console.warn(`[Supabase] Tripped 8s circuit breaker after ${consecutiveFailures} failures${reason ? `: ${reason}` : ''}`);
+  } else {
+    console.warn(`[Supabase] Transient failure (${consecutiveFailures}/2)${reason ? `: ${reason}` : ''}`);
+  }
 }
 
 export function getSupabase(): SupabaseClient {
@@ -120,6 +131,7 @@ export async function saveDocToSupabase(
           }
           return false;
         }
+        recordSupabaseSuccess();
         return true;
       } catch (err: any) {
         const msg = err?.message || String(err || '');
@@ -166,8 +178,10 @@ export async function fetchDocFromSupabase(
         return null;
       }
       if (!data) {
+        recordSupabaseSuccess();
         return null;
       }
+      recordSupabaseSuccess();
       return data.data as Record<string, any>;
     } catch (err: any) {
       const msg = err?.message || String(err || '');
@@ -215,8 +229,10 @@ export async function fetchCollectionDocsFromSupabase(
         return [];
       }
       if (!Array.isArray(data)) {
+        recordSupabaseSuccess();
         return [];
       }
+      recordSupabaseSuccess();
       return data.map((row: any) => row.data).filter(Boolean);
     } catch (err: any) {
       const msg = err?.message || String(err || '');
@@ -259,6 +275,7 @@ export async function deleteDocFromSupabase(
         }
         return false;
       }
+      recordSupabaseSuccess();
       return true;
     } catch (err: any) {
       const msg = err?.message || String(err || '');

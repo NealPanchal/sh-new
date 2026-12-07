@@ -554,47 +554,47 @@ export async function GET(req: NextRequest) {
   const page = shouldPaginate ? Math.max(1, parseInt(searchParams.get('page') || '1', 10)) : 1;
   const limit = shouldPaginate ? Math.min(200, Math.max(1, parseInt(searchParams.get('limit') || '50', 10))) : Infinity;
 
-  // Single challan lookup
+  // Single challan lookup: check Cloud first so edits across Vercel Lambdas never return stale /tmp cache
   const targetId = id || challanNumber;
   if (targetId) {
     const localChallans = readDb();
     const foundLocal = localChallans.find(
       (c) => (c.id === targetId || c.challan_number === targetId) && (includeDeleted || !c.is_deleted)
     );
-    if (foundLocal) {
+
+    let remote: Challan | null = null;
+    try {
+      remote = await fetchSingleChallanFromFirestore(targetId);
+    } catch (err) {
+      console.warn('API GET single challan Firestore note:', err);
+    }
+
+    let resolved: Challan | null = null;
+    if (remote && (includeDeleted || !remote.is_deleted)) {
+      if (foundLocal) {
+        const tLocal = new Date(foundLocal.updated_at || foundLocal.created_at || 0).getTime();
+        const tRemote = new Date(remote.updated_at || remote.created_at || 0).getTime();
+        resolved = tRemote >= tLocal ? remote : foundLocal;
+      } else {
+        resolved = remote;
+      }
+    } else if (foundLocal) {
+      resolved = foundLocal;
+    }
+
+    if (resolved) {
       if (session?.role === 'employee') {
         const uName = (session.name || '').toLowerCase();
         const uUser = (session.username || '').toLowerCase();
-        const prep = (foundLocal.prepared_by || '').toLowerCase();
-        const cr = (foundLocal.created_by || '').toLowerCase();
+        const prep = (resolved.prepared_by || '').toLowerCase();
+        const cr = (resolved.created_by || '').toLowerCase();
         const belongs = (uName && (prep.includes(uName) || cr.includes(uName))) ||
                         (uUser && (prep === uUser || cr === uUser));
         if (!belongs) {
           return NextResponse.json({ success: false, error: 'Access denied. Employees can only view their own challans.' }, { status: 403 });
         }
       }
-      return NextResponse.json({ success: true, challan: foundLocal });
-    }
-
-    // Direct lookup in Cloud Firestore REST
-    try {
-      const remote = await fetchSingleChallanFromFirestore(targetId);
-      if (remote && (includeDeleted || !remote.is_deleted)) {
-        if (session?.role === 'employee') {
-          const uName = (session.name || '').toLowerCase();
-          const uUser = (session.username || '').toLowerCase();
-          const prep = (remote.prepared_by || '').toLowerCase();
-          const cr = (remote.created_by || '').toLowerCase();
-          const belongs = (uName && (prep.includes(uName) || cr.includes(uName))) ||
-                          (uUser && (prep === uUser || cr === uUser));
-          if (!belongs) {
-            return NextResponse.json({ success: false, error: 'Access denied. Employees can only view their own challans.' }, { status: 403 });
-          }
-        }
-        return NextResponse.json({ success: true, challan: remote });
-      }
-    } catch (err) {
-      console.warn('API GET single challan Firestore note:', err);
+      return NextResponse.json({ success: true, challan: resolved });
     }
 
     return NextResponse.json(

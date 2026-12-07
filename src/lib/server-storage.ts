@@ -667,6 +667,6 @@ export async function syncFromFirestoreIfCold<T = any>(
       : localFallback;
   inMemoryCache.set(filename, resolvedFallback);
   cacheTimestamps.set(filename, Date.now());
-  firestoreHydrated.add(filename);
+  // Do NOT mark firestoreHydrated on failed cloud fallback so next request retries cloud
   return resolvedFallback;
 }

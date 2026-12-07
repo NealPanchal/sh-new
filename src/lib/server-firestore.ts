@@ -94,14 +94,20 @@ export function challanToFirestoreFields(challan: Record<string, any>): Record<s
 }
 
 const DEFAULT_FIRESTORE_TIMEOUT_MS = 6000;
-let firestoreCooldownUntil = 0;
+let firestoreDocCooldownUntil = 0;
+let firestoreScanCooldownUntil = 0;
 
-function isFirestoreInCooldown(): boolean {
-  return Date.now() < firestoreCooldownUntil;
+function isFirestoreInCooldown(isScan = false): boolean {
+  return Date.now() < (isScan ? firestoreScanCooldownUntil : firestoreDocCooldownUntil);
 }
 
-async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = DEFAULT_FIRESTORE_TIMEOUT_MS): Promise<Response> {
-  if (isFirestoreInCooldown()) {
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = DEFAULT_FIRESTORE_TIMEOUT_MS,
+  isScan = false
+): Promise<Response> {
+  if (isFirestoreInCooldown(isScan)) {
     return new Response(null, { status: 429, statusText: 'Firestore cooldown active' });
   }
   const res = await fetch(url, {
@@ -110,8 +116,13 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
     signal: options.signal || AbortSignal.timeout(timeoutMs),
   });
   if (res.status === 429 || res.status === 403) {
-    firestoreCooldownUntil = Date.now() + 300000;
-    console.warn(`[Firestore REST] ${res.status} detected; skipping REST calls for 5m`);
+    if (isScan) {
+      firestoreScanCooldownUntil = Date.now() + 60000;
+      console.warn(`[Firestore REST] ${res.status} on scan; pausing bulk scans for 60s`);
+    } else {
+      firestoreDocCooldownUntil = Date.now() + 10000;
+      console.warn(`[Firestore REST] ${res.status} on doc op; pausing 10s`);
+    }
   }
   return res;
 }
@@ -161,7 +172,7 @@ export async function fetchSingleChallanFromFirestore(id: string): Promise<Chall
       },
     };
 
-    const res = await fetch(queryUrl, {
+    const res = await fetchWithTimeout(queryUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(queryBody),
@@ -241,7 +252,7 @@ export async function fetchAllChallansFromFirestore(includeDeleted = false): Pro
         const res = await fetchWithTimeout(url, {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' },
-        }, 8000);
+        }, 8000, true);
         if (!res.ok) break;
         const data = await res.json();
         if (Array.isArray(data.documents)) {
@@ -417,7 +428,7 @@ export async function fetchCollectionDocsFromFirestoreRest(
       method: 'GET',
       headers: { 'Content-Type': 'application/json' },
       cache: 'no-store',
-    });
+    }, 8000, true);
     if (res.ok) {
       const data = await res.json();
       const docs = data.documents || [];
