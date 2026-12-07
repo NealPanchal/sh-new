@@ -93,7 +93,7 @@ export function challanToFirestoreFields(challan: Record<string, any>): Record<s
   return fields;
 }
 
-const DEFAULT_FIRESTORE_TIMEOUT_MS = 2500;
+const DEFAULT_FIRESTORE_TIMEOUT_MS = 6000;
 let firestoreCooldownUntil = 0;
 
 function isFirestoreInCooldown(): boolean {
@@ -237,11 +237,11 @@ export async function fetchAllChallansFromFirestore(includeDeleted = false): Pro
     try {
       let pageToken = '';
       for (let page = 0; page < 10; page++) {
-        const url = `${BASE_FIRESTORE_URL}/challans?pageSize=1000${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+        const url = `${BASE_FIRESTORE_URL}/challans?pageSize=300${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
         const res = await fetchWithTimeout(url, {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' },
-        }, 4000);
+        }, 8000);
         if (!res.ok) break;
         const data = await res.json();
         if (Array.isArray(data.documents)) {

@@ -257,7 +257,7 @@ export async function safeWriteDataFileAsync<T = any>(filename: string, data: T)
         try {
           const fsOk = await Promise.race([
             saveDocToFirestoreRest(mapping.collection, mapping.docId, payload),
-            new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000)),
+            new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 6000)),
           ]);
           if (fsOk) {
             cloudSaved = true;

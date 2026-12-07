@@ -45,7 +45,7 @@ async function syncAuthoritativeChallansForLedger(): Promise<boolean> {
   } catch (err) {
     console.warn('[Ledger API] Authoritative challan sync fallback:', err);
   }
-  const fallback = await syncFromFirestoreIfCold('challans.json', [], true);
+  const fallback = await syncFromFirestoreIfCold('challans.json', [], false);
   return Array.isArray(fallback) && fallback.length > 0;
 }
 

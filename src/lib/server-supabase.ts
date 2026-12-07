@@ -10,8 +10,20 @@ let supabaseClient: SupabaseClient | null = null;
 let cachedSupabaseUrl = '';
 let cachedSupabaseKey = '';
 
-const SUPABASE_TIMEOUT_MS = 20000;
-const SUPABASE_WRAPPER_TIMEOUT_MS = 22000;
+const SUPABASE_TIMEOUT_MS = 4500;
+const SUPABASE_WRITE_TIMEOUT_MS = 8000;
+const SUPABASE_WRAPPER_TIMEOUT_MS = 9000;
+const SUPABASE_COOLDOWN_MS = 25000;
+let supabaseUnhealthyUntil = 0;
+
+function isSupabaseInCooldown(): boolean {
+  return Date.now() < supabaseUnhealthyUntil;
+}
+
+function tripSupabaseCooldown(reason?: string): void {
+  supabaseUnhealthyUntil = Date.now() + SUPABASE_COOLDOWN_MS;
+  console.warn(`[Supabase] Tripped 25s circuit breaker${reason ? `: ${reason}` : ''}`);
+}
 
 export function getSupabase(): SupabaseClient {
   const url =
@@ -35,12 +47,15 @@ export function getSupabase(): SupabaseClient {
         autoRefreshToken: false,
       },
       global: {
-        fetch: (input, init) =>
-          fetch(input, {
+        fetch: (input, init) => {
+          const method = (init?.method || 'GET').toUpperCase();
+          const timeoutMs = method === 'GET' || method === 'HEAD' ? SUPABASE_TIMEOUT_MS : SUPABASE_WRITE_TIMEOUT_MS;
+          return fetch(input, {
             ...init,
             cache: 'no-store',
-            signal: init?.signal || AbortSignal.timeout(SUPABASE_TIMEOUT_MS),
-          }),
+            signal: init?.signal || AbortSignal.timeout(timeoutMs),
+          });
+        },
       },
     });
   }
@@ -48,6 +63,9 @@ export function getSupabase(): SupabaseClient {
 }
 
 async function withSupabaseTimeout<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+  if (isSupabaseInCooldown()) {
+    return fallback;
+  }
   try {
     return await Promise.race([
       fn(),
@@ -56,7 +74,12 @@ async function withSupabaseTimeout<T>(fn: () => Promise<T>, fallback: T): Promis
       ),
     ]);
   } catch (err: any) {
-    console.warn('[Supabase] query warning:', err?.message || err);
+    const msg = err?.message || String(err || '');
+    if (/timed out|timeout|aborted|upstream/i.test(msg)) {
+      tripSupabaseCooldown(msg);
+    } else {
+      console.warn('[Supabase] query warning:', msg);
+    }
     return fallback;
   }
 }
@@ -70,6 +93,7 @@ export async function saveDocToSupabase(
   data: Record<string, any>
 ): Promise<boolean> {
   if (!collection || !docId || !data) return false;
+  if (isSupabaseInCooldown()) return false;
   const cleanColl = String(collection).trim().toLowerCase();
   const cleanId = String(docId).trim().toLowerCase();
   const row = {
@@ -80,6 +104,7 @@ export async function saveDocToSupabase(
   };
 
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (isSupabaseInCooldown()) return false;
     const startMs = Date.now();
     const ok = await withSupabaseTimeout(async () => {
       try {
@@ -90,17 +115,24 @@ export async function saveDocToSupabase(
 
         if (error) {
           console.warn(`[Supabase] saveDoc error (${cleanColl}/${cleanId}) attempt ${attempt + 1}:`, error.message);
+          if (/timeout|aborted|upstream|504|522/i.test(error.message || '')) {
+            tripSupabaseCooldown(error.message);
+          }
           return false;
         }
         return true;
       } catch (err: any) {
-        console.warn(`[Supabase] saveDoc exception attempt ${attempt + 1}:`, err?.message || err);
+        const msg = err?.message || String(err || '');
+        if (/timeout|aborted|upstream/i.test(msg)) {
+          tripSupabaseCooldown(msg);
+        } else {
+          console.warn(`[Supabase] saveDoc exception attempt ${attempt + 1}:`, msg);
+        }
         return false;
       }
     }, false);
     if (ok) return true;
-    // Do not stack a second 20s wait if attempt 1 already spent > 12s timing out
-    if (Date.now() - startMs > 12000) break;
+    if (Date.now() - startMs > 3000 || isSupabaseInCooldown()) break;
   }
   return false;
 }
@@ -113,6 +145,7 @@ export async function fetchDocFromSupabase(
   docId: string
 ): Promise<Record<string, any> | null> {
   if (!collection || !docId) return null;
+  if (isSupabaseInCooldown()) return null;
   return withSupabaseTimeout(async () => {
     try {
       const supabase = getSupabase();
@@ -126,12 +159,23 @@ export async function fetchDocFromSupabase(
         .eq('doc_id', cleanId)
         .maybeSingle();
 
-      if (error || !data) {
+      if (error) {
+        if (/timeout|aborted|upstream|504|522/i.test(error.message || '')) {
+          tripSupabaseCooldown(error.message);
+        }
+        return null;
+      }
+      if (!data) {
         return null;
       }
       return data.data as Record<string, any>;
     } catch (err: any) {
-      console.warn(`[Supabase] fetchDoc exception:`, err?.message || err);
+      const msg = err?.message || String(err || '');
+      if (/timeout|aborted|upstream/i.test(msg)) {
+        tripSupabaseCooldown(msg);
+      } else {
+        console.warn(`[Supabase] fetchDoc exception:`, msg);
+      }
       return null;
     }
   }, null);
@@ -145,6 +189,7 @@ export async function fetchCollectionDocsFromSupabase(
   excludeDocIds: string[] = []
 ): Promise<Record<string, any>[]> {
   if (!collection) return [];
+  if (isSupabaseInCooldown()) return [];
   return withSupabaseTimeout(async () => {
     try {
       const supabase = getSupabase();
@@ -163,12 +208,23 @@ export async function fetchCollectionDocsFromSupabase(
 
       const { data, error } = await query;
 
-      if (error || !Array.isArray(data)) {
+      if (error) {
+        if (/timeout|aborted|upstream|504|522/i.test(error.message || '')) {
+          tripSupabaseCooldown(error.message);
+        }
+        return [];
+      }
+      if (!Array.isArray(data)) {
         return [];
       }
       return data.map((row: any) => row.data).filter(Boolean);
     } catch (err: any) {
-      console.warn(`[Supabase] fetchCollection exception:`, err?.message || err);
+      const msg = err?.message || String(err || '');
+      if (/timeout|aborted|upstream/i.test(msg)) {
+        tripSupabaseCooldown(msg);
+      } else {
+        console.warn(`[Supabase] fetchCollection exception:`, msg);
+      }
       return [];
     }
   }, []);
@@ -182,6 +238,7 @@ export async function deleteDocFromSupabase(
   docId: string
 ): Promise<boolean> {
   if (!collection || !docId) return false;
+  if (isSupabaseInCooldown()) return false;
   return withSupabaseTimeout(async () => {
     try {
       const supabase = getSupabase();
@@ -195,12 +252,21 @@ export async function deleteDocFromSupabase(
         .eq('doc_id', cleanId);
 
       if (error) {
-        console.warn(`[Supabase] deleteDoc error (${cleanColl}/${cleanId}):`, error.message);
+        if (/timeout|aborted|upstream|504|522/i.test(error.message || '')) {
+          tripSupabaseCooldown(error.message);
+        } else {
+          console.warn(`[Supabase] deleteDoc error (${cleanColl}/${cleanId}):`, error.message);
+        }
         return false;
       }
       return true;
     } catch (err: any) {
-      console.warn(`[Supabase] deleteDoc exception:`, err?.message || err);
+      const msg = err?.message || String(err || '');
+      if (/timeout|aborted|upstream/i.test(msg)) {
+        tripSupabaseCooldown(msg);
+      } else {
+        console.warn(`[Supabase] deleteDoc exception:`, msg);
+      }
       return false;
     }
   }, false);
