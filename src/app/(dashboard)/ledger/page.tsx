@@ -939,8 +939,8 @@ function MasterPartyLedgerContent() {
           }
           setLoading(false);
 
-          // 2. Single fast server API sync (includes bundled goodsReturns)
-          const res = await fetch('/api/ledger?summary=all', {
+          // 2. Single fast server API sync (pass fresh=1 only on explicit/mutation reload)
+          const res = await fetch(`/api/ledger?summary=all${silent ? '&fresh=1' : ''}`, {
             headers,
             cache: 'no-store',
             signal: AbortSignal.timeout(30000),
@@ -1021,6 +1021,7 @@ function MasterPartyLedgerContent() {
       if (toDate) params.append('toDate', toDate);
       if (typeFilter && typeFilter !== 'all') params.append('type', typeFilter);
       if (siteFilter && siteFilter !== 'all') params.append('siteName', siteFilter);
+      if (silent) params.append('fresh', '1');
 
       const buildSingleCustomerLedger = (inputBase: any, liveGoodsReturns: any[]) => {
         const hasServerLedger = Boolean(inputBase);
@@ -1616,11 +1617,16 @@ function MasterPartyLedgerContent() {
         site_name: c.site_name || c.delivery_address || '',
       }));
 
+      if (currentContextChallans.length > 0) {
+        setCustomerChallans(localMatches);
+        return;
+      }
+
       if (localMatches.length > 0) {
         setCustomerChallans(localMatches);
       }
 
-      // Fetch from API to get all latest server-side challans
+      // Fetch from API only on cold load when contextChallans hasn't hydrated yet
       const res = await fetch(`/api/challans?${queryParams.toString()}`, { headers });
       if (res.ok) {
         const d = await res.json();

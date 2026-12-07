@@ -26,11 +26,19 @@ import {
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+let lastChallansLedgerSyncAt = 0;
+
 /**
  * Hydrate challans.json for Ledger using BOTH all_challans bundle AND individual challans/* rows,
  * taking the newest updated_at per challan ID so Signed Copy Received / Delivered reflects immediately.
  */
-async function syncAuthoritativeChallansForLedger(): Promise<boolean> {
+async function syncAuthoritativeChallansForLedger(forceFresh = false): Promise<boolean> {
+  if (!forceFresh && Date.now() - lastChallansLedgerSyncAt < 8000 && isDataFileHydrated('challans.json')) {
+    const cached = readRuntimeTmpDataFile<any[]>('challans.json', []);
+    if (Array.isArray(cached) && cached.length > 0) {
+      return true;
+    }
+  }
   // When Supabase is in cooldown and runtime cache already has challans, avoid burning 300+ Firestore reads on every GET
   if (isSupabaseInCooldown() && isDataFileHydrated('challans.json')) {
     const cached = readRuntimeTmpDataFile<any[]>('challans.json', []);
@@ -47,6 +55,7 @@ async function syncAuthoritativeChallansForLedger(): Promise<boolean> {
     if (Array.isArray(remote) && remote.length > 0) {
       const filtered = remote.filter((c) => c && c.id && !(deletedIds.has(c.id) && !c.is_deleted));
       safeWriteDataFile('challans.json', filtered);
+      lastChallansLedgerSyncAt = Date.now();
       return true;
     }
   } catch (err) {
@@ -66,18 +75,18 @@ export async function GET(req: NextRequest) {
   const fromDate = searchParams.get('fromDate') || undefined;
   const toDate = searchParams.get('toDate') || undefined;
   const typeFilter = searchParams.get('type') || undefined;
-  const forceFresh = searchParams.get('fresh') === 'true';
+  const forceFresh = searchParams.get('fresh') === 'true' || searchParams.get('fresh') === '1';
 
   try {
     const [, , custSynced, chSynced] = await Promise.all([
-      syncFromFirestoreIfCold('manual_ledger_entries.json', [], true),
-      syncFromFirestoreIfCold('payments.json', [], true),
-      syncFromFirestoreIfCold('customers.json', [], true),
-      syncAuthoritativeChallansForLedger(),
-      syncFromFirestoreIfCold('quotations.json', [], true),
-      syncFromFirestoreIfCold('goods_returns.json', [], true),
-      syncFromFirestoreIfCold('site_adjustments.json', [], true),
-      syncFromFirestoreIfCold('customer_sites.json', [], true),
+      syncFromFirestoreIfCold('manual_ledger_entries.json', [], forceFresh),
+      syncFromFirestoreIfCold('payments.json', [], forceFresh),
+      syncFromFirestoreIfCold('customers.json', [], forceFresh),
+      syncAuthoritativeChallansForLedger(forceFresh),
+      syncFromFirestoreIfCold('quotations.json', [], forceFresh),
+      syncFromFirestoreIfCold('goods_returns.json', [], forceFresh),
+      syncFromFirestoreIfCold('site_adjustments.json', [], forceFresh),
+      syncFromFirestoreIfCold('customer_sites.json', [], forceFresh),
     ]);
 
     const session = getAuthenticatedSession(req);
@@ -214,9 +223,9 @@ export async function POST(req: NextRequest) {
   try {
     await Promise.all([
       syncFromFirestoreIfCold('manual_ledger_entries.json', [], true),
-      syncFromFirestoreIfCold('challans.json', [], true),
-      syncFromFirestoreIfCold('customer_sites.json', [], true),
-      syncFromFirestoreIfCold('customers.json', [], true),
+      syncFromFirestoreIfCold('challans.json', [], false),
+      syncFromFirestoreIfCold('customer_sites.json', [], false),
+      syncFromFirestoreIfCold('customers.json', [], false),
     ]);
     const body = await req.json();
 
@@ -331,9 +340,9 @@ export async function PUT(req: NextRequest) {
   try {
     await Promise.all([
       syncFromFirestoreIfCold('manual_ledger_entries.json', [], true),
-      syncFromFirestoreIfCold('challans.json', [], true),
-      syncFromFirestoreIfCold('customer_sites.json', [], true),
-      syncFromFirestoreIfCold('customers.json', [], true),
+      syncFromFirestoreIfCold('challans.json', [], false),
+      syncFromFirestoreIfCold('customer_sites.json', [], false),
+      syncFromFirestoreIfCold('customers.json', [], false),
     ]);
     const body = await req.json();
     const {

@@ -20,7 +20,7 @@ const TMP_DATA_DIR = path.join('/tmp', 'showhouse_data');
 const inMemoryCache = new Map<string, any>();
 const cacheTimestamps = new Map<string, number>();
 const firestoreHydrated = new Set<string>();
-const CACHE_TTL_MS = 1500;
+const CACHE_TTL_MS = 8000;
 
 function ensureDirSafe(dirPath: string): boolean {
   try {

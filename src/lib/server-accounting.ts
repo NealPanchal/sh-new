@@ -1948,14 +1948,37 @@ export function computeCustomerLedger(
     typeFilter?: string;
     allChallans?: Challan[];
     customers?: Customer[];
+    payments?: PaymentRecord[];
+    goodsReturns?: GoodsReturn[];
+    siteAdjustments?: SiteAdjustment[];
+    manualEntries?: ManualLedgerEntry[];
+    quotations?: Quotation[];
+    allCustomerSites?: CustomerSite[];
   }
 ): LedgerComputationResult {
   const challans = options?.allChallans || getAllChallans();
-  const payments = getPayments();
-  const goodsReturns = getGoodsReturns();
-  const siteAdjustments = getSiteAdjustments();
-  const manualEntries = getManualLedgerEntries();
-  const customerSites = getSitesByCustomerId(customerId, challans);
+  const payments = options?.payments || getPayments();
+  const goodsReturns = options?.goodsReturns || getGoodsReturns();
+  const siteAdjustments = options?.siteAdjustments || getSiteAdjustments();
+  const manualEntries = options?.manualEntries || getManualLedgerEntries();
+  const customerSites = options?.allCustomerSites
+    ? (() => {
+        const target = (customerId || '').trim().toLowerCase();
+        const allCustsList = options?.customers || [];
+        const cObj = allCustsList.find(
+          (c) =>
+            c.id === customerId ||
+            c.name?.toLowerCase() === target ||
+            c.business_name?.toLowerCase() === target
+        );
+        const cId = (cObj?.id || customerId || '').trim().toLowerCase();
+        const cName = (cObj?.name || options?.customerName || '').trim().toLowerCase();
+        return options.allCustomerSites.filter((s) => {
+          const sCid = (s.customer_id || '').trim().toLowerCase();
+          return (cId && sCid === cId) || (target && sCid === target) || (cName && sCid === cName);
+        });
+      })()
+    : getSitesByCustomerId(customerId, challans);
 
   // Find customer opening balance if any
   let openingBalance = 0;
@@ -2404,7 +2427,7 @@ export function computeCustomerLedger(
     }
   });
 
-  const quotationsList = getAllQuotations();
+  const quotationsList = options?.quotations || getAllQuotations();
   quotationsList.forEach((q) => {
     if ((q as any).is_cleared || (q as any).cleared_at || (q as any).is_deleted) return;
     if (!isMatchCust(q.customer_id, q.customer_name)) return;
@@ -2695,6 +2718,71 @@ export function computeAllPartiesLedgerSummary(): {
 } {
   const allCusts = getAllCustomers();
   const allChallans = getAllChallans();
+  const allPayments = getPayments();
+  const allGoodsReturns = getGoodsReturns();
+  const allSiteAdjustments = getSiteAdjustments();
+  const allManualEntries = getManualLedgerEntries();
+  const allQuotations = getAllQuotations();
+  const allCustomerSites = getCustomerSites();
+
+  // Pre-bucket collections once by customer ID/name so 275 parties compute in O(N) instead of O(N*M)
+  const buildBucketIndex = <T extends Record<string, any>>(items: T[]) => {
+    const byKey = new Map<string, T[]>();
+    const unkeyedOrSpecial: T[] = [];
+    const pushKey = (k: string | undefined | null, item: T) => {
+      const clean = (k || '').trim().toLowerCase();
+      if (!clean) return;
+      let arr = byKey.get(clean);
+      if (!arr) {
+        arr = [];
+        byKey.set(clean, arr);
+      }
+      arr.push(item);
+    };
+    for (const item of items) {
+      if (!item) continue;
+      const cId = String(item.customer_id || '').trim().toLowerCase();
+      const cName = String(item.customer_name || '').trim().toLowerCase();
+      if (!cId && !cName) {
+        unkeyedOrSpecial.push(item);
+        continue;
+      }
+      if (cName.includes('r k') || cName.includes('rk sales') || cId.includes('rk')) {
+        unkeyedOrSpecial.push(item);
+      }
+      pushKey(cId, item);
+      if (cName && cName !== cId) pushKey(cName, item);
+    }
+    return {
+      forCustomer: (c: Customer): T[] => {
+        const seen = new Set<T>();
+        const out: T[] = [];
+        const addAll = (arr?: T[]) => {
+          if (!arr) return;
+          for (const it of arr) {
+            if (!seen.has(it)) {
+              seen.add(it);
+              out.push(it);
+            }
+          }
+        };
+        if (c.id) addAll(byKey.get(c.id.trim().toLowerCase()));
+        if (c.name) addAll(byKey.get(c.name.trim().toLowerCase()));
+        if (c.business_name) addAll(byKey.get(c.business_name.trim().toLowerCase()));
+        if (c.company_name) addAll(byKey.get(c.company_name.trim().toLowerCase()));
+        addAll(unkeyedOrSpecial);
+        return out;
+      },
+    };
+  };
+
+  const challansIdx = buildBucketIndex(allChallans);
+  const paymentsIdx = buildBucketIndex(allPayments);
+  const returnsIdx = buildBucketIndex(allGoodsReturns);
+  const adjIdx = buildBucketIndex(allSiteAdjustments);
+  const manualIdx = buildBucketIndex(allManualEntries);
+  const quotesIdx = buildBucketIndex(allQuotations);
+  const sitesIdx = buildBucketIndex(allCustomerSites);
 
   let totDebit = 0;
   let totCredit = 0;
@@ -2705,8 +2793,14 @@ export function computeAllPartiesLedgerSummary(): {
   const parties = allCusts.map((c) => {
     const l = computeCustomerLedger(c.id, {
       customerName: c.name || c.business_name,
-      allChallans,
-      customers: allCusts,
+      allChallans: challansIdx.forCustomer(c),
+      customers: [c],
+      payments: paymentsIdx.forCustomer(c),
+      goodsReturns: returnsIdx.forCustomer(c),
+      siteAdjustments: adjIdx.forCustomer(c),
+      manualEntries: manualIdx.forCustomer(c),
+      quotations: quotesIdx.forCustomer(c),
+      allCustomerSites: sitesIdx.forCustomer(c),
     });
 
     const dr = Math.round(l.totalDebit * 100) / 100;
