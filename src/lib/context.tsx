@@ -171,17 +171,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let isMounted = true;
     (async () => {
       try {
-        const [{ fetchChallansFromServerSynced, flushPendingSyncChallans, fetchCustomersFromServer }, { getClientAuthToken }] =
+        const [{ fetchChallansFromServerSynced, flushPendingSyncChallans, fetchCustomersFromServer, saveChallanToFirebase }, { getClientAuthToken }] =
           await Promise.all([import('@/lib/firebase-service'), import('@/lib/auth')]);
 
         await flushPendingSyncChallans(
           (id) => store.getChallans().find((c) => c.id === id),
           (resolved) => {
-            store.updateChallan(resolved.id, {
-              challan_number: resolved.challan_number,
-              pi_number: resolved.pi_number,
-              updated_at: resolved.updated_at,
-            });
+            store.updateChallan(
+              resolved.id,
+              {
+                challan_number: resolved.challan_number,
+                pi_number: resolved.pi_number,
+                updated_at: resolved.updated_at,
+              },
+              undefined,
+              true
+            );
           }
         ).catch(() => {});
 
@@ -202,6 +207,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!isMounted) return;
         let anyChanged = false;
 
+        // Auto-push any recent local challan created/updated offline on this device that isn't on server yet
+        if (serverResult.cloudSynced && serverResult.challans.length > 0) {
+          const serverMap = new Map<string, Challan>();
+          serverResult.challans.forEach((sc) => {
+            if (sc?.id) serverMap.set(sc.id, sc);
+          });
+          let deletedSet = new Set<string>();
+          try {
+            const rawDel = localStorage.getItem('showhouse_deleted_challans');
+            const arr = rawDel ? JSON.parse(rawDel) : [];
+            if (Array.isArray(arr)) deletedSet = new Set(arr.map(String));
+          } catch {}
+          const localOnlyOrNewer = store.getChallans().filter((lc) => {
+            if (!lc?.id || lc.is_deleted || deletedSet.has(lc.id) || lc.status === 'void') return false;
+            const sc = serverMap.get(lc.id);
+            if (!sc) {
+              const ageMs = Date.now() - new Date(lc.created_at || lc.challan_date || 0).getTime();
+              return ageMs < 14 * 24 * 60 * 60 * 1000;
+            }
+            const tLocal = new Date(lc.updated_at || lc.created_at || 0).getTime();
+            const tServer = new Date(sc.updated_at || sc.created_at || 0).getTime();
+            return tLocal > tServer + 2000;
+          });
+          for (const itemToPush of localOnlyOrNewer.slice(0, 10)) {
+            await saveChallanToFirebase(itemToPush).catch(() => null);
+          }
+        }
+
         if (serverResult.challans.length > 0) {
           store.syncFromFirebase(serverResult.challans, Boolean(serverResult.cloudSynced));
           const nextCh = [...store.getChallans()];
@@ -211,6 +244,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             setChallans(nextCh);
             anyChanged = true;
           }
+        }
+        if (!serverResult.cloudSynced && typeof window !== 'undefined') {
+          setTimeout(() => {
+            if (isMounted) window.dispatchEvent(new Event('app-reload-data'));
+          }, 4000);
         }
 
         if (remoteCustServer.length > 0) {
@@ -323,11 +361,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await flushPendingSyncChallans(
         (id) => store.getChallans().find((c) => c.id === id),
         (resolved) => {
-          store.updateChallan(resolved.id, {
-            challan_number: resolved.challan_number,
-            pi_number: resolved.pi_number,
-            updated_at: resolved.updated_at,
-          });
+          store.updateChallan(
+            resolved.id,
+            {
+              challan_number: resolved.challan_number,
+              pi_number: resolved.pi_number,
+              updated_at: resolved.updated_at,
+            },
+            undefined,
+            true
+          );
         }
       ).catch(() => {});
 
@@ -402,23 +445,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === 'undefined') return;
 
     const handleResume = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 30000) {
+      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 5000) {
         reloadAllData();
       }
     };
 
     document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('focus', handleResume);
     window.addEventListener('online', handleResume);
     window.addEventListener('app-reload-data', reloadAllData);
 
     const interval = setInterval(() => {
-      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 85000) {
+      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 18000) {
         reloadAllData();
       }
-    }, 90000);
+    }, 20000);
 
     return () => {
       document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('focus', handleResume);
       window.removeEventListener('online', handleResume);
       window.removeEventListener('app-reload-data', reloadAllData);
       clearInterval(interval);
@@ -523,11 +568,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           serverResolved.challan_number !== res.challan_number ||
           serverResolved.pi_number !== res.pi_number
         ) {
-          store.updateChallan(res.id, {
-            challan_number: serverResolved.challan_number,
-            pi_number: serverResolved.pi_number,
-            updated_at: serverResolved.updated_at,
-          });
+          store.updateChallan(
+            res.id,
+            {
+              challan_number: serverResolved.challan_number,
+              pi_number: serverResolved.pi_number,
+              updated_at: serverResolved.updated_at,
+            },
+            undefined,
+            true
+          );
         }
       }
     } catch { }

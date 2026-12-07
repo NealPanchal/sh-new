@@ -133,8 +133,11 @@ export default function DashboardPage() {
     const user = getCurrentUser();
     setCurrentUser(user);
 
-    // Fetch accounting metrics only if not employee and cloud challans have settled
-    if (user?.role === 'employee' || !isCloudReady) return;
+    // Fetch accounting metrics immediately if admin/accountant (never stall Dashboard behind quotations/employees sync)
+    if (user?.role === 'employee') {
+      setAccountingReady(true);
+      return;
+    }
 
     const seq = ++accountingFetchSeqRef.current;
 
@@ -145,9 +148,9 @@ export default function DashboardPage() {
         const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
         const [resPay, resCredit, resLedger] = await Promise.all([
-          fetch('/api/payments', { headers, cache: 'no-store' }),
-          fetch('/api/credit-control', { headers, cache: 'no-store' }),
-          fetch('/api/ledger?summary=all', { headers, cache: 'no-store' }),
+          fetch('/api/payments', { headers, cache: 'no-store', signal: AbortSignal.timeout(15000) }).catch(() => null),
+          fetch('/api/credit-control', { headers, cache: 'no-store', signal: AbortSignal.timeout(15000) }).catch(() => null),
+          fetch('/api/ledger?summary=all', { headers, cache: 'no-store', signal: AbortSignal.timeout(15000) }).catch(() => null),
         ]);
 
         if (seq !== accountingFetchSeqRef.current) return;
@@ -155,7 +158,7 @@ export default function DashboardPage() {
         let colTotal = accountingStats.totalCollections;
         let pays: PaymentRecord[] = accountingStats.payments;
 
-        if (resPay.ok) {
+        if (resPay && resPay.ok) {
           const pd = await resPay.json();
           pays = (pd.payments || []).filter((p: any) => !p.is_cleared && !p.is_deleted);
           colTotal = Math.round(pays.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100;
@@ -165,7 +168,7 @@ export default function DashboardPage() {
         let odCount = accountingStats.overdueCount;
         let blCount = accountingStats.blockedCount;
 
-        if (resCredit.ok) {
+        if (resCredit && resCredit.ok) {
           const cd = await resCredit.json();
           const stList: CustomerCreditStatus[] = cd.statuses || [];
           outTotal = stList.reduce((s, c) => s + (c.totalOutstanding || 0), 0);
@@ -173,7 +176,7 @@ export default function DashboardPage() {
           blCount = stList.filter((c) => c.isBlocked).length;
         }
 
-        if (resLedger.ok) {
+        if (resLedger && resLedger.ok) {
           const ld = await resLedger.json();
           const netOut = ld?.allPartiesSummary?.summary?.totalOutstanding ?? ld?.allPartiesSummary?.summary?.totalReceivable;
           if (typeof netOut === 'number' && !isNaN(netOut)) {
@@ -212,7 +215,7 @@ export default function DashboardPage() {
   }, [dataVersion, isCloudReady]);
 
   const accessibleChallans = useMemo(() => {
-    if (!mounted || isLoading || !isCloudReady) return [];
+    if (!mounted || isLoading) return [];
     let list = (liveChallans || []).filter((c) => c.status !== 'void' && !c.is_deleted);
     if (isEmp && currentUser) {
       const myName = (currentUser.name || '').trim().toLowerCase();
@@ -237,7 +240,7 @@ export default function DashboardPage() {
   }, [mounted, isLoading, isCloudReady, liveChallans, isEmp, currentUser]);
 
   const stats = useMemo(() => {
-    if (!mounted || isLoading || !isCloudReady) {
+    if (!mounted || isLoading) {
       return { totalChallans: 0, challansToday: 0, challansThisMonth: 0, challansLastMonth: 0, recentChallans: [] };
     }
     if (isEmp) {
@@ -257,10 +260,10 @@ export default function DashboardPage() {
       };
     }
     return getDashboardStats();
-  }, [mounted, isLoading, isCloudReady, isEmp, accessibleChallans, getDashboardStats, dataVersion]);
+  }, [mounted, isLoading, isEmp, accessibleChallans, getDashboardStats, dataVersion]);
 
   const recentChallans = useMemo(() => {
-    if (!mounted || isLoading || !isCloudReady) return [];
+    if (!mounted || isLoading) return [];
     let list = accessibleChallans;
     if (search.trim()) {
       const q = search.trim().toLowerCase();
@@ -429,7 +432,7 @@ export default function DashboardPage() {
     }
   };
 
-  if (!mounted || isLoading || !isCloudReady || (!isEmp && !accountingReady)) {
+  if (!mounted || isLoading) {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="w-8 h-8 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
@@ -456,8 +459,13 @@ export default function DashboardPage() {
                 Decor Studio
               </span>
             </h1>
-            <p className="text-xs text-surface-500 mt-0.5">
-              Laminates Delivery Challan System
+            <p className="text-xs text-surface-500 mt-0.5 flex items-center gap-2">
+              <span>Laminates Delivery Challan System</span>
+              {!isCloudReady && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                  Syncing cloud...
+                </span>
+              )}
             </p>
           </div>
         </div>

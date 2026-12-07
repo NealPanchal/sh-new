@@ -11,6 +11,7 @@ import { CreditException, Customer } from '@/types';
 import { safeReadDataFile, safeWriteDataFile, syncFromFirestoreIfCold } from '@/lib/server-storage';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 function getCustomersFile(): Customer[] {
   return safeReadDataFile<Customer[]>('customers.json', []);
@@ -26,12 +27,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   }
 
-  // Always hydrate authoritative cloud collections so cold serverless lambdas never return stale Git snapshots
+  // Hydrate cloud collections cleanly using fast TTL cache when warm
   await Promise.all([
-    syncFromFirestoreIfCold('customers.json', [], true),
-    syncFromFirestoreIfCold('challans.json', [], true),
-    syncFromFirestoreIfCold('credit_exceptions.json', [], true),
-    syncFromFirestoreIfCold('payments.json', [], true),
+    syncFromFirestoreIfCold('customers.json', [], false),
+    syncFromFirestoreIfCold('challans.json', [], false),
+    syncFromFirestoreIfCold('credit_exceptions.json', [], false),
+    syncFromFirestoreIfCold('payments.json', [], false),
   ]);
 
   const { searchParams } = new URL(req.url);
