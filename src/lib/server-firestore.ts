@@ -193,9 +193,12 @@ export async function fetchSingleChallanFromFirestore(id: string): Promise<Chall
 }
 
 /**
- * Fetch all active challans by merging Cloud Firestore REST API & Supabase
+ * Fetch all active challans by merging Cloud Firestore REST API & Supabase,
+ * returning whether the full all_challans bundle (or full scan) was cleanly loaded.
  */
-export async function fetchAllChallansFromFirestore(includeDeleted = false): Promise<Challan[]> {
+export async function fetchAllChallansWithMeta(
+  includeDeleted = false
+): Promise<{ challans: Challan[]; bundleLoaded: boolean }> {
   const merged = new Map<string, Challan>();
   const isDocValid = (c: any): boolean =>
     Boolean(
@@ -225,10 +228,14 @@ export async function fetchAllChallansFromFirestore(includeDeleted = false): Pro
   // 1. Read authoritative Supabase bundle + individual rows FIRST (~300ms, unlimited quota)
   let supabaseHasBundle = false;
   try {
-    const [supaDoc, supaDocs] = await Promise.all([
+    let [supaDoc, supaDocs] = await Promise.all([
       fetchDocFromSupabase('challans', 'all_challans').catch(() => null),
       fetchCollectionDocsFromSupabase('challans', ['all_challans', 'deleted_ids', 'sequence_counters']).catch(() => []),
     ]);
+    // Retry all_challans once if individual rows loaded cleanly but the 750KB bundle read transiently failed
+    if (!supaDoc && Array.isArray(supaDocs) && supaDocs.length > 0) {
+      supaDoc = await fetchDocFromSupabase('challans', 'all_challans').catch(() => null);
+    }
     if (supaDoc && Array.isArray(supaDoc.list) && supaDoc.list.length > 0) {
       supabaseHasBundle = true;
       for (const c of supaDoc.list) {
@@ -243,17 +250,21 @@ export async function fetchAllChallansFromFirestore(includeDeleted = false): Pro
   } catch { }
 
   // 2. Fallback to Cloud Firestore scan ONLY when Supabase has no challans bundle yet
-  // (Scanning 300+ Firestore docs on every request exhausts Spark free quota and slows Vercel to 10s timeouts)
+  let firestoreFullScanOk = false;
   if (!supabaseHasBundle) {
     try {
       let pageToken = '';
+      let scanComplete = true;
       for (let page = 0; page < 10; page++) {
-        const url = `${BASE_FIRESTORE_URL}/challans?pageSize=300${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+        const url = `${BASE_FIRESTORE_URL}/challans?pageSize=100${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
         const res = await fetchWithTimeout(url, {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' },
         }, 8000, true);
-        if (!res.ok) break;
+        if (!res.ok) {
+          scanComplete = false;
+          break;
+        }
         const data = await res.json();
         if (Array.isArray(data.documents)) {
           for (const doc of data.documents) {
@@ -266,12 +277,21 @@ export async function fetchAllChallansFromFirestore(includeDeleted = false): Pro
         if (!data.nextPageToken) break;
         pageToken = data.nextPageToken;
       }
+      firestoreFullScanOk = scanComplete && merged.size > 0;
     } catch (err) {
       console.warn('fetchAllChallansFromFirestore Firestore error:', err);
     }
   }
 
-  return Array.from(merged.values());
+  return {
+    challans: Array.from(merged.values()),
+    bundleLoaded: supabaseHasBundle || firestoreFullScanOk,
+  };
+}
+
+export async function fetchAllChallansFromFirestore(includeDeleted = false): Promise<Challan[]> {
+  const { challans } = await fetchAllChallansWithMeta(includeDeleted);
+  return challans;
 }
 
 /**

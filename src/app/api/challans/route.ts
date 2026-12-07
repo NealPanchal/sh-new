@@ -7,6 +7,7 @@ import { getAuthenticatedSession } from '@/lib/server-auth';
 import {
   fetchSingleChallanFromFirestore,
   fetchAllChallansFromFirestore,
+  fetchAllChallansWithMeta,
   saveChallanToFirestoreRest,
   deleteChallanFromFirestoreRest,
 } from '@/lib/server-firestore';
@@ -266,17 +267,22 @@ function invalidateChallansCache() {
   // No cross-request memory caching on multi-Lambda serverless (reads always fetch authoritative Supabase state)
 }
 
-async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<{ list: any[]; deletedIds: Set<string>; cloudSynced: boolean }> {
+async function mergeLocalAndRemoteChallans(
+  includeDeleted = false
+): Promise<{ list: any[]; deletedIds: Set<string>; cloudSynced: boolean; bundleLoaded: boolean }> {
   const map = new Map<string, any>();
   let deletedIds = new Set<string>();
   let cloudSynced = false;
+  let bundleLoaded = false;
 
   try {
     // Authoritative cloud read in parallel (Supabase + Firestore fallback) so old Git seed files never resurrect
-    const [delIds, remote] = await Promise.all([
+    const [delIds, remoteMeta] = await Promise.all([
       getDeletedChallanIds(),
-      fetchAllChallansFromFirestore(true),
+      fetchAllChallansWithMeta(true),
     ]);
+    const remote = remoteMeta.challans;
+    bundleLoaded = remoteMeta.bundleLoaded;
     deletedIds = delIds;
     if (Array.isArray(remote) && remote.length > 0) {
       cloudSynced = true;
@@ -310,14 +316,14 @@ async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<{ li
 
   // Only fall back to Git-bundled data/challans.json if cloud returned zero records;
   // otherwise only overlay newer runtime writes from /tmp (never resurrect deleted Git test records).
-  const localChallans = cloudSynced ? readRuntimeTmpDataFile<any[]>('challans.json', []) : readDb();
+  const localChallans = cloudSynced && bundleLoaded ? readRuntimeTmpDataFile<any[]>('challans.json', []) : readDb();
   for (const c of localChallans) {
     if (!isValidChallanEntry(c)) continue;
     if (!includeDeleted && (c.is_deleted || deletedIds.has(c.id))) continue;
     if (includeDeleted && deletedIds.has(c.id) && !c.is_deleted) continue;
     const existing = map.get(c.id);
     if (!existing) {
-      if (!cloudSynced) {
+      if (!cloudSynced || !bundleLoaded) {
         map.set(c.id, c);
       } else {
         // Keep brand-new runtime write (<5m) in /tmp in case Supabase read lagged slightly
@@ -336,7 +342,7 @@ async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<{ li
   }
 
   const list = Array.from(map.values());
-  return { list, deletedIds, cloudSynced };
+  return { list, deletedIds, cloudSynced, bundleLoaded };
 }
 
 function parseMonthlyChallanParts(challanNumber?: string | null, fallbackDate?: string | null) {
@@ -789,7 +795,7 @@ export async function POST(req: NextRequest) {
           { status: 403 }
         );
       }
-      const { list: existingList, deletedIds } = await mergeLocalAndRemoteChallans(true);
+      const { list: existingList, deletedIds, bundleLoaded } = await mergeLocalAndRemoteChallans(true);
       const map = new Map<string, any>();
       const usedNums = new Set<string>();
       for (const c of existingList) {
@@ -829,7 +835,9 @@ export async function POST(req: NextRequest) {
         }
       }
       const finalMerged = Array.from(map.values());
-      await safeWriteDataFileAsync('challans.json', finalMerged);
+      if (bundleLoaded || finalMerged.length >= 300) {
+        await safeWriteDataFileAsync('challans.json', finalMerged);
+      }
       return NextResponse.json({ success: true, total: finalMerged.length, synced: mergedCount });
     }
 
@@ -849,7 +857,7 @@ export async function POST(req: NextRequest) {
 
     const validChallan = validationResult.data;
     // Always merge Cloud DB + local DB so all 10 concurrent users share exact global numbering
-    const { list: mergedList, deletedIds } = await mergeLocalAndRemoteChallans(true);
+    const { list: mergedList, deletedIds, bundleLoaded } = await mergeLocalAndRemoteChallans(true);
     const challans = await deduplicateAndRepairChallanNumbers(mergedList, false);
     const idx = challans.findIndex((c) => c.id === validChallan.id);
 
@@ -1126,6 +1134,7 @@ export async function POST(req: NextRequest) {
     let bundleSaved = false;
     let freshRemote: any[] = [];
     const shouldSyncSequences = isNewCreation || finalRecord.challan_number !== previousChallanNumber;
+    const canWriteFullBundle = bundleLoaded || challans.length >= 300;
 
     if (idx >= 0) {
       // Updating existing challan (e.g. Signed Copy Received / Delivered / Edit): run individual + bundle writes in parallel
@@ -1134,13 +1143,15 @@ export async function POST(req: NextRequest) {
           console.warn('Cloud individual challan save note:', remoteErr);
           return false;
         }),
-        Promise.all([
-          safeWriteDataFileAsync('challans.json', challans).catch((writeErr) => {
-            console.warn('Async writeDb skipped:', writeErr);
-            return false;
-          }),
-          shouldSyncSequences ? syncSequenceCountersFromChallans(challans) : Promise.resolve(),
-        ]).then(([ok]) => ok),
+        canWriteFullBundle
+          ? Promise.all([
+              safeWriteDataFileAsync('challans.json', challans).catch((writeErr) => {
+                console.warn('Async writeDb skipped:', writeErr);
+                return false;
+              }),
+              shouldSyncSequences ? syncSequenceCountersFromChallans(challans) : Promise.resolve(),
+            ]).then(([ok]) => ok)
+          : Promise.resolve(false),
       ]);
       individualSaved = indRes;
       bundleSaved = bundleRes;
@@ -1227,11 +1238,13 @@ export async function POST(req: NextRequest) {
         if (fIdx >= 0) challans[fIdx] = finalRecord;
         else challans.push(finalRecord);
 
-        const [writeOk] = await Promise.all([
-          safeWriteDataFileAsync('challans.json', challans),
-          shouldSyncSequences ? syncSequenceCountersFromChallans(challans) : Promise.resolve(),
-        ]);
-        bundleSaved = writeOk;
+        if (canWriteFullBundle || challans.length >= 300) {
+          const [writeOk] = await Promise.all([
+            safeWriteDataFileAsync('challans.json', challans),
+            shouldSyncSequences ? syncSequenceCountersFromChallans(challans) : Promise.resolve(),
+          ]);
+          bundleSaved = writeOk;
+        }
       } catch (writeErr) {
         console.warn('Async writeDb skipped:', writeErr);
       }
@@ -1351,7 +1364,7 @@ export async function DELETE(req: NextRequest) {
       await addDeletedChallanId(id);
     }
 
-    const { list: challans } = await mergeLocalAndRemoteChallans(true);
+    const { list: challans, bundleLoaded } = await mergeLocalAndRemoteChallans(true);
     const targetIdx = challans.findIndex((c) => c.id === id);
 
     let deletedItem: any = targetIdx >= 0 ? challans[targetIdx] : null;
@@ -1371,10 +1384,12 @@ export async function DELETE(req: NextRequest) {
         deletedItem = challans[targetIdx];
       }
 
-      try {
-        await safeWriteDataFileAsync('challans.json', challans);
-      } catch (err) {
-        console.warn('writeDb delete note:', err);
+      if (bundleLoaded || challans.length >= 300) {
+        try {
+          await safeWriteDataFileAsync('challans.json', challans);
+        } catch (err) {
+          console.warn('writeDb delete note:', err);
+        }
       }
     }
 
