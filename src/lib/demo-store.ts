@@ -1244,6 +1244,7 @@ export function updateChallan(
         : null;
 
     state.challanItems.push(...newItems);
+    data.items = newItems;
     data.total_quantity = totalQuantity;
     data.discount_percent = overallDiscPct > 0 ? overallDiscPct : null;
     data.discount_amount = overallDiscAmt > 0 ? overallDiscAmt : null;
