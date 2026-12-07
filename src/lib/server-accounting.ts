@@ -2112,9 +2112,28 @@ export function computeCustomerLedger(
       linkedId = challanLookup.get(mle.voucher_no.trim().toLowerCase());
     }
 
+    const linkedChallan = linkedId ? challans.find((c) => c.id === linkedId) : undefined;
+    let displayRef = mle.voucher_no;
+    let displayParticulars = formattedParticulars;
+    if (
+      linkedChallan &&
+      linkedChallan.challan_number &&
+      mle.voucher_type !== 'goods_return' &&
+      !(mle.id && mle.id.startsWith('vch_gr_')) &&
+      displayRef &&
+      /^(SH|CH)\//i.test(displayRef.trim()) &&
+      displayRef.trim().toLowerCase() !== linkedChallan.challan_number.trim().toLowerCase()
+    ) {
+      const oldRef = displayRef.trim();
+      displayRef = linkedChallan.challan_number.trim();
+      if (displayParticulars && displayParticulars.includes(oldRef)) {
+        displayParticulars = displayParticulars.replace(oldRef, displayRef);
+      }
+    }
+
     let isPaid = Boolean(mle.credit > 0);
     if (!isPaid && linkedId) {
-      const ch = challans.find((c) => c.id === linkedId || (c.challan_number && c.challan_number.trim().toLowerCase() === mle.voucher_no.trim().toLowerCase()));
+      const ch = linkedChallan || challans.find((c) => c.id === linkedId || (c.challan_number && c.challan_number.trim().toLowerCase() === displayRef.trim().toLowerCase()));
       if (ch) {
         const paidSum = (paymentsByChallan.get(ch.id) || 0) + (paymentsByChallan.get(ch.challan_number?.trim().toLowerCase()) || 0);
         isPaid = ch.payment_status === 'paid' || (Number(mle.debit) > 0 && paidSum >= Number(mle.debit));
@@ -2132,8 +2151,8 @@ export function computeCustomerLedger(
 
     rawEntries.push({
       date: mle.date,
-      particulars: formattedParticulars,
-      reference: mle.voucher_no,
+      particulars: displayParticulars,
+      reference: displayRef,
       voucher_type: mle.voucher_type === 'goods_return' || (mle.id && mle.id.startsWith('vch_gr_')) ? 'goods_return' : (isDebit ? 'sales_gst' : 'receipt'),
       source_type: mle.voucher_type === 'goods_return' || (mle.id && mle.id.startsWith('vch_gr_')) ? 'goods_return' : 'manual',
       manual_id: mle.id,

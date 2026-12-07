@@ -14,6 +14,7 @@ import {
   safeReadDataFile,
   safeWriteDataFile,
   safeWriteDataFileAsync,
+  syncFromFirestoreIfCold,
   readRuntimeTmpDataFile,
 } from '@/lib/server-storage';
 import { sortChallansByNumber } from '@/lib/utils';
@@ -1224,6 +1225,60 @@ export async function POST(req: NextRequest) {
         { success: false, error: 'Failed to persist challan to cloud database. Please retry.' },
         { status: 503 }
       );
+    }
+
+    // Cascade-update linked manual ledger entries & payments when an existing challan is renumbered
+    if (!isNewCreation && previousChallanNumber && finalRecord.challan_number !== previousChallanNumber) {
+      try {
+        await Promise.all([
+          syncFromFirestoreIfCold('manual_ledger_entries.json', [], true),
+          syncFromFirestoreIfCold('payments.json', [], true),
+        ]);
+        const {
+          getManualLedgerEntries,
+          saveManualLedgerEntries,
+          getPayments,
+          savePayments,
+        } = await import('@/lib/server-accounting');
+
+        const manualEntries = getManualLedgerEntries();
+        let manualUpdated = false;
+        const nextManual = manualEntries.map((mle) => {
+          if (mle.challan_id !== finalRecord.id) return mle;
+          const oldVch = (mle.voucher_no || '').trim();
+          const newChNo = finalRecord.challan_number.trim();
+          const updatedPart = mle.particulars && mle.particulars.includes(previousChallanNumber)
+            ? mle.particulars.replace(previousChallanNumber, newChNo)
+            : mle.particulars;
+          const nextVch = oldVch.toLowerCase() === previousChallanNumber.trim().toLowerCase() ? newChNo : mle.voucher_no;
+          if (nextVch !== mle.voucher_no || updatedPart !== mle.particulars) {
+            manualUpdated = true;
+            return { ...mle, voucher_no: nextVch, particulars: updatedPart, last_updated: new Date().toISOString() };
+          }
+          return mle;
+        });
+        if (manualUpdated) {
+          saveManualLedgerEntries(nextManual);
+          await safeWriteDataFileAsync('manual_ledger_entries.json', nextManual);
+        }
+
+        const allPayments = getPayments();
+        let payUpdated = false;
+        const nextPayments = allPayments.map((p) => {
+          if (p.challan_id !== finalRecord.id) return p;
+          if ((p.challan_number || '').trim().toLowerCase() === previousChallanNumber.trim().toLowerCase()) {
+            payUpdated = true;
+            return { ...p, challan_number: finalRecord.challan_number.trim() };
+          }
+          return p;
+        });
+        if (payUpdated) {
+          savePayments(nextPayments);
+          await safeWriteDataFileAsync('payments.json', nextPayments);
+        }
+      } catch (cascadeErr) {
+        console.warn('Challan number cascade note:', cascadeErr);
+      }
     }
 
     return NextResponse.json({ success: true, challan: finalRecord });

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { cleanTallyParticulars } from '@/lib/utils';
 import { syncFromFirestoreIfCold, safeWriteDataFileAsync } from '@/lib/server-storage';
-import { deleteDocFromFirestoreRest } from '@/lib/server-firestore';
+import { deleteDocFromFirestoreRest, saveChallanToFirestoreRest } from '@/lib/server-firestore';
 import {
   computeCustomerLedger,
   computeAllPartiesLedgerSummary,
@@ -195,7 +195,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(result);
     }
 
-    const { customer_id, customer_name, date, particulars, payment_type, voucher_no, debit, credit, site_name, challan_id } = body;
+    const { id: clientEntryId, customer_id, customer_name, date, particulars, payment_type, voucher_no, debit, credit, site_name, challan_id } = body;
 
     if (!customer_id || !particulars || (!debit && !credit)) {
       return NextResponse.json(
@@ -206,8 +206,12 @@ export async function POST(req: NextRequest) {
 
     const isDebit = (Number(debit) || 0) > 0;
     const cleanPart = cleanTallyParticulars(particulars, isDebit);
+    const preferredId =
+      typeof clientEntryId === 'string' && /^mle_[a-zA-Z0-9_-]{4,}$/.test(clientEntryId.trim())
+        ? clientEntryId.trim()
+        : `mle_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const entry: ManualLedgerEntry = {
-      id: `mle_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      id: preferredId,
       customer_id,
       customer_name: customer_name ? customer_name.trim() : undefined,
       date: date || new Date().toISOString().slice(0, 10),
@@ -410,8 +414,9 @@ export async function PUT(req: NextRequest) {
       if (!updatedRecord) updatedRecord = newEntry;
     }
 
-    // If it's linked to a challan (source_type === 'challan' or challan_id)
-    if (challan_id || source_type === 'challan') {
+    // Update linked challan ONLY when editing an actual sales challan debit row (never overwrite challan from receipt/payment edits)
+    const isEditingActualChallan = manualIdx < 0 && source_type === 'challan';
+    if (isEditingActualChallan && (challan_id || targetId)) {
       const challans = getAllChallans();
       const chIdx = challans.findIndex(
         (c) => c.id === (challan_id || targetId) || (c.challan_number && c.challan_number.toLowerCase() === (voucher_no || '').toLowerCase())
@@ -446,6 +451,7 @@ export async function PUT(req: NextRequest) {
         };
         saveAllChallans(challans);
         await safeWriteDataFileAsync('challans.json', challans);
+        await saveChallanToFirestoreRest(challans[chIdx] as any).catch(() => {});
         if (!updatedRecord) updatedRecord = challans[chIdx];
       }
     }

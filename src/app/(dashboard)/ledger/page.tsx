@@ -273,7 +273,14 @@ function getLocalManualEntries(): LocalManualEntry[] {
   if (typeof window === 'undefined') return [];
   try {
     const raw = localStorage.getItem(LOCAL_MANUAL_ENTRIES_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    // Prune synthetic 'led_*' IDs that older builds accidentally wrote into localStorage
+    const cleaned = parsed.filter((e: any) => e && typeof e.id === 'string' && !/^led_/i.test(e.id));
+    if (cleaned.length !== parsed.length) {
+      localStorage.setItem(LOCAL_MANUAL_ENTRIES_KEY, JSON.stringify(cleaned));
+    }
+    return cleaned;
   } catch {
     return [];
   }
@@ -1093,17 +1100,31 @@ function MasterPartyLedgerContent() {
 
           const refKey = (lme.voucher_no || '').trim().toLowerCase();
           const isLmeDebit = (Number(lme.debit) || 0) > 0;
-          const existingIdx = mergedEntries.findIndex(
-            (e: any) =>
-              (e.id && e.id === lme.id) ||
-              (lme.challan_id && e.challan_id && e.challan_id === lme.challan_id && ((Number(e.debit) > 0) === isLmeDebit)) ||
-              (refKey && e.reference && e.reference.trim().toLowerCase() === refKey && ((Number(e.debit) > 0) === isLmeDebit))
-          );
+          const lmeAmt = isLmeDebit ? Number(lme.debit) || 0 : Number(lme.credit) || 0;
+          const lmeDate = toInputDateFormat(lme.date);
+
+          // Match strictly by exact manual entry ID or exact synced content (NEVER overwrite unrelated Advances or Receipts by challan_id/voucher_no)
+          const existingIdx = mergedEntries.findIndex((e: any) => {
+            if (e.id === lme.id || (e.manual_id && e.manual_id === lme.id)) return true;
+            if (!hasServerLedger) return false;
+            const eIsDebit = (Number(e.debit) || 0) > 0;
+            const eAmt = eIsDebit ? Number(e.debit) || 0 : Number(e.credit) || 0;
+            const sameSideAndAmt = eIsDebit === isLmeDebit && Math.abs(eAmt - lmeAmt) < 0.01;
+            const sameLink =
+              (lme.challan_id && e.challan_id && String(e.challan_id).toLowerCase() === String(lme.challan_id).toLowerCase()) ||
+              (refKey && e.reference && String(e.reference).trim().toLowerCase() === refKey);
+            return sameSideAndAmt && sameLink && toInputDateFormat(e.date) === lmeDate && e.source_type === 'manual';
+          });
 
           if (existingIdx >= 0) {
+            if (hasServerLedger) {
+              // Server already owns this manual entry — clean stale local cache copy so it never duplicates
+              removeLocalManualEntry(lme.id);
+              return;
+            }
             if (lme.particulars) mergedEntries[existingIdx].particulars = cleanTallyParticulars(lme.particulars, isLmeDebit);
             if (lme.site_name) mergedEntries[existingIdx].site_name = lme.site_name;
-            if (lme.date) mergedEntries[existingIdx].date = toInputDateFormat(lme.date);
+            if (lme.date) mergedEntries[existingIdx].date = lmeDate;
             if (Number(lme.debit) > 0 || Number(lme.credit) > 0) {
               mergedEntries[existingIdx].debit = Number(lme.debit) || 0;
               mergedEntries[existingIdx].credit = Number(lme.credit) || 0;
@@ -1111,7 +1132,7 @@ function MasterPartyLedgerContent() {
           } else {
             mergedEntries.push({
               id: lme.id,
-              date: toInputDateFormat(lme.date),
+              date: lmeDate,
               particulars: cleanTallyParticulars(lme.particulars, isLmeDebit),
               reference: lme.voucher_no,
               voucher_type: isLmeDebit ? 'sales_gst' : 'receipt',
@@ -1839,8 +1860,8 @@ function MasterPartyLedgerContent() {
       if (chIdL) {
         creditsByChallanId.set(chIdL, (creditsByChallanId.get(chIdL) || 0) + cr);
         if (isAdv) hasAdvCreditByChallanId.add(chIdL);
-      }
-      if (refL) {
+      } else if (refL) {
+        // Only fall back to voucher reference matching when entry has no explicit challan_id link
         creditsByChallanRef.set(refL, (creditsByChallanRef.get(refL) || 0) + cr);
         if (isAdv) hasAdvCreditByChallanRef.add(refL);
       }
@@ -1855,10 +1876,7 @@ function MasterPartyLedgerContent() {
     const calcChallanDue = (chId: string, vchNo: string, totalAmt: number, challanAdvance?: number | null) => {
       const idL = (chId || '').trim().toLowerCase();
       const refL = (vchNo || '').trim().toLowerCase();
-      let paid = (idL ? (creditsByChallanId.get(idL) || 0) : 0);
-      // Avoid double counting if both id and ref map exist; take max of id-linked or ref-linked credits
-      const refPaid = refL ? (creditsByChallanRef.get(refL) || 0) : 0;
-      if (refPaid > paid) paid = refPaid;
+      let paid = (idL ? (creditsByChallanId.get(idL) || 0) : 0) + (refL ? (creditsByChallanRef.get(refL) || 0) : 0);
       // Include challan's advance_payment when challan is not yet approved or no advance credit row matched yet
       const adv = Number(challanAdvance) || 0;
       const hasAdvAlready = (idL && hasAdvCreditByChallanId.has(idL)) || (refL && hasAdvCreditByChallanRef.has(refL));
@@ -3242,6 +3260,7 @@ function MasterPartyLedgerContent() {
         method: 'POST',
         headers,
         body: JSON.stringify({
+          id: newEntry.id,
           customer_id: custId,
           customer_name: custName || undefined,
           date: safeDate,
@@ -3258,6 +3277,8 @@ function MasterPartyLedgerContent() {
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         showToast(errData.error || 'Failed to save ledger entry to server', 'error');
+      } else {
+        removeLocalManualEntry(newEntry.id);
       }
 
       await fetchLedger(true);
@@ -3352,20 +3373,23 @@ function MasterPartyLedgerContent() {
         });
       }
 
-      // Update local storage persistence
-      saveLocalManualEntry({
-        id: editingEntry.id,
-        customer_id: selectedCustomer?.id || selectedCustomerId,
-        customer_name: (selectedCustomer?.name || selectedCustomer?.business_name || '').trim() || undefined,
-        date: toInputDateFormat(editEntryDate),
-        particulars: formattedParticulars,
-        payment_type: editEntryType,
-        voucher_no: editEntryVoucherNo.trim(),
-        debit: isDebit ? numAmt : 0,
-        credit: !isDebit ? numAmt : 0,
-        site_name: editEntrySiteName.trim() || undefined,
-        challan_id: editingEntry.challan_id,
-      });
+      // Update local storage ONLY if an offline manual entry with this exact manual ID already exists
+      const localTargetId = editingEntry.manual_id || (editingEntry.id && !editingEntry.id.startsWith('led_') ? editingEntry.id : '');
+      if (localTargetId && getLocalManualEntries().some((e) => e.id === localTargetId)) {
+        saveLocalManualEntry({
+          id: localTargetId,
+          customer_id: selectedCustomer?.id || selectedCustomerId,
+          customer_name: (selectedCustomer?.name || selectedCustomer?.business_name || '').trim() || undefined,
+          date: toInputDateFormat(editEntryDate),
+          particulars: formattedParticulars,
+          payment_type: editEntryType,
+          voucher_no: editEntryVoucherNo.trim(),
+          debit: isDebit ? numAmt : 0,
+          credit: !isDebit ? numAmt : 0,
+          site_name: editEntrySiteName.trim() || undefined,
+          challan_id: editingEntry.challan_id,
+        });
+      }
 
       const token = getClientAuthToken();
       const headers: Record<string, string> = {
@@ -3399,6 +3423,7 @@ function MasterPartyLedgerContent() {
         return;
       }
 
+      removeLocalManualEntry(editingEntry.id, undefined, undefined, editingEntry.manual_id);
       showToast('Ledger entry updated successfully!');
       setShowEditEntryModal(false);
       setEditingEntry(null);
