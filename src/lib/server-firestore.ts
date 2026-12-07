@@ -216,7 +216,7 @@ export async function fetchAllChallansFromFirestore(includeDeleted = false): Pro
   try {
     const [supaDoc, supaDocs] = await Promise.all([
       fetchDocFromSupabase('challans', 'all_challans').catch(() => null),
-      fetchCollectionDocsFromSupabase('challans').catch(() => []),
+      fetchCollectionDocsFromSupabase('challans', ['all_challans', 'deleted_ids', 'sequence_counters']).catch(() => []),
     ]);
     if (supaDoc && Array.isArray(supaDoc.list) && supaDoc.list.length > 0) {
       supabaseHasBundle = true;

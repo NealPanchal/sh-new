@@ -14,9 +14,7 @@ import {
   safeReadDataFile,
   safeWriteDataFile,
   safeWriteDataFileAsync,
-  syncFromFirestoreIfCold,
   readRuntimeTmpDataFile,
-  isDataFileHydrated,
 } from '@/lib/server-storage';
 import { sortChallansByNumber } from '@/lib/utils';
 import {
@@ -268,12 +266,16 @@ function invalidateChallansCache() {
 
 async function mergeLocalAndRemoteChallans(includeDeleted = false): Promise<{ list: any[]; deletedIds: Set<string>; cloudSynced: boolean }> {
   const map = new Map<string, any>();
-  const deletedIds = await getDeletedChallanIds();
+  let deletedIds = new Set<string>();
   let cloudSynced = false;
 
   try {
-    // Authoritative cloud read first (Supabase + Firestore fallback) so old Git seed files never resurrect
-    const remote = await fetchAllChallansFromFirestore(true);
+    // Authoritative cloud read in parallel (Supabase + Firestore fallback) so old Git seed files never resurrect
+    const [delIds, remote] = await Promise.all([
+      getDeletedChallanIds(),
+      fetchAllChallansFromFirestore(true),
+    ]);
+    deletedIds = delIds;
     if (Array.isArray(remote) && remote.length > 0) {
       cloudSynced = true;
     }
@@ -845,7 +847,7 @@ export async function POST(req: NextRequest) {
 
     const validChallan = validationResult.data;
     // Always merge Cloud DB + local DB so all 10 concurrent users share exact global numbering
-    const { list: mergedList } = await mergeLocalAndRemoteChallans(true);
+    const { list: mergedList, deletedIds } = await mergeLocalAndRemoteChallans(true);
     const challans = await deduplicateAndRepairChallanNumbers(mergedList, false);
     const idx = challans.findIndex((c) => c.id === validChallan.id);
 
@@ -1125,13 +1127,18 @@ export async function POST(req: NextRequest) {
       console.warn('Cloud individual challan save note:', remoteErr);
     }
 
-    // 2. Fast Cross-Lambda Race Guard on New Creation (single Supabase check, <200ms):
+    // 2. Fast Cross-Lambda Race Guard on New Creation (individual rows only, excluding 700KB+ bundle):
     // If concurrent Lambdas claimed the same number within ms, deterministic tie-breaker keeps earliest and bumps others.
+    let freshRemote: any[] = [];
     if (idx < 0) {
       try {
         await new Promise((r) => setTimeout(r, 40));
-        const supaDocs = await fetchCollectionDocsFromSupabase('challans').catch(() => []);
-        const freshRemote = Array.isArray(supaDocs)
+        const supaDocs = await fetchCollectionDocsFromSupabase('challans', [
+          'all_challans',
+          'deleted_ids',
+          'sequence_counters',
+        ]).catch(() => []);
+        freshRemote = Array.isArray(supaDocs)
           ? supaDocs.filter((d: any) => d && d.id && d.id !== 'all_challans' && !String(d.id).startsWith('seq_') && d.challan_number)
           : [];
         const conflicting = freshRemote.filter(
@@ -1186,25 +1193,28 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 3. Authoritative bundle persistence: Non-destructive merge with Supabase all_challans before saving
-    // so concurrent Lambdas or partial reads can NEVER drop existing challans
+    // 3. Authoritative bundle persistence: reuse merged list + any concurrent individual rows from race check
     let bundleSaved = false;
+    const shouldSyncSequences = isNewCreation || finalRecord.challan_number !== previousChallanNumber;
     try {
-      const supaBundle = await fetchDocFromSupabase('challans', 'all_challans').catch(() => null);
-      const deletedSet = await getDeletedChallanIds();
-      if (supaBundle && Array.isArray(supaBundle.list)) {
+      if (freshRemote.length > 0) {
         const currentIds = new Set(challans.map((c: any) => c.id));
-        for (const existingC of supaBundle.list) {
-          if (existingC?.id && !currentIds.has(existingC.id) && !deletedSet.has(existingC.id)) {
-            challans.push(existingC);
-            currentIds.add(existingC.id);
+        for (const rc of freshRemote) {
+          if (rc?.id && rc.id !== finalRecord.id && !currentIds.has(rc.id) && !deletedIds.has(rc.id)) {
+            challans.push(rc);
+            currentIds.add(rc.id);
           }
         }
       }
       const fIdx = challans.findIndex((c: any) => c.id === finalRecord.id);
       if (fIdx >= 0) challans[fIdx] = finalRecord;
       else challans.push(finalRecord);
-      bundleSaved = await safeWriteDataFileAsync('challans.json', challans);
+
+      const [writeOk] = await Promise.all([
+        safeWriteDataFileAsync('challans.json', challans),
+        shouldSyncSequences ? syncSequenceCountersFromChallans(challans) : Promise.resolve(),
+      ]);
+      bundleSaved = writeOk;
     } catch (writeErr) {
       console.warn('Async writeDb skipped:', writeErr);
     }
@@ -1214,28 +1224,6 @@ export async function POST(req: NextRequest) {
         { success: false, error: 'Failed to persist challan to cloud database. Please retry.' },
         { status: 503 }
       );
-    }
-
-    // Sync sequence counter snapshot from live challans list whenever created or renumbered
-    if (isNewCreation || finalRecord.challan_number !== previousChallanNumber) {
-      await syncSequenceCountersFromChallans(challans);
-    }
-
-    // Auto-sync customer master & customer sites ONLY after hydrating from Supabase so cold Lambdas never overwrite all_customers
-    try {
-      await Promise.all([
-        syncFromFirestoreIfCold('customers.json', [], true),
-        syncFromFirestoreIfCold('customer_sites.json', [], true),
-      ]).catch(() => {});
-      if (isDataFileHydrated('customers.json')) {
-        const { getAllCustomers, getSitesByCustomerId } = await import('@/lib/server-accounting');
-        getAllCustomers();
-        if (finalRecord.customer_id) {
-          getSitesByCustomerId(finalRecord.customer_id, challans, false);
-        }
-      }
-    } catch (syncErr) {
-      console.warn('Accounting auto-sync note:', syncErr);
     }
 
     return NextResponse.json({ success: true, challan: finalRecord });

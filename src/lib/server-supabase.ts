@@ -137,7 +137,8 @@ export async function fetchDocFromSupabase(
  * Universal collection fetcher from Supabase showhouse_store
  */
 export async function fetchCollectionDocsFromSupabase(
-  collection: string
+  collection: string,
+  excludeDocIds: string[] = []
 ): Promise<Record<string, any>[]> {
   if (!collection) return [];
   return withSupabaseTimeout(async () => {
@@ -145,10 +146,18 @@ export async function fetchCollectionDocsFromSupabase(
       const supabase = getSupabase();
       const cleanColl = String(collection).trim().toLowerCase();
 
-      const { data, error } = await supabase
+      let query = supabase
         .from('showhouse_store')
         .select('data')
         .eq('collection', cleanColl);
+
+      for (const exId of excludeDocIds) {
+        if (exId) {
+          query = query.neq('doc_id', String(exId).trim().toLowerCase());
+        }
+      }
+
+      const { data, error } = await query;
 
       if (error || !Array.isArray(data)) {
         return [];
