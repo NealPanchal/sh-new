@@ -662,7 +662,7 @@ export default function EditChallanPage() {
 
       if (updated) {
         showToast(`Challan ${challanNumber} updated successfully`);
-        router.push(`/challans/${challanId}`);
+        router.replace(`/challans/${challanId}`);
       } else {
         showToast('Failed to update challan', 'error');
       }
@@ -744,6 +744,7 @@ export default function EditChallanPage() {
         <div className="flex items-center gap-2">
           <Link
             href={`/challans/${challanId}`}
+            replace
             className="p-1.5 rounded-lg text-surface-500 hover:text-surface-900 hover:bg-surface-100 transition-colors"
           >
             <ArrowLeft size={18} />
@@ -1709,7 +1710,7 @@ export default function EditChallanPage() {
         message="Discard unsaved edits and return to challan view?"
         variant="warning"
         confirmLabel="Discard"
-        onConfirm={() => router.push(`/challans/${challanId}`)}
+        onConfirm={() => router.replace(`/challans/${challanId}`)}
         onCancel={() => setShowCancel(false)}
       />
     </div>

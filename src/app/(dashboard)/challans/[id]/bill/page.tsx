@@ -202,6 +202,7 @@ export default function ChallanBillPage() {
           <div className="flex items-center gap-2">
             <Link
               href={`/challans/${challan.id}`}
+              replace
               className="p-1.5 rounded-lg text-surface-500 hover:text-surface-900 hover:bg-surface-100 transition-colors"
               title="Back to Challan"
             >

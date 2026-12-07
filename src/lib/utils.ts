@@ -947,5 +947,54 @@ export function computeDimensionBasedLineTotals(params: {
   return { calculatedMeasure: '', baseAmount };
 }
 
+const NAV_HISTORY_KEY = 'showhouse_nav_stack';
+
+/**
+ * Records an in-app route visit into sessionStorage for deterministic Back navigation.
+ */
+export function recordNavigationVisit(fullRoute: string): void {
+  if (typeof window === 'undefined' || !fullRoute) return;
+  try {
+    const cleanPath = fullRoute.split('?')[0];
+    if (!cleanPath || cleanPath === '/login') return;
+    const raw = sessionStorage.getItem(NAV_HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    const stack: string[] = Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+    if (stack[stack.length - 1] === fullRoute) return;
+    stack.push(fullRoute);
+    if (stack.length > 30) stack.splice(0, stack.length - 30);
+    sessionStorage.setItem(NAV_HISTORY_KEY, JSON.stringify(stack));
+  } catch {}
+}
+
+/**
+ * Resolves the true prior in-app route while skipping transient forms/subpages (/new, /edit, /bill, /login).
+ */
+export function resolveSmartBackPath(
+  currentPathname: string,
+  fallbackPath: string,
+  ignorePatterns: RegExp[] = []
+): string {
+  if (typeof window === 'undefined') return fallbackPath;
+  try {
+    const raw = sessionStorage.getItem(NAV_HISTORY_KEY);
+    const stack: string[] = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(stack) || stack.length === 0) return fallbackPath;
+
+    const cleanCurrent = (currentPathname || '').split('?')[0];
+    for (let i = stack.length - 1; i >= 0; i--) {
+      const candidate = stack[i];
+      if (!candidate) continue;
+      const candPath = candidate.split('?')[0];
+      if (!candPath || candPath === '/login' || candPath === cleanCurrent) continue;
+      if (ignorePatterns.some((re) => re.test(candPath))) continue;
+      sessionStorage.setItem(NAV_HISTORY_KEY, JSON.stringify(stack.slice(0, i + 1)));
+      return candidate;
+    }
+  } catch {}
+  return fallbackPath;
+}
+
+
 
 

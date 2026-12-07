@@ -24,7 +24,7 @@ import {
   ExternalLink,
   Eye,
 } from 'lucide-react';
-import { formatPhone, formatDateIndian, cn, deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
+import { formatPhone, formatDateIndian, cn, deduplicateMaterialRates, normalizeSiteKey, resolveSmartBackPath } from '@/lib/utils';
 import { CustomerFormModal } from '@/components/customers/customer-form-modal';
 import { QuotationModal } from '@/components/quotations/quotation-modal';
 import { QuotationViewModal } from '@/components/quotations/quotation-view-modal';
@@ -354,7 +354,15 @@ export default function CustomerDetailPage() {
       <div className="flex items-center justify-between pb-2 border-b border-surface-200">
         <div className="flex items-center gap-2">
           <button
-            onClick={() => router.back()}
+            type="button"
+            onClick={() =>
+              router.push(
+                resolveSmartBackPath(`/customers/${customerId}`, '/customers', [
+                  /^\/challans\/new$/,
+                  /^\/quotations\/new$/,
+                ])
+              )
+            }
             className="p-1.5 rounded-lg text-surface-500 hover:text-surface-900 hover:bg-surface-100 cursor-pointer"
           >
             <ArrowLeft size={18} />

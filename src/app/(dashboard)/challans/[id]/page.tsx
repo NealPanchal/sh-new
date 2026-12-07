@@ -30,7 +30,7 @@ import {
   Lock,
   X,
 } from 'lucide-react';
-import { formatDateIndian, formatINR, formatPhone, amountToWords, cn } from '@/lib/utils';
+import { formatDateIndian, formatINR, formatPhone, amountToWords, cn, resolveSmartBackPath } from '@/lib/utils';
 import { Challan, ChallanStatus, PaymentMode } from '@/types';
 import { getCurrentUser, isEmployee, isAdmin } from '@/lib/auth';
 import {
@@ -590,7 +590,13 @@ export default function ChallanDetailPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => (typeof window !== 'undefined' && window.history.length > 1 ? router.back() : router.push('/challans'))}
+              onClick={() => {
+                const target = resolveSmartBackPath(`/challans/${challanId}`, '/challans', [
+                  new RegExp(`^/challans/${challanId}/(edit|bill)$`),
+                  /^\/challans\/new$/,
+                ]);
+                router.push(target);
+              }}
               className="p-1.5 rounded-lg text-surface-500 hover:text-surface-900 hover:bg-surface-100 transition-colors cursor-pointer"
               title="Back to previous page"
             >

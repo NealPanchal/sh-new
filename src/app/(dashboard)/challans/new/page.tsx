@@ -38,6 +38,7 @@ import {
   DIMENSION_UNIT_OPTIONS,
   getEditableChallanItemCode,
   computeDimensionBasedLineTotals,
+  resolveSmartBackPath,
 } from '@/lib/utils';
 import { UNIT_OPTIONS } from '@/lib/validations';
 import { ChallanItemFormData, UnitType, Customer, Product, CustomerSite, CustomerCreditStatus, Challan, Quotation, CustomerMaterialRate } from '@/types';
@@ -1275,7 +1276,7 @@ function CreateChallanContent() {
       } else {
         showToast(`Challan ${challan.challan_number} saved successfully!`);
       }
-      router.push(`/challans/${challan.id}`);
+      router.replace(`/challans/${challan.id}`);
     } catch (err) {
       showToast('Error saving challan', 'error');
     } finally {
@@ -1290,7 +1291,7 @@ function CreateChallanContent() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => (typeof window !== 'undefined' && window.history.length > 1 ? router.back() : router.push('/challans'))}
+            onClick={() => router.push(resolveSmartBackPath('/challans/new', '/challans'))}
             className="p-1.5 rounded-lg text-surface-500 hover:text-surface-900 hover:bg-surface-100 transition-colors cursor-pointer"
             title="Back to previous page"
           >

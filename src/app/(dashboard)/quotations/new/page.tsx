@@ -24,7 +24,7 @@ import {
   ChevronDown,
   ArrowRight,
 } from 'lucide-react';
-import { cn, deduplicateMaterialRates, deduplicateCustomerSites, normalizeSiteKey } from '@/lib/utils';
+import { cn, deduplicateMaterialRates, deduplicateCustomerSites, normalizeSiteKey, resolveSmartBackPath } from '@/lib/utils';
 import { UNIT_OPTIONS } from '@/lib/validations';
 import { Customer, CustomerSite, Quotation, QuotationItem, UnitType } from '@/types';
 import { getCurrentUser } from '@/lib/auth';
@@ -571,12 +571,12 @@ function CreateQuotationContent() {
         return;
       }
 
-      // If just saved or shared, redirect to customer or quotations
+      // If just saved or shared, replace route so Back doesn't bounce into form
       setTimeout(() => {
         if (saved.customer_id) {
-          router.push(`/customers/${saved.customer_id}`);
+          router.replace(`/customers/${saved.customer_id}`);
         } else {
-          router.push('/customers');
+          router.replace('/customers');
         }
       }, 700);
     } catch (err: any) {
@@ -594,7 +594,7 @@ function CreateQuotationContent() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => (typeof window !== 'undefined' && window.history.length > 1 ? router.back() : router.push('/quotations'))}
+            onClick={() => router.push(resolveSmartBackPath('/quotations/new', '/quotations'))}
             className="p-1.5 rounded-lg text-surface-500 hover:text-surface-900 hover:bg-surface-100 transition-colors cursor-pointer"
             title="Back to previous page"
           >

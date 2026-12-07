@@ -1,10 +1,12 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { usePathname } from 'next/navigation';
 import { BusinessProfile, Customer, Product, Challan, ChallanItem, DashboardStats, ChallanStatus, ShareStatus, ChallanActivityLog, AuthUser, Quotation, QuotationItem } from '@/types';
 import * as store from '@/lib/demo-store';
 import { getCurrentUser } from '@/lib/auth';
 import { getNextStaffPONumber as calcNextStaffPONumber } from '@/lib/po-sequence';
+import { recordNavigationVisit } from '@/lib/utils';
 
 interface AppContextType {
   // State
@@ -129,9 +131,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     profile: '',
   });
 
+  const pathname = usePathname();
+
   useEffect(() => {
     setCurrentUser(getCurrentUser());
   }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && pathname) {
+      recordNavigationVisit(pathname + (window.location.search || ''));
+    }
+  }, [pathname]);
 
   useEffect(() => {
     store.initDemoStore();
