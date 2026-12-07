@@ -72,36 +72,49 @@ export function formatStaffPhone(phone?: string | null): string {
 /**
  * Dynamically look up employee contact number from cache or profile
  */
-export function lookupStaffPhone(staffName?: string | null): string | undefined {
+export function lookupStaffPhone(
+  staffName?: string | null,
+  extraEmployees?: Array<{ name?: string | null; username?: string | null; phone?: string | null }>
+): string | undefined {
   if (!staffName) return undefined;
   const key = cleanStaffKey(staffName);
   if (!key) return undefined;
 
-  // 1. Try to read from localStorage cache (populated by Settings / API)
+  const matchInList = (list: any[]): { matched: boolean; phone?: string } => {
+    const found = list.find((e: any) => {
+      const eNameKey = cleanStaffKey(e?.name || '');
+      const eUserKey = cleanStaffKey(e?.username || '');
+      return (
+        (eNameKey && (eNameKey === key || key.includes(eNameKey) || eNameKey.includes(key))) ||
+        (eUserKey && (eUserKey === key || key.includes(eUserKey) || eUserKey.includes(key)))
+      );
+    });
+    if (!found) return { matched: false };
+    const formatted = found.phone && String(found.phone).trim() ? formatStaffPhone(found.phone) : '';
+    return { matched: true, phone: formatted || undefined };
+  };
+
+  // 1. Check explicitly supplied live employee list (e.g. from /api/employees)
+  if (Array.isArray(extraEmployees) && extraEmployees.length > 0) {
+    const res = matchInList(extraEmployees);
+    if (res.matched) return res.phone;
+  }
+
+  // 2. Try to read from localStorage cache (populated by Settings / AppProvider / /api/employees)
   if (typeof window !== 'undefined') {
     try {
       const raw = localStorage.getItem('showhouse_employee_cache');
       if (raw) {
         const list = JSON.parse(raw);
-        if (Array.isArray(list)) {
-          const found = list.find((e: any) => {
-            const eNameKey = cleanStaffKey(e.name || '');
-            const eUserKey = cleanStaffKey(e.username || '');
-            return (
-              (eNameKey && (eNameKey === key || key.includes(eNameKey) || eNameKey.includes(key))) ||
-              (eUserKey && (eUserKey === key || key.includes(eUserKey) || eUserKey.includes(key)))
-            );
-          });
-          if (found?.phone && String(found.phone).trim()) {
-            const formatted = formatStaffPhone(found.phone);
-            if (formatted) return formatted;
-          }
+        if (Array.isArray(list) && list.length > 0) {
+          const res = matchInList(list);
+          if (res.matched) return res.phone;
         }
       }
     } catch {}
   }
 
-  // 2. Check built-in fallback directory
+  // 3. Fallback directory only when live list & cache don't contain this staff member
   for (const [k, ph] of Object.entries(STAFF_PHONE_DIRECTORY)) {
     if (key === k || key.includes(k) || k.includes(key)) {
       return ph;
@@ -699,9 +712,9 @@ export function generateChallanPDF({
     const creator = (challan.prepared_by || challan.created_by || 'VRUSHANK').trim();
     const staffPhone = employeePhone || lookupStaffPhone(creator);
     const mobileText =
-      staffPhone && staffPhone.trim() && staffPhone.trim() !== '+91 93248 69306'
-        ? `${staffPhone.trim()} / +91 93248 69306`
-        : `+91 93248 69306`;
+      staffPhone && staffPhone.trim()
+        ? staffPhone.trim()
+        : '+91 93248 69306';
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(isA4 ? 6.8 : 5.6);

@@ -31,6 +31,7 @@ import {
   RefreshCw,
   Globe,
   Smartphone,
+  Phone,
 } from 'lucide-react';
 import { BusinessProfile, EmployeeAccount, SecurityAuditEntry, SecurityConfig } from '@/types';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -97,7 +98,10 @@ export default function SettingsPage() {
   const [savingAdminPassword, setSavingAdminPassword] = useState(false);
   const [adminPasswordSuccess, setAdminPasswordSuccess] = useState(false);
 
-  // Employee self-service password & row save states
+  // Employee self-service password, contact phone & row save states
+  const [empPhone, setEmpPhone] = useState('');
+  const [savingEmpPhone, setSavingEmpPhone] = useState(false);
+  const [empPhoneSuccess, setEmpPhoneSuccess] = useState(false);
   const [empCurrentPassword, setEmpCurrentPassword] = useState('');
   const [empNewPassword, setEmpNewPassword] = useState('');
   const [empConfirmPassword, setEmpConfirmPassword] = useState('');
@@ -751,6 +755,71 @@ export default function SettingsPage() {
     }
   };
 
+  useEffect(() => {
+    if (mounted && isEmployee && currentUser?.username) {
+      const uKey = currentUser.username.trim().toLowerCase();
+      fetch(`/api/employees?_t=${Date.now()}`, { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data?.success && Array.isArray(data.employees)) {
+            if (typeof window !== 'undefined' && data.employees.length > 0) {
+              localStorage.setItem('showhouse_employee_cache', JSON.stringify(data.employees));
+            }
+            const me = data.employees.find(
+              (e: any) =>
+                (e.username && e.username.trim().toLowerCase() === uKey) ||
+                (e.name && currentUser?.name && e.name.trim().toLowerCase() === currentUser.name.trim().toLowerCase())
+            );
+            if (me?.phone) setEmpPhone(me.phone);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [mounted, isEmployee, currentUser]);
+
+  const handleUpdateEmployeePhone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const digits = empPhone.replace(/[^0-9]/g, '');
+    if (empPhone.trim() && (digits.length < 10 || digits.length > 15)) {
+      showToast('Please enter a valid 10-digit mobile number', 'error');
+      return;
+    }
+    try {
+      setSavingEmpPhone(true);
+      const token = getClientAuthToken();
+      const res = await fetch('/api/employees', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          action: 'update_phone',
+          username: currentUser?.username,
+          phone: empPhone.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        showToast(data.error || 'Failed to update contact number', 'error');
+        return;
+      }
+      if (data.employee?.phone !== undefined) {
+        setEmpPhone(data.employee.phone);
+      }
+      if (typeof window !== 'undefined' && Array.isArray(data.employees) && data.employees.length > 0) {
+        localStorage.setItem('showhouse_employee_cache', JSON.stringify(data.employees));
+      }
+      setEmpPhoneSuccess(true);
+      setTimeout(() => setEmpPhoneSuccess(false), 5000);
+      showToast('Your contact number updated! It will appear on your Challans.', 'success');
+    } catch {
+      showToast('Error updating contact number', 'error');
+    } finally {
+      setSavingEmpPhone(false);
+    }
+  };
+
   const handleChangeEmployeePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!empNewPassword || empNewPassword.length < 6) {
@@ -855,6 +924,59 @@ export default function SettingsPage() {
               <span className="text-xs font-bold text-surface-700">Billing / Staff User</span>
             </div>
           </div>
+        </div>
+
+        {/* Employee Contact Phone Update Card */}
+        <div className="card p-6 space-y-4 border-2 border-emerald-500/25 shadow-xs">
+          <div className="flex items-center justify-between pb-2 border-b border-surface-100">
+            <div className="flex items-center gap-2.5 text-surface-900 font-bold text-base">
+              <div className="p-2 rounded-xl bg-emerald-100 text-emerald-700">
+                <Phone size={18} />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-surface-900">My Contact Number (Challan Mobile)</h3>
+                <p className="text-[11px] text-surface-500 font-normal">
+                  This number prints under &quot;PREPARED BY&quot; on every Challan &amp; PDF you prepare.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <form onSubmit={handleUpdateEmployeePhone} className="space-y-3 pt-1">
+            <div>
+              <label className="label text-xs font-bold text-surface-700">Contact / Mobile Number</label>
+              <input
+                type="tel"
+                value={empPhone}
+                onChange={(e) => setEmpPhone(e.target.value)}
+                placeholder="e.g. +91 98765 43210"
+                className="input text-xs w-full font-mono"
+              />
+              <span className="text-[10px] text-surface-400 mt-1 block">
+                Enter your 10-digit mobile number (visible to customers on your challans)
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              {empPhoneSuccess ? (
+                <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-1 rounded-md inline-flex items-center gap-1">
+                  <Check size={14} />
+                  <span>Contact Number Saved!</span>
+                </span>
+              ) : (
+                <span />
+              )}
+
+              <button
+                type="submit"
+                disabled={savingEmpPhone}
+                className="btn-primary text-xs py-2 px-5 flex items-center justify-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
+              >
+                <Save size={14} />
+                <span>{savingEmpPhone ? 'Saving...' : 'Save Contact Number'}</span>
+              </button>
+            </div>
+          </form>
         </div>
 
         {/* Employee Password Change Card */}

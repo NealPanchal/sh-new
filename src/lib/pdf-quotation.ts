@@ -482,9 +482,9 @@ export function exportQuotationToPDF(
   bankY = prepDividerY + (isA4 ? 3.2 : 2.8);
   const staffPhone = lookupStaffPhone(creator);
   const mobileText =
-    staffPhone && staffPhone.trim() && staffPhone.trim() !== '+91 93248 69306'
-      ? `${staffPhone.trim()} / +91 93248 69306`
-      : `+91 93248 69306`;
+    staffPhone && staffPhone.trim()
+      ? staffPhone.trim()
+      : '+91 93248 69306';
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(isA4 ? 6.8 : 5.6);

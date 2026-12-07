@@ -6,6 +6,7 @@ import { formatPhone, cleanChallanItemDescription, extractItemOfficeDetails, res
 import { SHOWHOUSE_EMBLEM_BASE64 } from '@/lib/logo-data';
 import { SHOWHOUSE_PAYMENT_QR_BASE64 } from '@/lib/payment-qr';
 import { PaidRubberStamp } from '@/components/accounting/paid-rubber-stamp';
+import { lookupStaffPhone } from '@/lib/pdf';
 
 interface OfficialChallanDocumentProps {
   challan: Challan;
@@ -99,12 +100,42 @@ export function OfficialChallanDocument({
       ? Number(challan.total_amount)
       : Math.round((taxableSubtotal + cgstAmount + sgstAmount + additional9Amount) * 100) / 100;
 
-  // Staff and Client details
-  const creator = (challan.created_by || challan.prepared_by || 'VRUSHANK').toUpperCase();
-  const staffPhone =
-    creator === 'VRUSHANK'
-      ? '+91 93248 69306 / +91 81692 14522'
-      : '+91 93248 69306';
+  const [staffEmployees, setStaffEmployees] = React.useState<Array<{ name?: string; username?: string; phone?: string }>>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem('showhouse_employee_cache');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {}
+    }
+    return [];
+  });
+
+  React.useEffect(() => {
+    let active = true;
+    fetch(`/api/employees?_t=${Date.now()}`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.success || !Array.isArray(data.employees)) return;
+        setStaffEmployees(data.employees);
+        try {
+          if (typeof window !== 'undefined' && data.employees.length > 0) {
+            localStorage.setItem('showhouse_employee_cache', JSON.stringify(data.employees));
+          }
+        } catch {}
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Staff and Client details (use live Settings contact number for the creator)
+  const creatorRaw = (challan.prepared_by || challan.created_by || 'VRUSHANK').trim();
+  const creator = creatorRaw.toUpperCase();
+  const staffPhone = lookupStaffPhone(creatorRaw, staffEmployees) || '+91 93248 69306';
 
   const clientName = (challan.customer_name || 'CLIENT').toUpperCase();
   const clientPhone = challan.customer_phone ? formatPhone(challan.customer_phone) : '';

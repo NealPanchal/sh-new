@@ -417,3 +417,68 @@ export function getEmployeePhone(nameOrUsername?: string | null): string | undef
   const emp = findEmployeeByName(nameOrUsername);
   return emp?.phone?.trim() || undefined;
 }
+
+/**
+ * Update a staff member's contact number in Supabase, Firestore, and local cache.
+ */
+export async function updateEmployeePhoneAsync(
+  usernameOrId: string,
+  newPhone: string
+): Promise<{ success: boolean; employee?: EmployeeAccount; employees?: EmployeeAccount[]; error?: string }> {
+  const cleanPhone = String(newPhone || '').trim();
+  const digits = cleanPhone.replace(/[^0-9]/g, '');
+  if (cleanPhone && (digits.length < 10 || digits.length > 15)) {
+    return { success: false, error: 'Please enter a valid 10-digit mobile number' };
+  }
+
+  let formattedPhone = cleanPhone;
+  if (digits.length === 10) {
+    formattedPhone = `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
+  } else if (digits.length === 12 && digits.startsWith('91')) {
+    const ten = digits.slice(2);
+    formattedPhone = `+91 ${ten.slice(0, 5)} ${ten.slice(5)}`;
+  }
+
+  const current = await getEmployeeAccountsAsync();
+  const cleanKey = usernameOrId.trim().toLowerCase();
+  let found = false;
+
+  const updated = current.map((emp) => {
+    if (
+      emp.id === usernameOrId ||
+      emp.username.trim().toLowerCase() === cleanKey ||
+      emp.name.trim().toLowerCase() === cleanKey
+    ) {
+      found = true;
+      return {
+        ...emp,
+        phone: formattedPhone,
+      };
+    }
+    return emp;
+  });
+
+  if (!found) {
+    return { success: false, error: `Employee "${usernameOrId}" not found` };
+  }
+
+  const saved = await saveEmployeeAccountsAsync(updated);
+  if (!saved) {
+    return { success: false, error: 'Failed to save updated phone number to database' };
+  }
+
+  const updatedEmp = updated.find(
+    (e) =>
+      e.id === usernameOrId ||
+      e.username.trim().toLowerCase() === cleanKey ||
+      e.name.trim().toLowerCase() === cleanKey
+  );
+
+  if (updatedEmp) {
+    try {
+      await saveDocToFirestoreRest('employees', updatedEmp.username.trim().toLowerCase(), updatedEmp);
+    } catch {}
+  }
+
+  return { success: true, employee: updatedEmp, employees: updated };
+}

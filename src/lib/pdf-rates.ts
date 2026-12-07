@@ -8,6 +8,7 @@ import { CustomerMaterialRate, BusinessProfile } from '@/types';
 import { formatDateIndian, formatPhone, resolveSiteInchargeDetails } from '@/lib/utils';
 import { SHOWHOUSE_EMBLEM_BASE64 } from '@/lib/logo-data';
 import { SHOWHOUSE_PAYMENT_QR_BASE64 } from '@/lib/payment-qr';
+import { lookupStaffPhone } from '@/lib/pdf';
 
 export interface ExportRatesPDFOptions {
   customerName: string;
@@ -485,6 +486,7 @@ export function exportCustomerRatesToPDF(options: ExportRatesPDFOptions) {
   // Staff Prepared By & Mobile
   bankY = prepDividerY + (isA4 ? 3.0 : 2.8);
   const creator = preparedBy || 'VRUSHANK';
+  const ratesStaffPhone = lookupStaffPhone(creator) || '+91 93248 69306';
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(isA4 ? 6.4 : 5.6);
   doc.text(`PREPARED BY : ${creator.toUpperCase()}`, leftX, bankY);
@@ -492,7 +494,7 @@ export function exportCustomerRatesToPDF(options: ExportRatesPDFOptions) {
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(isA4 ? 6.0 : 5.3);
-  doc.text(`MOBILE : +91 93248 69306`, leftX, bankY);
+  doc.text(`MOBILE : ${ratesStaffPhone}`, leftX, bankY);
   bankY += isA4 ? 2.8 : 2.6;
   doc.text(`EMAIL : forshowhouse@gmail.com`, leftX, bankY);
 

@@ -7,6 +7,7 @@ import {
   saveEmployeeAccountsAsync,
   updateEmployeePassword,
   updateEmployeePasswordAsync,
+  updateEmployeePhoneAsync,
 } from '@/lib/employee-accounts';
 import { invalidateDataCache } from '@/lib/server-storage';
 import { deleteDocFromFirestoreRest } from '@/lib/server-firestore';
@@ -113,6 +114,71 @@ export async function POST(req: NextRequest) {
         success: true,
         message: `Password updated successfully for ${updateResult.employee?.name || targetUser}!`,
         employee: updateResult.employee,
+      });
+    }
+
+    // Self-service or Admin contact phone update for a staff member
+    if (body.action === 'update_phone') {
+      const targetUser = String(body.employeeId || body.username || session.username || '').trim();
+      const newPhone = String(body.phone ?? '');
+
+      if (!targetUser) {
+        return NextResponse.json(
+          { success: false, error: 'Target employee identifier is required.' },
+          { status: 400 }
+        );
+      }
+
+      if (session.role !== 'admin') {
+        const isSelf = session.username.trim().toLowerCase() === targetUser.toLowerCase();
+        if (!isSelf) {
+          return NextResponse.json(
+            { success: false, error: 'Permission denied. Staff can only update their own phone number.' },
+            { status: 403 }
+          );
+        }
+      }
+
+      const phoneResult = await updateEmployeePhoneAsync(targetUser, newPhone);
+      if (!phoneResult.success) {
+        return NextResponse.json({ success: false, error: phoneResult.error }, { status: 400 });
+      }
+
+      invalidateDataCache('employees.json');
+
+      recordSecurityAuditLog({
+        username: session.username,
+        name: session.name,
+        role: session.role,
+        ip,
+        user_agent: userAgent,
+        status: 'success',
+        note: `Contact number updated for @${phoneResult.employee?.username || targetUser} (${phoneResult.employee?.phone || 'cleared'})`,
+      });
+
+      const safeList = (phoneResult.employees || []).map((a) => ({
+        id: a.id,
+        name: a.name,
+        username: a.username,
+        phone: a.phone || '',
+        po_prefix: a.po_prefix || '',
+        is_active: a.is_active,
+        role: a.role,
+      }));
+
+      return NextResponse.json({
+        success: true,
+        message: `Contact number updated for ${phoneResult.employee?.name || targetUser}!`,
+        employee: phoneResult.employee
+          ? {
+              id: phoneResult.employee.id,
+              name: phoneResult.employee.name,
+              username: phoneResult.employee.username,
+              phone: phoneResult.employee.phone || '',
+              po_prefix: phoneResult.employee.po_prefix || '',
+            }
+          : undefined,
+        employees: safeList,
       });
     }
 
