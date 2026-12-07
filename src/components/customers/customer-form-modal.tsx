@@ -140,7 +140,7 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
       name: cleanBusiness,
       business_name: cleanBusiness,
       contact_person: cleanContact,
-      phone: data.phone,
+      phone: data.phone.trim(),
       email: data.email?.trim() || null,
       customer_type: isArch ? ('architect' as const) : ('client' as const),
       is_architect: isArch,
@@ -305,7 +305,6 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
                   {...register('phone')}
                   className={`input flex-1 ${errors.phone ? 'input-error' : ''}`}
                   placeholder="9876543210"
-                  maxLength={10}
                 />
               </div>
               {errors.phone && <p className="error-text">{errors.phone.message}</p>}

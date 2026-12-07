@@ -27,14 +27,8 @@ export const customerSchema = z.object({
   contact_person: z.string().min(1, 'Contact person is required').max(100),
   phone: z
     .string()
-    .min(10, 'Phone number is required')
-    .refine((val) => {
-      const cleaned = val.replace(/\D/g, '');
-      if (cleaned.length === 10) return indianPhoneRegex.test(cleaned);
-      if (cleaned.length === 12 && cleaned.startsWith('91'))
-        return indianPhoneRegex.test(cleaned.slice(2));
-      return false;
-    }, 'Enter a valid 10-digit Indian mobile number'),
+    .trim()
+    .min(1, 'Phone number is required'),
   email: z.string().email('Enter a valid email').optional().or(z.literal('')),
   customer_type: z.enum(['client', 'architect']).default('client').optional(),
   is_architect: z.boolean().optional(),
@@ -95,14 +89,8 @@ export const businessSetupSchema = z.object({
   address: z.string().min(1, 'Address is required').max(500),
   phone: z
     .string()
-    .min(10, 'Phone number is required')
-    .refine((val) => {
-      const cleaned = val.replace(/\D/g, '');
-      if (cleaned.length === 10) return indianPhoneRegex.test(cleaned);
-      if (cleaned.length === 12 && cleaned.startsWith('91'))
-        return indianPhoneRegex.test(cleaned.slice(2));
-      return false;
-    }, 'Enter a valid 10-digit Indian mobile number'),
+    .trim()
+    .min(1, 'Phone number is required'),
   email: z.string().email('Enter a valid email').optional().or(z.literal('')),
   gstin: z
     .string()
