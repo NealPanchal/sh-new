@@ -13,7 +13,7 @@ export type ChallanStatus =
   | 'void';
 
 export type ShareStatus = 'not_shared' | 'share_initiated' | 'user_marked_sent' | 'failed';
-export type UnitType = 'sheets' | 'pieces' | 'boxes' | 'bundles' | 'sq.ft' | 'running ft' | 'running meter' | 'nos';
+export type UnitType = 'sheets' | 'pieces' | 'boxes' | 'bundles' | 'kilos' | 'sq.ft' | 'running ft' | 'running meter' | 'nos';
 
 export type UserRole = 'admin' | 'accountant' | 'employee';
 

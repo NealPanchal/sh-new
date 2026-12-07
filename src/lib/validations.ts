@@ -5,6 +5,7 @@ export const UNIT_OPTIONS = [
   'pieces',
   'boxes',
   'bundles',
+  'kilos',
   'sq.ft',
   'running ft',
   'running meter',

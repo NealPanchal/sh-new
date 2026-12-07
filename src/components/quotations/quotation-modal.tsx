@@ -606,6 +606,7 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
                         <option value="running ft">running ft</option>
                         <option value="running meter">running meter</option>
                         <option value="bundles">bundles</option>
+                        <option value="kilos">kilos</option>
                         <option value="nos">nos</option>
                       </select>
                     </td>
