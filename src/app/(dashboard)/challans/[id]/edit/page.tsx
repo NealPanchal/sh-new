@@ -272,24 +272,11 @@ export default function EditChallanPage() {
         return;
       }
 
-      // 2. Direct Firestore fallback
-      try {
-        const { fetchSingleChallanFromFirebase } = await import('@/lib/firebase-service');
-        const remote = await fetchSingleChallanFromFirebase(challanId);
-        if (remote && !isCancelled) {
-          const { syncFromFirebase } = await import('@/lib/demo-store');
-          syncFromFirebase([remote]);
-          populateChallan(remote);
-          return;
-        }
-      } catch (err) {
-        console.warn('Edit page direct Firestore fetch note:', err);
-      }
-
-      // 3. Server API fallback
+      // 2. Server API FIRST (authoritative & up-to-date)
       try {
         const res = await fetch(`/api/challans?id=${encodeURIComponent(challanId)}`, {
           credentials: 'same-origin',
+          cache: 'no-store',
         });
         if (res.ok) {
           const json = await res.json();
@@ -302,6 +289,20 @@ export default function EditChallanPage() {
         }
       } catch (err) {
         console.warn('Edit page server API fetch note:', err);
+      }
+
+      // 3. Direct Firestore fallback
+      try {
+        const { fetchSingleChallanFromFirebase } = await import('@/lib/firebase-service');
+        const remote = await fetchSingleChallanFromFirebase(challanId);
+        if (remote && !isCancelled) {
+          const { syncFromFirebase } = await import('@/lib/demo-store');
+          syncFromFirebase([remote]);
+          populateChallan(remote);
+          return;
+        }
+      } catch (err) {
+        console.warn('Edit page direct Firestore fetch note:', err);
       }
 
       if (!isCancelled) {
@@ -640,7 +641,11 @@ export default function EditChallanPage() {
       );
 
       if (updated) {
-        showToast(`Challan ${challanNumber} updated successfully`);
+        if ((updated as any).__serverSaved === false) {
+          showToast(`Challan ${challanNumber} updated locally — cloud sync retrying automatically`, 'info');
+        } else {
+          showToast(`Challan ${challanNumber} updated successfully`);
+        }
         router.replace(`/challans/${challanId}`);
       } else {
         showToast('Failed to update challan', 'error');

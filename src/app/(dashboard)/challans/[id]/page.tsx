@@ -251,31 +251,27 @@ export default function ChallanDetailPage() {
     let isCancelled = false;
 
     async function loadChallan() {
-      // 1. Try local cache
+      // 1. Try local cache first
       const local = getChallan(challanId);
-      if (local) {
-        if (!isCancelled) {
-          setChallan(local);
-          setPageLoading(false);
-        }
+      const localTs = local ? new Date(local.updated_at || local.created_at || 0).getTime() : 0;
+      if (local && !isCancelled) {
+        setChallan(local);
+        setPageLoading(false);
       }
 
-      // 2. Fetch single challan directly from Cloud Firestore (vital for cold mobile loads & multi-device sync)
-      try {
-        const { fetchSingleChallanFromFirebase } = await import('@/lib/firebase-service');
-        const remote = await fetchSingleChallanFromFirebase(challanId);
-        if (remote && !isCancelled) {
-          const { syncFromFirebase } = await import('@/lib/demo-store');
-          syncFromFirebase([remote]);
+      const applyIfNewer = async (remote: Challan | null): Promise<boolean> => {
+        if (!remote || isCancelled) return false;
+        const { syncFromFirebase } = await import('@/lib/demo-store');
+        syncFromFirebase([remote]);
+        const remoteTs = new Date(remote.updated_at || remote.created_at || 0).getTime();
+        if (!local || remoteTs > localTs) {
           setChallan(remote);
           setPageLoading(false);
-          return;
         }
-      } catch (err) {
-        console.warn('Direct Firestore fetch attempt note:', err);
-      }
+        return true;
+      };
 
-      // 3. Fallback to Server API /api/challans?id=...
+      // 2. Fetch authoritative Server API /api/challans?id=... FIRST (never overwrite fresh edit with stale Firestore)
       try {
         const { getClientAuthToken } = await import('@/lib/auth');
         const token = getClientAuthToken();
@@ -284,15 +280,12 @@ export default function ChallanDetailPage() {
 
         const res = await fetch(`/api/challans?id=${encodeURIComponent(challanId)}`, {
           credentials: 'same-origin',
+          cache: 'no-store',
           headers,
         });
         if (res.ok) {
           const json = await res.json();
-          if (json.success && json.challan && !isCancelled) {
-            const { syncFromFirebase } = await import('@/lib/demo-store');
-            syncFromFirebase([json.challan]);
-            setChallan(json.challan);
-            setPageLoading(false);
+          if (json.success && json.challan && (await applyIfNewer(json.challan))) {
             return;
           }
         }
@@ -300,16 +293,25 @@ export default function ChallanDetailPage() {
         console.warn('API challans fetch attempt note:', err);
       }
 
+      // 3. Fallback to Cloud Firestore ONLY if Server API didn't return it (and respect timestamp order)
+      try {
+        const { fetchSingleChallanFromFirebase } = await import('@/lib/firebase-service');
+        const remote = await fetchSingleChallanFromFirebase(challanId);
+        if (await applyIfNewer(remote)) {
+          return;
+        }
+      } catch (err) {
+        console.warn('Direct Firestore fetch attempt note:', err);
+      }
+
       // 4. Fallback to public endpoint /api/public/challan?id=...
       try {
-        const res = await fetch(`/api/public/challan?id=${encodeURIComponent(challanId)}`);
+        const res = await fetch(`/api/public/challan?id=${encodeURIComponent(challanId)}`, {
+          cache: 'no-store',
+        });
         if (res.ok) {
           const json = await res.json();
-          if (json.success && json.challan && !isCancelled) {
-            const { syncFromFirebase } = await import('@/lib/demo-store');
-            syncFromFirebase([json.challan]);
-            setChallan(json.challan);
-            setPageLoading(false);
+          if (json.success && json.challan && (await applyIfNewer(json.challan))) {
             return;
           }
         }

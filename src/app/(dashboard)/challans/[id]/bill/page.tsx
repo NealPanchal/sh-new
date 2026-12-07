@@ -54,45 +54,49 @@ export default function ChallanBillPage() {
     async function loadChallan() {
       // 1. Try local cache
       const found = getChallan(challanId);
-      if (found) {
-        if (!isCancelled) {
-          initChallanFields(found);
-          setPageLoading(false);
-        }
+      const localTs = found ? new Date(found.updated_at || found.created_at || 0).getTime() : 0;
+      if (found && !isCancelled) {
+        initChallanFields(found);
+        setPageLoading(false);
       }
 
-      // 2. Fetch from Cloud Firestore
-      try {
-        const { fetchSingleChallanFromFirebase } = await import('@/lib/firebase-service');
-        const remote = await fetchSingleChallanFromFirebase(challanId);
-        if (remote && !isCancelled) {
-          const { syncFromFirebase } = await import('@/lib/demo-store');
-          syncFromFirebase([remote]);
+      const applyIfNewer = async (remote: Challan | null): Promise<boolean> => {
+        if (!remote || isCancelled) return false;
+        const { syncFromFirebase } = await import('@/lib/demo-store');
+        syncFromFirebase([remote]);
+        const remoteTs = new Date(remote.updated_at || remote.created_at || 0).getTime();
+        if (!found || remoteTs > localTs) {
           initChallanFields(remote);
           setPageLoading(false);
-          return;
         }
-      } catch (err) {
-        console.warn('Bill page direct Firestore fetch note:', err);
-      }
+        return true;
+      };
 
-      // 3. Fallback to server API
+      // 2. Server API first (authoritative & up-to-date)
       try {
         const res = await fetch(`/api/challans?id=${encodeURIComponent(challanId)}`, {
           credentials: 'same-origin',
+          cache: 'no-store',
         });
         if (res.ok) {
           const json = await res.json();
-          if (json.success && json.challan && !isCancelled) {
-            const { syncFromFirebase } = await import('@/lib/demo-store');
-            syncFromFirebase([json.challan]);
-            initChallanFields(json.challan);
-            setPageLoading(false);
+          if (json.success && json.challan && (await applyIfNewer(json.challan))) {
             return;
           }
         }
       } catch (err) {
         console.warn('Bill page API fetch note:', err);
+      }
+
+      // 3. Fallback to Cloud Firestore only if Server API didn't return it
+      try {
+        const { fetchSingleChallanFromFirebase } = await import('@/lib/firebase-service');
+        const remote = await fetchSingleChallanFromFirebase(challanId);
+        if (await applyIfNewer(remote)) {
+          return;
+        }
+      } catch (err) {
+        console.warn('Bill page direct Firestore fetch note:', err);
       }
 
       if (!isCancelled && !found) {
