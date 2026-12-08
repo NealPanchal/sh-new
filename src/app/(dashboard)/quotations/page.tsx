@@ -34,7 +34,7 @@ export default function QuotationsPage() {
   const isEmp = currentUser?.role === 'employee';
 
   React.useEffect(() => {
-    reloadAllData().catch(() => {});
+    reloadAllData({ minStaleMs: 15000 }).catch(() => {});
   }, [reloadAllData]);
 
   const handleEdit = (q: Quotation) => {

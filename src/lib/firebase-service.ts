@@ -416,7 +416,7 @@ export function subscribeToProfile(onUpdate: (profile: BusinessProfile) => void)
   }
 
   let pollTimer: any = null;
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && !unsubFirestore) {
     pollTimer = setInterval(async () => {
       try {
         if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
@@ -428,7 +428,7 @@ export function subscribeToProfile(onUpdate: (profile: BusinessProfile) => void)
           }
         }
       } catch {}
-    }, 30000);
+    }, 900000);
   }
 
   return () => {
@@ -603,7 +603,7 @@ export function subscribeToCustomers(onUpdate: (customers: Customer[]) => void):
       if (serverCusts.length > 0) {
         onUpdate(serverCusts);
       }
-    }, 25000);
+    }, 300000);
   }
 
   return () => {
@@ -769,7 +769,7 @@ export function subscribeToChallans(
     console.warn('subscribeToChallans Firestore init:', err);
   }
 
-  // 3. Multi-device Server API sync polling (Runs every 4 seconds for LAN/Server)
+  // 3. Multi-device Server API sync polling (Throttled to 5 min to preserve serverless CPU quota)
   let pollInterval: any = null;
   if (typeof window !== 'undefined') {
     pollInterval = setInterval(async () => {
@@ -795,7 +795,7 @@ export function subscribeToChallans(
           }
         }
       } catch {}
-    }, 20000);
+    }, 300000);
   }
 
   return () => {

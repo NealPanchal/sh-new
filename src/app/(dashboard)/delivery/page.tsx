@@ -80,7 +80,7 @@ export default function DeliveryManagementPage() {
   useEffect(() => {
     setMounted(true);
     setCurrentUser(getCurrentUser());
-    reloadAllData().catch(() => {});
+    reloadAllData({ minStaleMs: 15000 }).catch(() => {});
   }, [reloadAllData]);
 
   // Filter valid, non-deleted challans (Strictly isolate to concerned employee if not admin)

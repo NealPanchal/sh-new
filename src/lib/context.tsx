@@ -77,7 +77,7 @@ interface AppContextType {
   getDashboardStats: () => DashboardStats;
 
   // Real-time Cloud Sync & PWA Refresh
-  reloadAllData: () => Promise<void>;
+  reloadAllData: (options?: { force?: boolean; minStaleMs?: number }) => Promise<void>;
 
   // Toast
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
@@ -116,6 +116,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [dataVersion, setDataVersion] = useState(0);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const lastReloadAtRef = React.useRef<number>(0);
+  const lastQuotesFetchRef = React.useRef<number>(0);
+  const lastEmployeesFetchRef = React.useRef<number>(0);
   const isReloadingRef = React.useRef<boolean>(false);
   const fingerprintsRef = React.useRef<{
     challans: string;
@@ -169,6 +171,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     // Single batched initial cloud sync so dashboard & pages don't flash 4 times in a row
     let isMounted = true;
+    lastReloadAtRef.current = Date.now();
     (async () => {
       try {
         const [{ fetchChallansFromServerSynced, flushPendingSyncChallans, fetchCustomersFromServer, saveChallanToFirebase }, { getClientAuthToken }] =
@@ -193,15 +196,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const token = getClientAuthToken();
         const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
+        let needEmployees = true;
+        if (typeof window !== 'undefined' && !window.location.pathname.includes('/settings')) {
+          try {
+            const cachedEmp = localStorage.getItem('showhouse_employee_cache');
+            const cachedAt = Number(localStorage.getItem('showhouse_employee_cache_at') || 0);
+            if (cachedEmp && Date.now() - cachedAt < 900000) {
+              needEmployees = false;
+              lastEmployeesFetchRef.current = cachedAt;
+            }
+          } catch {}
+        }
+
         const [serverResult, remoteCustServer, quotesRes, empRes] = await Promise.all([
           fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false })),
           fetchCustomersFromServer().catch(() => []),
           fetch('/api/quotations', { headers, cache: 'no-store' })
             .then((r) => (r.ok ? r.json() : null))
             .catch(() => null),
-          fetch('/api/employees', { headers, cache: 'no-store' })
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null),
+          needEmployees
+            ? fetch('/api/employees', { headers, cache: 'no-store' })
+                .then((r) => (r.ok ? r.json() : null))
+                .catch(() => null)
+            : Promise.resolve(null),
         ]);
 
         if (!isMounted) return;
@@ -263,6 +280,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (quotesRes && quotesRes.success && Array.isArray(quotesRes.quotations)) {
+          lastQuotesFetchRef.current = Date.now();
           store.syncQuotations(quotesRes.quotations);
           const nextQ = [...store.getQuotations()];
           const nextFp = computeCollectionFingerprint(nextQ);
@@ -274,7 +292,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (empRes && empRes.success && Array.isArray(empRes.employees) && typeof window !== 'undefined') {
+          lastEmployeesFetchRef.current = Date.now();
           localStorage.setItem('showhouse_employee_cache', JSON.stringify(empRes.employees));
+          localStorage.setItem('showhouse_employee_cache_at', String(Date.now()));
         }
 
         lastReloadAtRef.current = Date.now();
@@ -346,10 +366,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const reloadAllData = useCallback(async () => {
+  const reloadAllData = useCallback(async (options?: { force?: boolean; minStaleMs?: number }) => {
     if (isReloadingRef.current) return;
+    const now = Date.now();
+    if (!options?.force && options?.minStaleMs && now - lastReloadAtRef.current < options.minStaleMs) {
+      return;
+    }
     isReloadingRef.current = true;
-    lastReloadAtRef.current = Date.now();
+    lastReloadAtRef.current = now;
     try {
       const {
         fetchChallansFromServerSynced,
@@ -374,11 +398,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       ).catch(() => {});
 
+      const onQuotationsPage =
+        typeof window !== 'undefined' && window.location.pathname.includes('/quotations');
+      const shouldFetchQuotes =
+        Boolean(options?.force) ||
+        onQuotationsPage ||
+        now - lastQuotesFetchRef.current >= 600000;
+
       const [serverResult, serverCust, serverQuotes] = await Promise.all([
         fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false })),
         fetchCustomersFromServer().catch(() => []),
-        fetchQuotationsFromServer().catch(() => []),
+        shouldFetchQuotes ? fetchQuotationsFromServer().catch(() => []) : Promise.resolve([]),
       ]);
+      if (shouldFetchQuotes) {
+        lastQuotesFetchRef.current = Date.now();
+      }
 
       let anyChanged = false;
 
@@ -415,20 +449,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      // Refresh employee accounts cache silently without triggering React state churn
-      try {
-        const { getClientAuthToken } = await import('@/lib/auth');
-        const token = getClientAuthToken();
-        const empRes = await fetch('/api/employees', {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
-        if (empRes.ok) {
-          const empData = await empRes.json();
-          if (empData.success && Array.isArray(empData.employees) && typeof window !== 'undefined') {
-            localStorage.setItem('showhouse_employee_cache', JSON.stringify(empData.employees));
+      // Refresh employee accounts cache only on force or every 15 minutes to save Vercel CPU
+      const hasEmpCache =
+        typeof window !== 'undefined' && Boolean(localStorage.getItem('showhouse_employee_cache'));
+      if (options?.force || !hasEmpCache || Date.now() - lastEmployeesFetchRef.current >= 900000) {
+        try {
+          const { getClientAuthToken } = await import('@/lib/auth');
+          const token = getClientAuthToken();
+          const empRes = await fetch('/api/employees', {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          });
+          if (empRes.ok) {
+            const empData = await empRes.json();
+            if (empData.success && Array.isArray(empData.employees) && typeof window !== 'undefined') {
+              lastEmployeesFetchRef.current = Date.now();
+              localStorage.setItem('showhouse_employee_cache', JSON.stringify(empData.employees));
+              localStorage.setItem('showhouse_employee_cache_at', String(Date.now()));
+            }
           }
-        }
-      } catch { }
+        } catch { }
+      }
 
       if (anyChanged) {
         setDataVersion((v) => v + 1);
@@ -440,32 +480,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Standalone PWA / Mobile Background & Visibility Resume Sync (with 30s cooldown + diff check so UI never flickers)
+  // Standalone PWA / Mobile Background & Visibility Resume Sync (throttled to minimize serverless CPU usage)
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     const handleResume = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 5000) {
+      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 120000) {
         reloadAllData();
       }
     };
 
-    document.addEventListener('visibilitychange', handleResume);
-    window.addEventListener('focus', handleResume);
-    window.addEventListener('online', handleResume);
-    window.addEventListener('app-reload-data', reloadAllData);
-
-    const interval = setInterval(() => {
-      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 18000) {
+    const handleOnline = () => {
+      if (Date.now() - lastReloadAtRef.current >= 15000) {
         reloadAllData();
       }
-    }, 20000);
+    };
+
+    const handleForcedReload = () => {
+      reloadAllData({ force: true });
+    };
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('focus', handleResume);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('app-reload-data', handleForcedReload);
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 290000) {
+        reloadAllData();
+      }
+    }, 300000);
 
     return () => {
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('focus', handleResume);
-      window.removeEventListener('online', handleResume);
-      window.removeEventListener('app-reload-data', reloadAllData);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('app-reload-data', handleForcedReload);
       clearInterval(interval);
     };
   }, [reloadAllData]);
