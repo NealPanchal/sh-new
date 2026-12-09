@@ -2689,7 +2689,7 @@ export function computeCustomerLedger(
 /**
  * Compute Overall Ledger Calculation Summary for All Parties
  */
-export function computeAllPartiesLedgerSummary(): {
+export function computeAllPartiesLedgerSummary(options?: { includeEntries?: boolean }): {
   summary: {
     totalParties: number;
     totalDebit: number;
@@ -2714,6 +2714,7 @@ export function computeAllPartiesLedgerSummary(): {
     closing_balance: number;
     last_activity_date?: string;
     included_refs?: string[];
+    entries?: CustomerLedgerEntry[];
   }>;
 } {
   const allCusts = getAllCustomers();
@@ -2840,6 +2841,7 @@ export function computeAllPartiesLedgerSummary(): {
       closing_balance: bal,
       last_activity_date: lastEntry?.date,
       included_refs: includedRefs,
+      ...(options?.includeEntries ? { entries: l.entries || [] } : {}),
     };
   });
 

@@ -32,11 +32,16 @@ import {
   Globe,
   Smartphone,
   Phone,
+  BookOpen,
 } from 'lucide-react';
 import { BusinessProfile, EmployeeAccount, SecurityAuditEntry, SecurityConfig } from '@/types';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { cn, formatDateIndian } from '@/lib/utils';
-import { exportMonthSalesToExcel } from '@/lib/excel-export';
+import {
+  exportMonthSalesToExcel,
+  exportAllPartiesLedgerToExcel,
+  exportCustomerLedgerToExcel,
+} from '@/lib/excel-export';
 import { getClientAuthToken } from '@/lib/auth';
 import * as store from '@/lib/demo-store';
 
@@ -49,7 +54,7 @@ function formatMonthYearLabel(monthKey: string): string {
 }
 
 export default function SettingsPage() {
-  const { profile, saveProfile, showToast, isLoading, isEmployee, currentUser, challans } =
+  const { profile, saveProfile, showToast, isLoading, isEmployee, currentUser, challans, customers } =
     useApp();
   const [mounted, setMounted] = useState(false);
 
@@ -80,6 +85,12 @@ export default function SettingsPage() {
   // Monthly Sales Backup State
   const [selectedBackupMonth, setSelectedBackupMonth] = useState<string>('');
   const [syncingToCloud, setSyncingToCloud] = useState(false);
+
+  // Party Ledger Excel Export State
+  const [selectedLedgerPartyId, setSelectedLedgerPartyId] = useState<string>('all');
+  const [selectedLedgerMonth, setSelectedLedgerMonth] = useState<string>('all');
+  const [exportingLedgerExcel, setExportingLedgerExcel] = useState(false);
+  const [exportingBackup, setExportingBackup] = useState(false);
 
   // Recycle Bin / Deleted Challans State
   const [deletedChallans, setDeletedChallans] = useState<any[]>([]);
@@ -557,6 +568,158 @@ export default function SettingsPage() {
       profile,
     });
     showToast(`Exported ${label} sales report to Excel!`, 'success');
+  };
+
+  const sortedLedgerCustomers = React.useMemo(() => {
+    const list = customers && customers.length > 0 ? customers : store.getCustomers();
+    return [...list].sort((a, b) =>
+      (a.business_name || a.name || '').localeCompare(b.business_name || b.name || '', 'en', {
+        sensitivity: 'base',
+      })
+    );
+  }, [customers]);
+
+  const handleDownloadLedgerExcel = async () => {
+    setExportingLedgerExcel(true);
+    try {
+      const token = getClientAuthToken();
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+      const periodLabel =
+        selectedLedgerMonth === 'all'
+          ? 'All Transactions'
+          : formatMonthYearLabel(selectedLedgerMonth);
+
+      if (selectedLedgerPartyId === 'all') {
+        const res = await fetch('/api/ledger?summary=all&includeEntries=true', {
+          headers,
+          cache: 'no-store',
+          credentials: 'same-origin',
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.success || !data?.allPartiesSummary) {
+          showToast(data?.error || 'Failed to fetch party ledger data', 'error');
+          return;
+        }
+
+        let parties: any[] = data.allPartiesSummary.parties || [];
+        let summary = data.allPartiesSummary.summary || {
+          totalParties: parties.length,
+          totalDebit: 0,
+          totalCredit: 0,
+          totalOutstanding: 0,
+          totalReceivable: 0,
+          totalPayable: 0,
+        };
+
+        if (selectedLedgerMonth !== 'all') {
+          let totDr = 0;
+          let totCr = 0;
+          let totOut = 0;
+          let totRec = 0;
+          let totPay = 0;
+          parties = parties.map((p) => {
+            const allEntries: any[] = Array.isArray(p.entries) ? p.entries : [];
+            const beforeEntries = allEntries.filter(
+              (e) => e.date && e.date.slice(0, 7) < selectedLedgerMonth
+            );
+            const periodEntries = allEntries.filter(
+              (e) => e.date && e.date.slice(0, 7) === selectedLedgerMonth
+            );
+            const openingBefore =
+              beforeEntries.length > 0
+                ? Number(beforeEntries[beforeEntries.length - 1].running_balance) || 0
+                : Number(p.opening_balance) || 0;
+            const pDebit = periodEntries.reduce((s, e) => s + (Number(e.debit) || 0), 0);
+            const pCredit = periodEntries.reduce((s, e) => s + (Number(e.credit) || 0), 0);
+            const closing =
+              periodEntries.length > 0
+                ? Number(periodEntries[periodEntries.length - 1].running_balance) || 0
+                : openingBefore;
+            totDr += pDebit;
+            totCr += pCredit;
+            totOut += closing;
+            if (closing > 0) totRec += closing;
+            else if (closing < 0) totPay += Math.abs(closing);
+            return {
+              ...p,
+              opening_balance: Math.round(openingBefore * 100) / 100,
+              total_debit: Math.round(pDebit * 100) / 100,
+              total_credit: Math.round(pCredit * 100) / 100,
+              closing_balance: Math.round(closing * 100) / 100,
+              entries: periodEntries,
+            };
+          });
+          summary = {
+            totalParties: parties.length,
+            totalDebit: Math.round(totDr * 100) / 100,
+            totalCredit: Math.round(totCr * 100) / 100,
+            totalOutstanding: Math.round(totOut * 100) / 100,
+            totalReceivable: Math.round(totRec * 100) / 100,
+            totalPayable: Math.round(totPay * 100) / 100,
+          };
+        }
+
+        if (parties.length === 0) {
+          showToast('No party ledger records found to export', 'error');
+          return;
+        }
+
+        await exportAllPartiesLedgerToExcel({
+          summary,
+          parties,
+          dateRangeLabel: periodLabel,
+        });
+        const totalTx = parties.reduce(
+          (acc, p) => acc + (Array.isArray(p.entries) ? p.entries.length : 0),
+          0
+        );
+        showToast(
+          `Exported ${parties.length} parties & ${totalTx} ledger entries (${periodLabel}) to Excel!`,
+          'success'
+        );
+      } else {
+        const cust = sortedLedgerCustomers.find((c) => c.id === selectedLedgerPartyId);
+        const params = new URLSearchParams({ customerId: selectedLedgerPartyId });
+        const custDisplayName = cust?.business_name || cust?.name;
+        if (custDisplayName) {
+          params.set('customerName', custDisplayName);
+        }
+        if (selectedLedgerMonth !== 'all') {
+          const [yr, mo] = selectedLedgerMonth.split('-').map(Number);
+          const lastDay = new Date(yr, mo, 0).getDate();
+          params.set('fromDate', `${selectedLedgerMonth}-01`);
+          params.set('toDate', `${selectedLedgerMonth}-${String(lastDay).padStart(2, '0')}`);
+        }
+        const res = await fetch(`/api/ledger?${params.toString()}`, {
+          headers,
+          cache: 'no-store',
+          credentials: 'same-origin',
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.success || !data?.ledger) {
+          showToast(data?.error || 'Failed to fetch customer ledger', 'error');
+          return;
+        }
+        const ledger = data.ledger;
+        await exportCustomerLedgerToExcel({
+          customerName: ledger.customerName || cust?.business_name || cust?.name || 'Party',
+          openingBalance: Number(ledger.openingBalance) || 0,
+          totalDebit: Number(ledger.totalDebit) || 0,
+          totalCredit: Number(ledger.totalCredit) || 0,
+          closingBalance: Number(ledger.closingBalance) || 0,
+          entries: ledger.entries || [],
+          dateRangeLabel: periodLabel,
+        });
+        showToast(
+          `Exported ${ledger.customerName || 'Party'} ledger (${(ledger.entries || []).length} entries) to Excel!`,
+          'success'
+        );
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to export ledger Excel', 'error');
+    } finally {
+      setExportingLedgerExcel(false);
+    }
   };
 
   const handleUpdateAccount = (idx: number, field: keyof EmployeeAccount, value: any) => {
@@ -1232,24 +1395,51 @@ export default function SettingsPage() {
     }
   };
 
-  const handleExportBackup = () => {
-    const data = {
-      profile: store.getProfile(),
-      customers: store.getCustomers(),
-      products: store.getProducts(),
-      challans: store.getChallans(),
-      exportedAt: new Date().toISOString(),
-      app: 'Showhouse Challan System',
-    };
-    const jsonStr = JSON.stringify(data, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Showhouse_Backup_${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('JSON backup exported successfully');
+  const handleExportBackup = async () => {
+    setExportingBackup(true);
+    try {
+      let ledgerSummary: any = null;
+      let goodsReturns: any[] = [];
+      try {
+        const token = getClientAuthToken();
+        const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+        const res = await fetch('/api/ledger?summary=all&includeEntries=true', {
+          headers,
+          cache: 'no-store',
+          credentials: 'same-origin',
+        });
+        if (res.ok) {
+          const d = await res.json().catch(() => null);
+          if (d?.success) {
+            ledgerSummary = d.allPartiesSummary || null;
+            goodsReturns = Array.isArray(d.goodsReturns) ? d.goodsReturns : [];
+          }
+        }
+      } catch {}
+
+      const data = {
+        profile: store.getProfile(),
+        customers: store.getCustomers(),
+        products: store.getProducts(),
+        challans: store.getChallans(),
+        quotations: store.getQuotations(),
+        goodsReturns,
+        ledgerSummary,
+        exportedAt: new Date().toISOString(),
+        app: 'Showhouse Challan System',
+      };
+      const jsonStr = JSON.stringify(data, null, 2);
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Showhouse_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Complete JSON backup (including Ledger data) exported successfully');
+    } finally {
+      setExportingBackup(false);
+    }
   };
 
   const syncRecordsToCloud = async (custList: any[], challanList: any[]) => {
@@ -2189,6 +2379,79 @@ export default function SettingsPage() {
           </div>
         </div>
 
+        {/* Party Ledger Excel Export & Audit Card */}
+        <div className="card p-6 space-y-4 border-2 border-indigo-500/25 bg-gradient-to-br from-white via-white to-indigo-50/30 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-surface-100">
+            <div className="flex items-center gap-2 text-indigo-800 font-bold text-base">
+              <BookOpen size={20} className="text-indigo-600" />
+              <span>Party Ledger Export &amp; Audit (Excel .xlsx)</span>
+            </div>
+            <span className="text-[11px] font-bold text-indigo-700 bg-indigo-100/80 border border-indigo-300 px-2.5 py-0.5 rounded-full self-start sm:self-auto">
+              Complete Ledger Backup
+            </span>
+          </div>
+
+          <p className="text-xs text-surface-600 leading-relaxed">
+            Download complete Party Ledger statements &amp; full transaction history in Microsoft Excel (.xlsx) format:
+            <br />
+            <b>1. Parties Ledger Summary:</b> Party details, sites, Opening Balance, Total Debit, Total Credit, Closing Receivable/Advance, and status.
+            <br />
+            <b>2. All Ledger Entries:</b> Every date-wise challan, payment receipt, goods return, site adjustment, and manual entry with running balance.
+          </p>
+
+          <div className="p-4 bg-white rounded-lg border border-indigo-200/70 shadow-2xs space-y-3">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1">
+                <div className="space-y-1.5">
+                  <label className="label text-[11px] font-bold text-surface-700 uppercase tracking-wide">
+                    Select Party
+                  </label>
+                  <select
+                    value={selectedLedgerPartyId}
+                    onChange={(e) => setSelectedLedgerPartyId(e.target.value)}
+                    className="input text-xs py-2 font-medium bg-surface-50"
+                  >
+                    <option value="all">All Parties ({sortedLedgerCustomers.length} Complete Ledger)</option>
+                    {sortedLedgerCustomers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.business_name || c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="label text-[11px] font-bold text-surface-700 uppercase tracking-wide">
+                    Select Period
+                  </label>
+                  <select
+                    value={selectedLedgerMonth}
+                    onChange={(e) => setSelectedLedgerMonth(e.target.value)}
+                    className="input text-xs py-2 font-medium bg-surface-50"
+                  >
+                    <option value="all">All Time (Complete Ledger Data)</option>
+                    {availableMonths.map((mKey) => (
+                      <option key={mKey} value={mKey}>
+                        {formatMonthYearLabel(mKey)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleDownloadLedgerExcel}
+                disabled={exportingLedgerExcel}
+                className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold text-xs py-2.5 px-4 rounded-lg shadow-xs hover:shadow transition-all inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+              >
+                <Download size={15} className={exportingLedgerExcel ? 'animate-bounce' : ''} />
+                <span>{exportingLedgerExcel ? 'Exporting Ledger...' : 'Download Ledger (.xlsx)'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
         {/* Recycle Bin & Restore (Admin Only) */}
         <div className="card p-6 space-y-4">
           <div className="flex items-center justify-between gap-2 pb-2 border-b border-surface-100">
@@ -2289,10 +2552,11 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={handleExportBackup}
-              className="btn-secondary text-xs py-2 flex items-center gap-2"
+              disabled={exportingBackup}
+              className="btn-secondary text-xs py-2 flex items-center gap-2 disabled:opacity-60 cursor-pointer"
             >
               <Download size={15} />
-              <span>Export JSON Backup</span>
+              <span>{exportingBackup ? 'Exporting Backup...' : 'Export JSON Backup'}</span>
             </button>
 
             <label className="btn-secondary text-xs py-2 flex items-center gap-2 cursor-pointer">

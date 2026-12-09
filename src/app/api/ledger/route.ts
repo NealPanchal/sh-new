@@ -75,6 +75,7 @@ export async function GET(req: NextRequest) {
   const fromDate = searchParams.get('fromDate') || undefined;
   const toDate = searchParams.get('toDate') || undefined;
   const typeFilter = searchParams.get('type') || undefined;
+  const includeEntries = searchParams.get('includeEntries') === 'true' || searchParams.get('includeEntries') === '1';
   const forceFresh = searchParams.get('fresh') === 'true' || searchParams.get('fresh') === '1';
 
   try {
@@ -115,7 +116,7 @@ export async function GET(req: NextRequest) {
       if (summary === 'all' || customerId === 'all') {
         const myCustIds = new Set(myCustomers.map((c) => c.id));
         const myCustNames = new Set(myCustomers.map((c) => (c.name || c.business_name || '').toLowerCase().trim()));
-        const fullSummary = computeAllPartiesLedgerSummary();
+        const fullSummary = computeAllPartiesLedgerSummary({ includeEntries });
         const filteredParties = (fullSummary.parties || []).filter((p: any) =>
           myCustIds.has(p.id) ||
           (p.name && myCustNames.has(p.name.toLowerCase().trim())) ||
@@ -178,7 +179,7 @@ export async function GET(req: NextRequest) {
 
     // Overall summary across all parties (Admin / Full access)
     if (summary === 'all' || customerId === 'all') {
-      const summaryResult = computeAllPartiesLedgerSummary();
+      const summaryResult = computeAllPartiesLedgerSummary({ includeEntries });
       return NextResponse.json(
         { success: true, allPartiesSummary: summaryResult, goodsReturns: getGoodsReturns(), cloudSynced: Boolean(chSynced && custSynced) },
         { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }

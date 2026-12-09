@@ -34,6 +34,46 @@ export interface ExportLedgerExcelOptions {
   customFilename?: string;
 }
 
+export interface AllPartiesLedgerPartyData {
+  id: string;
+  name: string;
+  business_name?: string;
+  contact_person?: string;
+  phone?: string;
+  is_architect?: boolean;
+  sites?: string[];
+  opening_balance: number;
+  total_debit: number;
+  total_credit: number;
+  closing_balance: number;
+  last_activity_date?: string;
+  entries?: Array<{
+    date: string;
+    particulars: string;
+    reference: string;
+    voucher_type?: string;
+    source_type?: string;
+    site_name?: string;
+    debit: number;
+    credit: number;
+    running_balance: number;
+  }>;
+}
+
+export interface ExportAllPartiesLedgerExcelOptions {
+  summary: {
+    totalParties: number;
+    totalDebit: number;
+    totalCredit: number;
+    totalOutstanding: number;
+    totalReceivable: number;
+    totalPayable: number;
+  };
+  parties: AllPartiesLedgerPartyData[];
+  dateRangeLabel?: string;
+  customFilename?: string;
+}
+
 const CURRENCY_FMT = '"₹"#,##0.00';
 const QTY_FMT = '#,##0.##';
 
@@ -922,5 +962,279 @@ export function exportCustomerLedgerToExcel(opts: ExportLedgerExcelOptions): Pro
   const wb = buildCustomerLedgerWorkbook(opts);
   const safeName = opts.customerName.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Party';
   const filename = opts.customFilename || `Ledger_${safeName}_${new Date().toISOString().substring(0, 10)}.xlsx`;
+  return triggerWorkbookDownload(wb, filename);
+}
+
+/**
+ * Builds an executive multi-sheet ExcelJS Workbook containing:
+ *  Sheet 1: Parties Ledger Summary (Opening, Debit, Credit, Closing Balance per Party)
+ *  Sheet 2: All Ledger Entries (Complete transaction-level ledger rows across all parties)
+ */
+export function buildAllPartiesLedgerWorkbook(opts: ExportAllPartiesLedgerExcelOptions): ExcelJS.Workbook {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'SHOWHOUSE DECOR STUDIO';
+  wb.created = new Date();
+
+  const sortedParties = [...(opts.parties || [])].sort((a, b) =>
+    (a.business_name || a.name || '').localeCompare(b.business_name || b.name || '', 'en', { sensitivity: 'base' })
+  );
+
+  // ================================================================
+  // SHEET 1: Parties Ledger Summary
+  // ================================================================
+  const wsSummary = wb.addWorksheet('Parties Ledger Summary', {
+    pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  });
+
+  const summaryHeaders = [
+    'S.No.',
+    'Party / Business Name',
+    'Contact Person',
+    'Phone',
+    'Type',
+    'Sites',
+    'Opening Balance (₹)',
+    'Total Debit (₹)',
+    'Total Credit (₹)',
+    'Closing Balance (₹)',
+    'Status',
+    'Last Activity',
+  ];
+  const sCenterCols = new Set([1, 5, 11, 12]);
+  const sCurrencyCols = new Set([7, 8, 9, 10]);
+  const sRightCols = new Set(sCurrencyCols);
+  const sWrapCols = new Set([2, 6]);
+
+  applyBannerAndHeaders(
+    wsSummary,
+    'SHOWHOUSE DECOR STUDIO — ALL PARTIES LEDGER SUMMARY & AUDIT',
+    [
+      `Period: ${opts.dateRangeLabel || 'All Transactions'}`,
+      `Total Parties: ${sortedParties.length}`,
+      `Total Receivable: ₹${round2(opts.summary.totalReceivable).toLocaleString('en-IN')}`,
+      `Generated: ${formatDateIndian(new Date().toISOString())}`,
+    ],
+    summaryHeaders,
+    sRightCols,
+    sCenterCols
+  );
+
+  let sumOpening = 0;
+  let sumDebit = 0;
+  let sumCredit = 0;
+  let sumClosing = 0;
+
+  sortedParties.forEach((p, idx) => {
+    const ob = round2(p.opening_balance);
+    const dr = round2(p.total_debit);
+    const cr = round2(p.total_credit);
+    const cb = round2(p.closing_balance);
+    sumOpening += ob;
+    sumDebit += dr;
+    sumCredit += cr;
+    sumClosing += cb;
+
+    const statusText = cb > 0.01 ? 'Receivable' : cb < -0.01 ? 'Advance (Cr)' : 'Settled';
+    const row = wsSummary.addRow([
+      idx + 1,
+      p.business_name || p.name || 'Party',
+      p.contact_person || '',
+      p.phone || '',
+      p.is_architect ? 'Architect' : 'Client',
+      Array.isArray(p.sites) && p.sites.length > 0 ? p.sites.join(', ') : 'General',
+      ob,
+      dr,
+      cr,
+      cb,
+      statusText,
+      p.last_activity_date ? formatDateIndian(p.last_activity_date) : '—',
+    ]);
+    styleDataRow(row, idx % 2 === 1, sCurrencyCols, new Set(), sCenterCols, sWrapCols);
+    row.getCell(2).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+    const statusCell = row.getCell(11);
+    if (cb > 0.01) {
+      statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
+      statusCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF92400E' } };
+    } else if (cb < -0.01) {
+      statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDBEAFE' } };
+      statusCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF1E40AF' } };
+    } else {
+      statusCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCFCE7' } };
+      statusCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF166534' } };
+    }
+  });
+
+  const sDataStart = 5;
+  const sDataEnd = 4 + sortedParties.length;
+  const sTotalsRow = wsSummary.addRow([
+    '',
+    'GRAND TOTALS',
+    '',
+    '',
+    '',
+    `${sortedParties.length} Parties`,
+    sDataEnd >= sDataStart
+      ? { formula: `SUM(G${sDataStart}:G${sDataEnd})`, result: round2(sumOpening) }
+      : round2(sumOpening),
+    sDataEnd >= sDataStart
+      ? { formula: `SUM(H${sDataStart}:H${sDataEnd})`, result: round2(sumDebit) }
+      : round2(sumDebit),
+    sDataEnd >= sDataStart
+      ? { formula: `SUM(I${sDataStart}:I${sDataEnd})`, result: round2(sumCredit) }
+      : round2(sumCredit),
+    sDataEnd >= sDataStart
+      ? { formula: `SUM(J${sDataStart}:J${sDataEnd})`, result: round2(sumClosing) }
+      : round2(sumClosing),
+    '',
+    '',
+  ]);
+  styleTotalsRow(sTotalsRow, sCurrencyCols, new Set(), sCenterCols);
+
+  setAutoColumnWidths(
+    wsSummary,
+    [7, 24, 18, 14, 11, 20, 16, 16, 16, 16, 14, 14],
+    [8, 36, 26, 20, 14, 34, 20, 20, 20, 20, 16, 16]
+  );
+
+  // ================================================================
+  // SHEET 2: All Ledger Entries (Complete Transactions Data)
+  // ================================================================
+  const wsEntries = wb.addWorksheet('All Ledger Entries', {
+    pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  });
+
+  const entryHeaders = [
+    'S.No.',
+    'Party / Business Name',
+    'Date',
+    'Particulars',
+    'Site / Project',
+    'Voucher / Ref No.',
+    'Entry Type',
+    'Debit (₹)',
+    'Credit (₹)',
+    'Running Balance (₹)',
+  ];
+  const eCenterCols = new Set([1, 3, 6, 7]);
+  const eCurrencyCols = new Set([8, 9, 10]);
+  const eRightCols = new Set(eCurrencyCols);
+  const eWrapCols = new Set([2, 4, 5]);
+
+  let totalEntryRows = 0;
+  let totalEntriesDebit = 0;
+  let totalEntriesCredit = 0;
+
+  const flatRows: Array<Array<string | number>> = [];
+  sortedParties.forEach((p) => {
+    const pName = p.business_name || p.name || 'Party';
+    const ob = round2(p.opening_balance);
+    const entries = Array.isArray(p.entries) ? p.entries : [];
+
+    if (ob !== 0) {
+      const obDr = ob > 0 ? ob : 0;
+      const obCr = ob < 0 ? Math.abs(ob) : 0;
+      totalEntriesDebit += obDr;
+      totalEntriesCredit += obCr;
+      flatRows.push([
+        flatRows.length + 1,
+        pName,
+        '—',
+        'Opening Balance b/f',
+        'General',
+        '—',
+        'Opening',
+        obDr,
+        obCr,
+        ob,
+      ]);
+    }
+
+    entries.forEach((entry) => {
+      const dr = round2(Number(entry.debit) || 0);
+      const cr = round2(Number(entry.credit) || 0);
+      const bal = round2(Number(entry.running_balance) || 0);
+      totalEntriesDebit += dr;
+      totalEntriesCredit += cr;
+      const rawType = entry.source_type || entry.voucher_type || (dr > 0 ? 'Challan' : 'Receipt');
+      const labelType = String(rawType).replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
+      flatRows.push([
+        flatRows.length + 1,
+        pName,
+        entry.date ? formatDateIndian(entry.date) : '—',
+        entry.particulars || '',
+        entry.site_name || 'General',
+        entry.reference || '—',
+        labelType,
+        dr,
+        cr,
+        bal,
+      ]);
+    });
+  });
+  totalEntryRows = flatRows.length;
+
+  applyBannerAndHeaders(
+    wsEntries,
+    'SHOWHOUSE DECOR STUDIO — COMPLETE PARTY LEDGER TRANSACTIONS',
+    [
+      `Period: ${opts.dateRangeLabel || 'All Transactions'}`,
+      `Total Transactions: ${totalEntryRows}`,
+      `Generated: ${formatDateIndian(new Date().toISOString())}`,
+    ],
+    entryHeaders,
+    eRightCols,
+    eCenterCols
+  );
+
+  flatRows.forEach((rowVals, idx) => {
+    const row = wsEntries.addRow(rowVals);
+    styleDataRow(row, idx % 2 === 1, eCurrencyCols, new Set(), eCenterCols, eWrapCols);
+    const partLower = String(rowVals[3] || '').toLowerCase();
+    if (partLower.includes('goods return')) {
+      row.getCell(4).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFB91C1C' } };
+      row.getCell(9).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFB91C1C' } };
+    } else if (partLower.includes('advance payment') || String(rowVals[6]).toLowerCase() === 'receipt') {
+      row.getCell(4).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF047857' } };
+      row.getCell(9).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF047857' } };
+    }
+  });
+
+  const eDataStart = 5;
+  const eDataEnd = 4 + totalEntryRows;
+  const eTotalsRow = wsEntries.addRow([
+    '',
+    'TOTAL LEDGER TRANSACTIONS',
+    '',
+    `${totalEntryRows} Entries`,
+    '',
+    '',
+    '',
+    eDataEnd >= eDataStart
+      ? { formula: `SUM(H${eDataStart}:H${eDataEnd})`, result: round2(totalEntriesDebit) }
+      : round2(totalEntriesDebit),
+    eDataEnd >= eDataStart
+      ? { formula: `SUM(I${eDataStart}:I${eDataEnd})`, result: round2(totalEntriesCredit) }
+      : round2(totalEntriesCredit),
+    round2(sumClosing),
+  ]);
+  styleTotalsRow(eTotalsRow, eCurrencyCols, new Set(), eCenterCols);
+
+  setAutoColumnWidths(
+    wsEntries,
+    [7, 24, 13, 38, 18, 18, 14, 16, 16, 18],
+    [8, 34, 15, 52, 26, 22, 18, 20, 20, 22]
+  );
+
+  return wb;
+}
+
+export function exportAllPartiesLedgerToExcel(opts: ExportAllPartiesLedgerExcelOptions): Promise<void> {
+  const wb = buildAllPartiesLedgerWorkbook(opts);
+  const cleanLabel = (opts.dateRangeLabel || 'All_Parties')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '') || 'All_Parties';
+  const filename =
+    opts.customFilename ||
+    `Showhouse_Ledger_${cleanLabel}_${new Date().toISOString().substring(0, 10)}.xlsx`;
   return triggerWorkbookDownload(wb, filename);
 }
