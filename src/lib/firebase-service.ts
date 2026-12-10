@@ -140,7 +140,7 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const res = await fetch('/api/challans', {
           method: 'POST',
@@ -168,8 +168,8 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
       } catch (err) {
         console.warn(`Server DB sync network error (attempt ${attempt + 1}):`, err);
       }
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 400));
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
       }
     }
   }

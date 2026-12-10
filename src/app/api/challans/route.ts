@@ -209,6 +209,8 @@ import {
   fetchDocFromSupabase,
   fetchCollectionDocsFromSupabase,
   saveDocToSupabase,
+  claimSequenceNumberInSupabase,
+  releaseSequenceNumberInSupabase,
 } from '@/lib/server-supabase';
 
 async function getDeletedChallanIds(): Promise<Set<string>> {
@@ -623,15 +625,35 @@ export async function GET(req: NextRequest) {
           )
       : undefined;
 
-  // Global next sequential number preview for all 10 concurrent users (derived directly from live active challans list)
+  // Global next sequential number preview for all 10 concurrent users (derived from live active challans + active DB sequence locks)
   if (searchParams.get('next_number') === 'true') {
     const targetDate = searchParams.get('date') || undefined;
     const prefix = searchParams.get('prefix') || 'SH/';
     const activeList = list.filter((c) => isValidChallanEntry(c) && !c.is_deleted && c.status !== 'void');
+    const [chLocks, piLocks] = await Promise.all([
+      fetchCollectionDocsFromSupabase('challan_num_locks').catch(() => []),
+      fetchCollectionDocsFromSupabase('pi_num_locks').catch(() => []),
+    ]);
+    const deletedSet = new Set(Array.from(deletedIds));
+    const activeWithLocks = [...activeList];
+    if (Array.isArray(chLocks)) {
+      for (const lk of chLocks) {
+        if (lk?.value && (!lk.challan_id || !deletedSet.has(String(lk.challan_id)))) {
+          activeWithLocks.push({ challan_number: lk.value } as any);
+        }
+      }
+    }
+    if (Array.isArray(piLocks)) {
+      for (const lk of piLocks) {
+        if (lk?.value && (!lk.challan_id || !deletedSet.has(String(lk.challan_id)))) {
+          activeWithLocks.push({ pi_number: lk.value } as any);
+        }
+      }
+    }
     return NextResponse.json({
       success: true,
-      next_challan_number: computeNextUniqueChallanNumber(activeList, prefix, targetDate),
-      next_pi_number: computeNextUniquePINumber(activeList, targetDate),
+      next_challan_number: computeNextUniqueChallanNumber(activeWithLocks, prefix, targetDate),
+      next_pi_number: computeNextUniquePINumber(activeWithLocks, targetDate),
     });
   }
 
@@ -958,41 +980,114 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 3. Concurrency Safety: Monthly Challan Numbering & PI Numbering Conflict Prevention
+    // 3. Concurrency Safety: PostgreSQL Atomic Number Claim + Conflict Prevention
     const now = new Date().toISOString();
     let assignedChallanNumber = (validChallan.challan_number || '').trim();
     let assignedPINumber = validChallan.pi_number ? validChallan.pi_number.trim() : null;
 
     if (idx < 0) {
-      // Derive next sequential number strictly from live active challans list so manual renumbering/deletions reflect immediately
       const activeOthers = challans.filter((c) => c.id !== validChallan.id && !c.is_deleted && c.status !== 'void');
+      const parts = parseMonthlyChallanParts(assignedChallanNumber, validChallan.challan_date || now);
+      const triedChallanNums: any[] = [...activeOthers];
+
+      let candidateCh = assignedChallanNumber;
       const isPlaceholderOrConflict =
-        !assignedChallanNumber ||
-        assignedChallanNumber === 'SH/2026-27/0001' ||
+        !candidateCh ||
+        candidateCh === 'SH/2026-27/0001' ||
         activeOthers.some(
           (c) =>
             c.challan_number &&
-            c.challan_number.trim().toLowerCase() === assignedChallanNumber.toLowerCase()
+            c.challan_number.trim().toLowerCase() === candidateCh.toLowerCase()
         );
-
       if (isPlaceholderOrConflict) {
-        const parts = parseMonthlyChallanParts(assignedChallanNumber, validChallan.challan_date || now);
-        assignedChallanNumber = computeNextUniqueChallanNumber(
-          activeOthers,
+        candidateCh = computeNextUniqueChallanNumber(
+          triedChallanNums,
           parts.prefix || 'SH/',
           validChallan.challan_date || now
         );
       }
 
-      const isPiConflict =
-        !assignedPINumber ||
-        activeOthers.some(
-          (c) => c.pi_number && c.pi_number.trim().toLowerCase() === assignedPINumber!.toLowerCase()
+      // Atomically claim the challan number in PostgreSQL so first saver wins & second saver gets next number
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const claimStatus = await claimSequenceNumberInSupabase(
+          'challan_num_locks',
+          candidateCh,
+          validChallan.id
         );
-
-      if (isPiConflict) {
-        assignedPINumber = computeNextUniquePINumber(activeOthers, validChallan.challan_date || now);
+        if (claimStatus === 'claimed' || claimStatus === 'unavailable') {
+          break;
+        }
+        // Conflict: check if lock was left behind by an explicitly deleted/void challan
+        const existingLock = await fetchDocFromSupabase(
+          'challan_num_locks',
+          candidateCh.trim().toLowerCase()
+        ).catch(() => null);
+        const lockedByDeleted =
+          existingLock?.challan_id &&
+          (deletedIds.has(String(existingLock.challan_id)) ||
+            challans.some((c) => c.id === existingLock.challan_id && (c.is_deleted || c.status === 'void')));
+        if (lockedByDeleted) {
+          await releaseSequenceNumberInSupabase('challan_num_locks', candidateCh, existingLock.challan_id);
+          const reclaim = await claimSequenceNumberInSupabase(
+            'challan_num_locks',
+            candidateCh,
+            validChallan.id
+          );
+          if (reclaim === 'claimed' || reclaim === 'unavailable') break;
+        }
+        triedChallanNums.push({ challan_number: candidateCh });
+        candidateCh = computeNextUniqueChallanNumber(
+          triedChallanNums,
+          parts.prefix || 'SH/',
+          validChallan.challan_date || now
+        );
       }
+      assignedChallanNumber = candidateCh;
+
+      // Atomically claim PI number as well
+      const triedPiNums: any[] = [...activeOthers];
+      let candidatePi = assignedPINumber || '';
+      const isPiConflict =
+        !candidatePi ||
+        activeOthers.some(
+          (c) => c.pi_number && c.pi_number.trim().toLowerCase() === candidatePi.toLowerCase()
+        );
+      if (isPiConflict) {
+        candidatePi = computeNextUniquePINumber(triedPiNums, validChallan.challan_date || now);
+      }
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const piClaimStatus = await claimSequenceNumberInSupabase(
+          'pi_num_locks',
+          candidatePi,
+          validChallan.id
+        );
+        if (piClaimStatus === 'claimed' || piClaimStatus === 'unavailable') {
+          break;
+        }
+        const existingPiLock = await fetchDocFromSupabase(
+          'pi_num_locks',
+          candidatePi.trim().toLowerCase()
+        ).catch(() => null);
+        const lockedByDeleted =
+          existingPiLock?.challan_id &&
+          (deletedIds.has(String(existingPiLock.challan_id)) ||
+            challans.some((c) => c.id === existingPiLock.challan_id && (c.is_deleted || c.status === 'void')));
+        if (lockedByDeleted) {
+          await releaseSequenceNumberInSupabase('pi_num_locks', candidatePi, existingPiLock.challan_id);
+          const reclaim = await claimSequenceNumberInSupabase('pi_num_locks', candidatePi, validChallan.id);
+          if (reclaim === 'claimed' || reclaim === 'unavailable') break;
+        }
+        triedPiNums.push({ pi_number: candidatePi });
+        candidatePi = computeNextUniquePINumber(triedPiNums, validChallan.challan_date || now);
+      }
+      assignedPINumber = candidatePi;
+    } else if (
+      challans[idx]?.challan_number &&
+      assignedChallanNumber &&
+      assignedChallanNumber.toLowerCase() !== challans[idx].challan_number.trim().toLowerCase()
+    ) {
+      await claimSequenceNumberInSupabase('challan_num_locks', assignedChallanNumber, validChallan.id);
+      await releaseSequenceNumberInSupabase('challan_num_locks', challans[idx].challan_number, validChallan.id);
     }
     const isNewCreation = idx < 0;
     const previousChallanNumber = idx >= 0 ? challans[idx]?.challan_number : null;
@@ -1119,7 +1214,7 @@ export async function POST(req: NextRequest) {
       })(),
       revision_history: revisionHistory,
       updated_at: now,
-      created_at: idx >= 0 ? challans[idx].created_at || now : validChallan.created_at || now,
+      created_at: idx >= 0 ? challans[idx].created_at || now : now,
       is_deleted: false,
     };
 
@@ -1410,7 +1505,15 @@ export async function DELETE(req: NextRequest) {
     }
 
     if (deletedItem) {
-      await syncSequenceCountersFromChallans(challans);
+      await Promise.all([
+        deletedItem.challan_number
+          ? releaseSequenceNumberInSupabase('challan_num_locks', deletedItem.challan_number, id).catch(() => false)
+          : Promise.resolve(false),
+        deletedItem.pi_number
+          ? releaseSequenceNumberInSupabase('pi_num_locks', deletedItem.pi_number, id).catch(() => false)
+          : Promise.resolve(false),
+        syncSequenceCountersFromChallans(challans),
+      ]);
       recordAuditLog({
         entity_type: 'challan',
         entity_id: id,

@@ -2697,6 +2697,8 @@ export function computeAllPartiesLedgerSummary(options?: { includeEntries?: bool
     totalOutstanding: number;
     totalReceivable: number;
     totalPayable: number;
+    monthlyCollections: Record<string, number>;
+    monthlyAdvanceCollections: Record<string, number>;
   };
   parties: Array<{
     id: string;
@@ -2791,6 +2793,32 @@ export function computeAllPartiesLedgerSummary(options?: { includeEntries?: bool
   let totReceivable = 0;
   let totPayable = 0;
 
+  const monthlyCollections: Record<string, number> = {};
+  const monthlyAdvanceCollections: Record<string, number> = {};
+  const seenCollectionKeys = new Set<string>();
+  const manualAdvanceChallanIds = new Set<string>();
+
+  const toCollectionMonth = (raw?: string | null): string => {
+    if (!raw) return '';
+    const s = String(raw).trim();
+    if (/^\d{4}-\d{2}/.test(s)) return s.slice(0, 7);
+    const dmy = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})/);
+    if (dmy) return `${dmy[3]}-${dmy[2]}`;
+    const dt = new Date(s);
+    return !isNaN(dt.getTime()) ? dt.toISOString().slice(0, 7) : '';
+  };
+
+  const recordCollection = (key: string, month: string, amount: number, isAdvance: boolean) => {
+    if (!month || !/^\d{4}-\d{2}$/.test(month) || amount <= 0) return;
+    if (seenCollectionKeys.has(key)) return;
+    seenCollectionKeys.add(key);
+    monthlyCollections[month] = Math.round(((monthlyCollections[month] || 0) + amount) * 100) / 100;
+    if (isAdvance) {
+      monthlyAdvanceCollections[month] =
+        Math.round(((monthlyAdvanceCollections[month] || 0) + amount) * 100) / 100;
+    }
+  };
+
   const parties = allCusts.map((c) => {
     const l = computeCustomerLedger(c.id, {
       customerName: c.name || c.business_name,
@@ -2813,6 +2841,41 @@ export function computeAllPartiesLedgerSummary(options?: { includeEntries?: bool
     totOutstanding += bal;
     if (bal > 0) totReceivable += bal;
     else if (bal < 0) totPayable += Math.abs(bal);
+
+    for (const e of l.entries || []) {
+      const creditAmt = Number(e.credit) || 0;
+      if (creditAmt <= 0) continue;
+      if (e.source_type === 'goods_return' || e.voucher_type === 'goods_return') continue;
+      if (e.manual_id && e.manual_id.startsWith('vch_gr_')) continue;
+      const ptLower = (e.payment_type || '').toLowerCase();
+      const partLower = (e.particulars || '').toLowerCase();
+      if (ptLower.includes('goods return') || partLower.includes('goods return')) continue;
+
+      const isAdv = Boolean(e.is_advance) || /advance/i.test(`${ptLower} ${partLower}`);
+      const isCollection =
+        e.source_type === 'payment' ||
+        (e.source_type === 'manual' &&
+          (isAdv || /advance|cash|upi|cheque|bank|hdfc|receipt|payment/i.test(`${ptLower} ${partLower}`)));
+
+      if (!isCollection) continue;
+
+      if (isAdv && e.challan_id) {
+        manualAdvanceChallanIds.add(String(e.challan_id).toLowerCase());
+      }
+      if (isAdv && e.reference) {
+        manualAdvanceChallanIds.add(String(e.reference).trim().toLowerCase());
+      }
+
+      const month = toCollectionMonth(e.date || e.created_at);
+      const dedupeKey = e.payment_id
+        ? `pay:${e.payment_id}`
+        : e.manual_id
+        ? `mle:${e.manual_id}`
+        : isAdv && e.challan_id
+        ? `chadv:${e.challan_id}`
+        : `ref:${c.id}:${month}:${e.reference}:${creditAmt}:${partLower}`;
+      recordCollection(dedupeKey, month, creditAmt, isAdv);
+    }
 
     const siteNames = (l.sites || []).map((s) => s.site_name).filter(Boolean);
     const lastEntry = l.entries && l.entries.length > 0 ? l.entries[l.entries.length - 1] : undefined;
@@ -2845,6 +2908,27 @@ export function computeAllPartiesLedgerSummary(options?: { includeEntries?: bool
     };
   });
 
+  // Ensure walk-in/unmatched payments & challan advance_payments are also included cleanly
+  for (const p of allPayments) {
+    if (!p || (p as any).is_cleared || (p as any).cleared_at || (p as any).is_deleted) continue;
+    const amt = Number(p.amount) || 0;
+    if (amt <= 0) continue;
+    const mode = (p.payment_mode || '').toLowerCase();
+    const isAdv = Boolean((p as any).is_advance) || mode === 'advance' || mode === 'advance_payment' || /advance/i.test(p.notes || '');
+    if (isAdv && p.challan_id) manualAdvanceChallanIds.add(String(p.challan_id).toLowerCase());
+    if (isAdv && p.challan_number) manualAdvanceChallanIds.add(String(p.challan_number).trim().toLowerCase());
+    recordCollection(`pay:${p.id}`, toCollectionMonth(p.payment_date || p.created_at), amt, isAdv);
+  }
+  for (const c of allChallans) {
+    if (!c || c.is_deleted || (c as any).is_cleared || (c as any).cleared_at || c.status === 'cancelled' || c.status === 'void') continue;
+    const advAmt = Number(c.advance_payment) || 0;
+    if (advAmt <= 0) continue;
+    const cIdL = (c.id || '').toLowerCase();
+    const cNumL = (c.challan_number || '').trim().toLowerCase();
+    if ((cIdL && manualAdvanceChallanIds.has(cIdL)) || (cNumL && manualAdvanceChallanIds.has(cNumL))) continue;
+    recordCollection(`chadv:${c.id}`, toCollectionMonth(c.challan_date || c.created_at), advAmt, true);
+  }
+
   return {
     summary: {
       totalParties: parties.length,
@@ -2853,6 +2937,8 @@ export function computeAllPartiesLedgerSummary(options?: { includeEntries?: bool
       totalOutstanding: Math.round(totOutstanding * 100) / 100,
       totalReceivable: Math.round(totReceivable * 100) / 100,
       totalPayable: Math.round(totPayable * 100) / 100,
+      monthlyCollections,
+      monthlyAdvanceCollections,
     },
     parties,
   };

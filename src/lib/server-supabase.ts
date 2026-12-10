@@ -288,3 +288,91 @@ export async function deleteDocFromSupabase(
     }
   }, false);
 }
+
+/**
+ * Atomically claim a challan or PI number in PostgreSQL via strict INSERT on unique (collection, doc_id).
+ * First saver wins 'claimed'; any concurrent Lambda trying the same number gets PostgreSQL 23505 -> 'conflict'.
+ */
+export async function claimSequenceNumberInSupabase(
+  lockCollection: 'challan_num_locks' | 'pi_num_locks',
+  sequenceValue: string,
+  challanId: string
+): Promise<'claimed' | 'conflict' | 'unavailable'> {
+  if (!sequenceValue || !challanId) return 'unavailable';
+  if (isSupabaseInCooldown()) return 'unavailable';
+
+  const cleanVal = String(sequenceValue).trim().toLowerCase();
+  if (!cleanVal) return 'unavailable';
+
+  const now = new Date().toISOString();
+  const row = {
+    collection: lockCollection,
+    doc_id: cleanVal,
+    data: {
+      challan_id: challanId,
+      value: String(sequenceValue).trim(),
+      claimed_at: now,
+    },
+    updated_at: now,
+  };
+
+  return withSupabaseTimeout(async () => {
+    try {
+      const supabase = getSupabase();
+      const { error } = await supabase.from('showhouse_store').insert(row);
+
+      if (!error) {
+        recordSupabaseSuccess();
+        return 'claimed' as const;
+      }
+
+      const isDup =
+        error.code === '23505' ||
+        /duplicate key|already exists|unique constraint/i.test(error.message || '');
+
+      if (isDup) {
+        recordSupabaseSuccess();
+        const existing = await fetchDocFromSupabase(lockCollection, cleanVal);
+        if (existing && existing.challan_id === challanId) {
+          return 'claimed' as const;
+        }
+        return 'conflict' as const;
+      }
+
+      if (/timeout|aborted|upstream|504|522/i.test(error.message || '')) {
+        tripSupabaseCooldown(error.message);
+      } else {
+        console.warn(`[Supabase] claimSequence error (${lockCollection}/${cleanVal}):`, error.message);
+      }
+      return 'unavailable' as const;
+    } catch (err: any) {
+      const msg = err?.message || String(err || '');
+      if (/timeout|aborted|upstream/i.test(msg)) {
+        tripSupabaseCooldown(msg);
+      } else {
+        console.warn('[Supabase] claimSequence exception:', msg);
+      }
+      return 'unavailable' as const;
+    }
+  }, 'unavailable' as const);
+}
+
+/**
+ * Release a claimed challan or PI number lock when deleted or renumbered away.
+ */
+export async function releaseSequenceNumberInSupabase(
+  lockCollection: 'challan_num_locks' | 'pi_num_locks',
+  sequenceValue: string,
+  challanId?: string
+): Promise<boolean> {
+  if (!sequenceValue) return false;
+  const cleanVal = String(sequenceValue).trim().toLowerCase();
+  if (!cleanVal) return false;
+  if (challanId) {
+    const existing = await fetchDocFromSupabase(lockCollection, cleanVal);
+    if (existing && existing.challan_id && existing.challan_id !== challanId) {
+      return false;
+    }
+  }
+  return deleteDocFromSupabase(lockCollection, cleanVal);
+}

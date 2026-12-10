@@ -603,20 +603,34 @@ function CreateChallanContent() {
       setPiNumberPreview('PI/2026-27/0001');
     }
 
-    // Fetch authoritative global next sequential number across ALL 10 concurrent users
-    import('@/lib/firebase-service')
-      .then(({ fetchNextGlobalChallanNumbers }) => fetchNextGlobalChallanNumbers(getTodayISO()))
-      .then((globalNums) => {
-        if (!active || !globalNums) return;
-        if (globalNums.challanNumber) setChallanNumberPreview(globalNums.challanNumber);
-        if (globalNums.piNumber) setPiNumberPreview(globalNums.piNumber);
-      })
-      .catch(() => {});
+    // Fetch authoritative global next sequential number across ALL concurrent users
+    let lastPreviewFetchAt = Date.now();
+    const refreshGlobalNumbers = () => {
+      import('@/lib/firebase-service')
+        .then(({ fetchNextGlobalChallanNumbers }) => fetchNextGlobalChallanNumbers(challanDate || getTodayISO()))
+        .then((globalNums) => {
+          if (!active || !globalNums) return;
+          if (globalNums.challanNumber) setChallanNumberPreview(globalNums.challanNumber);
+          if (globalNums.piNumber) setPiNumberPreview(globalNums.piNumber);
+        })
+        .catch(() => {});
+    };
+
+    refreshGlobalNumbers();
+
+    const handleFocusRefresh = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (Date.now() - lastPreviewFetchAt < 15000) return;
+      lastPreviewFetchAt = Date.now();
+      refreshGlobalNumbers();
+    };
+    window.addEventListener('focus', handleFocusRefresh);
 
     return () => {
       active = false;
+      window.removeEventListener('focus', handleFocusRefresh);
     };
-  }, [peekNextChallanNumber, peekNextPINumber, liveChallans]);
+  }, [peekNextChallanNumber, peekNextPINumber, liveChallans, challanDate]);
 
   // Pre-select customer if passed in URL
   useEffect(() => {
@@ -1172,6 +1186,7 @@ function CreateChallanContent() {
         );
       }
 
+      const previewBeforeSave = challanNumberPreview;
       const challan = await createChallan(
         {
           challan_date: challanDate,
@@ -1236,6 +1251,17 @@ function CreateChallanContent() {
         })
       );
 
+      const serverConfirmed = (challan as any).__serverSaved !== false;
+
+      if (!serverConfirmed && (action === 'print' || action === 'whatsapp')) {
+        showToast(
+          `Challan saved locally, but cloud server is unreachable — sync & confirm unique Challan No. before printing/sharing so it doesn't clash.`,
+          'error'
+        );
+        router.replace(`/challans/${challan.id}`);
+        return;
+      }
+
       if (action === 'print' && profile) {
         printChallanPDF({
           challan,
@@ -1268,9 +1294,15 @@ function CreateChallanContent() {
         });
       }
 
-      if ((challan as any).__serverSaved === false) {
+      if (!serverConfirmed) {
         showToast(
           `Challan ${challan.challan_number} saved on this device — cloud sync is retrying automatically. Please do not clear browser data.`,
+          'info'
+        );
+      } else if (previewBeforeSave && challan.challan_number !== previewBeforeSave) {
+        setChallanNumberPreview(challan.challan_number);
+        showToast(
+          `Assigned #${challan.challan_number} (${previewBeforeSave} was already saved by another user)!`,
           'info'
         );
       } else {

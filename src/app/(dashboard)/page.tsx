@@ -81,6 +81,8 @@ interface DashboardAccountingSnapshot {
   overdueCount: number;
   blockedCount: number;
   payments: PaymentRecord[];
+  monthlyCollections?: Record<string, number>;
+  monthlyAdvanceCollections?: Record<string, number>;
 }
 
 let cachedDashboardAccounting: DashboardAccountingSnapshot | null = null;
@@ -167,6 +169,8 @@ export default function DashboardPage() {
         let outTotal = accountingStats.totalOutstanding;
         let odCount = accountingStats.overdueCount;
         let blCount = accountingStats.blockedCount;
+        let monthlyCols = accountingStats.monthlyCollections;
+        let monthlyAdvCols = accountingStats.monthlyAdvanceCollections;
 
         if (resCredit && resCredit.ok) {
           const cd = await resCredit.json();
@@ -182,14 +186,25 @@ export default function DashboardPage() {
           if (typeof netOut === 'number' && !isNaN(netOut)) {
             outTotal = netOut;
           }
+          if (ld?.allPartiesSummary?.summary?.monthlyCollections) {
+            monthlyCols = ld.allPartiesSummary.summary.monthlyCollections;
+          }
+          if (ld?.allPartiesSummary?.summary?.monthlyAdvanceCollections) {
+            monthlyAdvCols = ld.allPartiesSummary.summary.monthlyAdvanceCollections;
+          }
+          if (monthlyCols && typeof monthlyCols === 'object') {
+            colTotal = Object.values(monthlyCols).reduce((s, v) => s + (Number(v) || 0), 0);
+          }
         }
 
         const nextSnapshot: DashboardAccountingSnapshot = {
-          totalCollections: colTotal,
+          totalCollections: Math.round(colTotal * 100) / 100,
           totalOutstanding: outTotal,
           overdueCount: odCount,
           blockedCount: blCount,
           payments: pays,
+          monthlyCollections: monthlyCols,
+          monthlyAdvanceCollections: monthlyAdvCols,
         };
         const serialized = JSON.stringify({
           totalCollections: nextSnapshot.totalCollections,
@@ -198,6 +213,8 @@ export default function DashboardPage() {
           blockedCount: nextSnapshot.blockedCount,
           payLen: pays.length,
           payHead: pays[0]?.id || '',
+          monthlyCols: monthlyCols || null,
+          monthlyAdvCols: monthlyAdvCols || null,
         });
         cachedDashboardAccounting = nextSnapshot;
         if (serialized !== lastAccountingJsonRef.current) {
@@ -331,13 +348,41 @@ export default function DashboardPage() {
     ) / 100;
   }, [accessibleChallans, getActualChallanAmount, activeControlMonth]);
 
-  const activeMonthCollections = useMemo(() => {
-    return Math.round(
-      (accountingStats.payments || [])
-        .filter((p) => (p.payment_date || p.created_at || '').slice(0, 7) === activeControlMonth)
-        .reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100
-    ) / 100;
-  }, [accountingStats.payments, activeControlMonth]);
+  const { activeMonthCollections, activeMonthAdvances } = useMemo(() => {
+    const serverMonthly = accountingStats.monthlyCollections?.[activeControlMonth];
+    const serverAdv = accountingStats.monthlyAdvanceCollections?.[activeControlMonth];
+    if (typeof serverMonthly === 'number' && !isNaN(serverMonthly)) {
+      return {
+        activeMonthCollections: Math.round(serverMonthly * 100) / 100,
+        activeMonthAdvances: Math.round((Number(serverAdv) || 0) * 100) / 100,
+      };
+    }
+
+    const paySum = (accountingStats.payments || [])
+      .filter((p) => (p.payment_date || p.created_at || '').slice(0, 7) === activeControlMonth)
+      .reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const advSum = accessibleChallans
+      .filter(
+        (c) =>
+          c.status !== 'cancelled' &&
+          c.status !== 'void' &&
+          !c.is_deleted &&
+          !(c as any).is_cleared &&
+          (c.challan_date || c.created_at || '').slice(0, 7) === activeControlMonth
+      )
+      .reduce((s, c) => s + (Number(c.advance_payment) || 0), 0);
+
+    return {
+      activeMonthCollections: Math.round((paySum + advSum) * 100) / 100,
+      activeMonthAdvances: Math.round(advSum * 100) / 100,
+    };
+  }, [
+    accountingStats.monthlyCollections,
+    accountingStats.monthlyAdvanceCollections,
+    accountingStats.payments,
+    accessibleChallans,
+    activeControlMonth,
+  ]);
 
   // Employee Personal Sales (Total amount across all challans created/prepared by the employee)
   const employeeTotalSales = useMemo(() => {
@@ -741,7 +786,11 @@ export default function DashboardPage() {
                 Collections ({formatMonthLabel(activeControlMonth, true)})
               </span>
               <p className="text-lg font-black text-emerald-600 mt-1">{formatCurrency(activeMonthCollections)}</p>
-              <span className="text-[10px] text-emerald-700">UPI, Bank, Cash, Cheque</span>
+              <span className="text-[10px] text-emerald-700 block truncate">
+                {activeMonthAdvances > 0
+                  ? `Incl. ${formatCurrency(activeMonthAdvances)} Advance • UPI, Bank, Cash`
+                  : 'UPI, Bank, Cash, Cheque, Advance'}
+              </span>
             </div>
 
             <div className="bg-surface-50 p-3 rounded-xl border border-surface-200">
