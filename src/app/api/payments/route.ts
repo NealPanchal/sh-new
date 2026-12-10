@@ -1,8 +1,15 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
-import { getPayments, addPayment, recordAuditLog, updateChallanPayment } from '@/lib/server-accounting';
-import { syncFromFirestoreIfCold, safeWriteDataFileAsync } from '@/lib/server-storage';
+import {
+  getPayments,
+  addPayment,
+  recordAuditLog,
+  updateChallanPayment,
+  computeAllPartiesLedgerSummary,
+} from '@/lib/server-accounting';
+import { syncFromFirestoreIfCold, safeWriteDataFileAsync, safeWriteDataFile } from '@/lib/server-storage';
+import { fetchAllChallansFromFirestore } from '@/lib/server-firestore';
 import { PaymentRecord, PaymentMode } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -19,6 +26,7 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const customerId = searchParams.get('customerId');
   const siteId = searchParams.get('siteId');
+  const includeCollections = searchParams.get('includeCollections') === 'true';
 
   let list = getPayments();
   if (customerId) {
@@ -30,6 +38,41 @@ export async function GET(req: NextRequest) {
 
   // Sort newest first
   list.sort((a, b) => new Date(b.payment_date || b.created_at).getTime() - new Date(a.payment_date || a.created_at).getTime());
+
+  if (includeCollections) {
+    await Promise.all([
+      syncFromFirestoreIfCold('manual_ledger_entries.json', [], true),
+      syncFromFirestoreIfCold('customers.json', [], false),
+      syncFromFirestoreIfCold('quotations.json', [], false),
+      syncFromFirestoreIfCold('goods_returns.json', [], false),
+      syncFromFirestoreIfCold('customer_sites.json', [], false),
+      fetchAllChallansFromFirestore(true)
+        .then((remoteCh) => {
+          if (Array.isArray(remoteCh) && remoteCh.length > 0) {
+            safeWriteDataFile('challans.json', remoteCh);
+          }
+        })
+        .catch(() => syncFromFirestoreIfCold('challans.json', [], false)),
+    ]);
+    const summaryRes = computeAllPartiesLedgerSummary({ includeCollectionsList: true });
+    let collections = summaryRes.collections || [];
+    if (customerId) {
+      collections = collections.filter((c) => c.customer_id === customerId);
+    }
+    if (siteId) {
+      collections = collections.filter((c) => c.site_id === siteId);
+    }
+    return NextResponse.json(
+      {
+        success: true,
+        payments: list,
+        collections,
+        monthlyCollections: summaryRes.summary.monthlyCollections,
+        monthlyAdvanceCollections: summaryRes.summary.monthlyAdvanceCollections,
+      },
+      { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
+    );
+  }
 
   return NextResponse.json({ success: true, payments: list });
 }

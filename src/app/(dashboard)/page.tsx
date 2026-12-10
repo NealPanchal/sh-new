@@ -781,17 +781,21 @@ export default function DashboardPage() {
               <span className="text-[10px] text-zinc-400">Total invoice value</span>
             </div>
 
-            <div className="bg-emerald-50/50 p-3 rounded-xl border border-emerald-200/60">
+            <Link
+              href={`/payments?month=${encodeURIComponent(activeControlMonth)}`}
+              className="bg-emerald-50/50 p-3 rounded-xl border border-emerald-200/60 hover:bg-emerald-50 transition-colors block"
+              title="View full monthly collection & advance breakdown"
+            >
               <span className="text-[10px] text-emerald-800 font-semibold uppercase block">
                 Collections ({formatMonthLabel(activeControlMonth, true)})
               </span>
               <p className="text-lg font-black text-emerald-600 mt-1">{formatCurrency(activeMonthCollections)}</p>
               <span className="text-[10px] text-emerald-700 block truncate">
                 {activeMonthAdvances > 0
-                  ? `Incl. ${formatCurrency(activeMonthAdvances)} Advance • UPI, Bank, Cash`
-                  : 'UPI, Bank, Cash, Cheque, Advance'}
+                  ? `Incl. ${formatCurrency(activeMonthAdvances)} Advance • View details →`
+                  : 'UPI, Bank, Cash, Cheque, Advance →'}
               </span>
-            </div>
+            </Link>
 
             <div className="bg-surface-50 p-3 rounded-xl border border-surface-200">
               <span className="text-[10px] text-zinc-500 font-semibold uppercase block">Gross Receivables</span>

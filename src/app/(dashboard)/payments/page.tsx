@@ -22,8 +22,30 @@ import { PaymentRecord, Customer, CustomerSite, Challan, PaymentMode } from '@/t
 import { getClientAuthToken, getCurrentUser, canManageAccounting } from '@/lib/auth';
 import { formatCurrency, formatDate } from '@/lib/utils';
 
+interface UnifiedCollectionRecord {
+  id: string;
+  receipt_number: string;
+  payment_date: string;
+  customer_id: string;
+  customer_name: string;
+  site_id?: string | null;
+  site_name?: string | null;
+  challan_id?: string | null;
+  challan_number?: string | null;
+  amount: number;
+  payment_mode: string;
+  mode_label: string;
+  reference_no?: string | null;
+  notes?: string | null;
+  source: 'payment' | 'challan_advance' | 'quotation_advance' | 'ledger_entry';
+  is_advance: boolean;
+  created_by?: string;
+  created_at?: string;
+}
+
 export default function PaymentsPage() {
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [collections, setCollections] = useState<UnifiedCollectionRecord[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [sites, setSites] = useState<CustomerSite[]>([]);
   const [challans, setChallans] = useState<Challan[]>([]);
@@ -33,6 +55,13 @@ export default function PaymentsPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCustomer, setFilterCustomer] = useState('all');
   const [filterMode, setFilterMode] = useState('all');
+  const [filterMonth, setFilterMonth] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const m = new URLSearchParams(window.location.search).get('month');
+      if (m && /^\d{4}-\d{2}$/.test(m)) return m;
+    }
+    return 'all';
+  });
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -60,7 +89,7 @@ export default function PaymentsPage() {
       const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
       const [resPay, resCust, resSites, resChallans] = await Promise.all([
-        fetch('/api/payments', { headers }),
+        fetch('/api/payments?includeCollections=true', { headers, cache: 'no-store' }),
         fetch('/api/customers', { headers }),
         fetch('/api/sites', { headers }),
         fetch('/api/challans', { headers }),
@@ -68,7 +97,34 @@ export default function PaymentsPage() {
 
       if (resPay.ok) {
         const d = await resPay.json();
-        setPayments(d.payments || []);
+        const rawPays: PaymentRecord[] = d.payments || [];
+        setPayments(rawPays);
+        if (Array.isArray(d.collections)) {
+          setCollections(d.collections);
+        } else {
+          setCollections(
+            rawPays.map((p) => ({
+              id: p.id,
+              receipt_number: p.receipt_number,
+              payment_date: p.payment_date,
+              customer_id: p.customer_id,
+              customer_name: p.customer_name,
+              site_id: p.site_id,
+              site_name: p.site_name,
+              challan_id: p.challan_id,
+              challan_number: p.challan_number,
+              amount: Number(p.amount) || 0,
+              payment_mode: p.payment_mode,
+              mode_label: String(p.payment_mode || 'RECEIPT').replace(/_/g, ' ').toUpperCase(),
+              reference_no: p.reference_no,
+              notes: p.notes,
+              source: 'payment',
+              is_advance: Boolean((p as any).is_advance || String(p.payment_mode) === 'advance' || /advance/i.test(p.notes || '')),
+              created_by: p.created_by,
+              created_at: p.created_at,
+            }))
+          );
+        }
       }
       if (resCust.ok) {
         const d = await resCust.json();
@@ -178,40 +234,97 @@ export default function PaymentsPage() {
     }
   };
 
-  // Filtered Payments
-  const filteredPayments = useMemo(() => {
-    return payments.filter((p) => {
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    const curYm = new Date().toISOString().slice(0, 7);
+    set.add(curYm);
+    if (filterMonth !== 'all') set.add(filterMonth);
+    collections.forEach((c) => {
+      const ym = (c.payment_date || c.created_at || '').slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) set.add(ym);
+    });
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [collections, filterMonth]);
+
+  const formatMonthOpt = (ym: string) => {
+    const [y, m] = ym.split('-').map(Number);
+    if (!y || !m) return ym;
+    return new Date(y, m - 1, 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+  };
+
+  // Filtered Collections (Payments + Challan Advances + Quotation Advances + Ledger Receipts)
+  const filteredCollections = useMemo(() => {
+    return collections.filter((p) => {
+      const q = searchTerm.toLowerCase();
       const matchesSearch =
-        p.receipt_number.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        p.customer_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (p.reference_no && p.reference_no.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (p.challan_number && p.challan_number.toLowerCase().includes(searchTerm.toLowerCase()));
+        !q ||
+        (p.receipt_number || '').toLowerCase().includes(q) ||
+        (p.customer_name || '').toLowerCase().includes(q) ||
+        (p.reference_no && p.reference_no.toLowerCase().includes(q)) ||
+        (p.notes && p.notes.toLowerCase().includes(q)) ||
+        (p.challan_number && p.challan_number.toLowerCase().includes(q));
 
       const matchesCustomer = filterCustomer === 'all' || p.customer_name === filterCustomer;
-      const matchesMode = filterMode === 'all' || p.payment_mode === filterMode;
+      const matchesMonth =
+        filterMonth === 'all' ||
+        (p.payment_date || p.created_at || '').slice(0, 7) === filterMonth;
+      const matchesMode =
+        filterMode === 'all'
+          ? true
+          : filterMode === 'advance_only'
+          ? Boolean(p.is_advance || p.payment_mode === 'advance')
+          : filterMode === 'ledger_entry'
+          ? p.source === 'ledger_entry'
+          : p.payment_mode === filterMode;
 
-      return matchesSearch && matchesCustomer && matchesMode;
+      return matchesSearch && matchesCustomer && matchesMonth && matchesMode;
     });
-  }, [payments, searchTerm, filterCustomer, filterMode]);
+  }, [collections, searchTerm, filterCustomer, filterMonth, filterMode]);
 
-  // Overall KPI metrics
+  // Overall KPI metrics (including Advances & Ledger Receipts)
   const totalCollected = useMemo(() => {
-    return payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
-  }, [payments]);
+    return Math.round(collections.reduce((acc, p) => acc + (Number(p.amount) || 0), 0) * 100) / 100;
+  }, [collections]);
 
-  const thisMonthCollected = useMemo(() => {
-    const curYearMonth = new Date().toISOString().substring(0, 7);
-    return payments
-      .filter((p) => (p.payment_date || p.created_at || '').startsWith(curYearMonth))
-      .reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
-  }, [payments]);
+  const activeSummaryMonth = filterMonth !== 'all' ? filterMonth : new Date().toISOString().substring(0, 7);
+
+  const monthStats = useMemo(() => {
+    const list = collections.filter((p) =>
+      (p.payment_date || p.created_at || '').slice(0, 7) === activeSummaryMonth
+    );
+    const total = Math.round(list.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100;
+    const advList = list.filter((p) => p.is_advance || p.payment_mode === 'advance');
+    const advTotal = Math.round(advList.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100;
+    return {
+      total,
+      count: list.length,
+      advTotal,
+      advCount: advList.length,
+      recTotal: Math.round((total - advTotal) * 100) / 100,
+      recCount: list.length - advList.length,
+    };
+  }, [collections, activeSummaryMonth]);
+
+  const filteredSum = useMemo(() => {
+    return Math.round(filteredCollections.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100;
+  }, [filteredCollections]);
 
   const uniqueCustomers = useMemo(() => {
-    return Array.from(new Set(payments.map((p) => p.customer_name).filter(Boolean)));
+    return Array.from(new Set(collections.map((p) => p.customer_name).filter(Boolean))).sort();
+  }, [collections]);
+
+  const paymentMapById = useMemo(() => {
+    const map = new Map<string, PaymentRecord>();
+    payments.forEach((p) => {
+      if (p?.id) map.set(p.id, p);
+    });
+    return map;
   }, [payments]);
 
-  const getModeBadgeClass = (mode: PaymentMode) => {
+  const getModeBadgeClass = (mode: string) => {
     switch (mode) {
+      case 'advance':
+        return 'bg-teal-50 text-teal-800 border-teal-300';
       case 'upi':
         return 'bg-purple-50 text-purple-700 border-purple-200';
       case 'bank_transfer':
@@ -264,49 +377,95 @@ export default function PaymentsPage() {
         <div className="bg-white border border-surface-200 rounded-xl p-4 shadow-2xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-              Total Collections
+              {filterMonth !== 'all' || filterCustomer !== 'all' || filterMode !== 'all' || searchTerm
+                ? 'Filtered Collections'
+                : 'Total Collections (All Time)'}
             </span>
             <div className="p-1.5 bg-emerald-50 rounded-md text-emerald-600">
               <CheckCircle2 size={16} />
             </div>
           </div>
           <p className="text-2xl font-black text-emerald-600 mt-2">
-            {formatCurrency(totalCollected)}
+            {formatCurrency(
+              filterMonth !== 'all' || filterCustomer !== 'all' || filterMode !== 'all' || searchTerm
+                ? filteredSum
+                : totalCollected
+            )}
           </p>
-          <p className="text-[11px] text-zinc-400 mt-0.5">Across {payments.length} receipts</p>
+          <p className="text-[11px] text-zinc-500 mt-0.5">
+            Across {filteredCollections.length} entries (Receipts + Advances)
+          </p>
         </div>
 
         <div className="bg-white border border-surface-200 rounded-xl p-4 shadow-2xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-              This Month Collection
+              {formatMonthOpt(activeSummaryMonth)} Collection
             </span>
             <div className="p-1.5 bg-primary-50 rounded-md text-primary-600">
               <Calendar size={16} />
             </div>
           </div>
           <p className="text-2xl font-black text-zinc-900 mt-2">
-            {formatCurrency(thisMonthCollected)}
+            {formatCurrency(monthStats.total)}
           </p>
-          <p className="text-[11px] text-zinc-400 mt-0.5">Current active billing month</p>
+          <p className="text-[11px] text-teal-700 font-semibold mt-0.5">
+            {monthStats.advTotal > 0
+              ? `Incl. ${formatCurrency(monthStats.advTotal)} Advance (${monthStats.advCount}) + ${formatCurrency(monthStats.recTotal)} Receipts (${monthStats.recCount})`
+              : `${monthStats.count} receipt entries this month`}
+          </p>
         </div>
 
         <div className="bg-white border border-surface-200 rounded-xl p-4 shadow-2xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-              Payment Methods
+              Quick Filter by Mode
             </span>
             <div className="p-1.5 bg-purple-50 rounded-md text-purple-600">
               <CreditCard size={16} />
             </div>
           </div>
-          <div className="flex items-center gap-2 mt-3 text-xs">
-            <span className="px-2 py-0.5 rounded bg-purple-50 text-purple-700 font-bold text-[11px]">UPI</span>
-            <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-bold text-[11px]">NEFT / RTGS</span>
-            <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold text-[11px]">Cash</span>
-            <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 font-bold text-[11px]">Cheque</span>
+          <div className="flex items-center flex-wrap gap-1.5 mt-3 text-xs">
+            <button
+              type="button"
+              onClick={() => setFilterMode(filterMode === 'advance_only' ? 'all' : 'advance_only')}
+              className={`px-2 py-0.5 rounded font-bold text-[11px] border cursor-pointer ${
+                filterMode === 'advance_only'
+                  ? 'bg-teal-600 text-white border-teal-600'
+                  : 'bg-teal-50 text-teal-800 border-teal-200'
+              }`}
+            >
+              Advance ({monthStats.advCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode(filterMode === 'upi' ? 'all' : 'upi')}
+              className={`px-2 py-0.5 rounded font-bold text-[11px] cursor-pointer ${
+                filterMode === 'upi' ? 'bg-purple-600 text-white' : 'bg-purple-50 text-purple-700'
+              }`}
+            >
+              UPI
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode(filterMode === 'bank_transfer' ? 'all' : 'bank_transfer')}
+              className={`px-2 py-0.5 rounded font-bold text-[11px] cursor-pointer ${
+                filterMode === 'bank_transfer' ? 'bg-blue-600 text-white' : 'bg-blue-50 text-blue-700'
+              }`}
+            >
+              Bank
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode(filterMode === 'cash' ? 'all' : 'cash')}
+              className={`px-2 py-0.5 rounded font-bold text-[11px] cursor-pointer ${
+                filterMode === 'cash' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              Cash
+            </button>
           </div>
-          <p className="text-[11px] text-zinc-400 mt-2">All modes integrated with Tally</p>
+          <p className="text-[11px] text-zinc-400 mt-2">Click any badge to view exact justification</p>
         </div>
       </div>
 
@@ -316,14 +475,27 @@ export default function PaymentsPage() {
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-surface-400" />
           <input
             type="text"
-            placeholder="Search receipt #, customer, reference no, challan #..."
+            placeholder="Search receipt #, party, justification, challan #..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full pl-9 pr-4 py-2 bg-surface-50 border border-surface-200 rounded-lg text-xs font-medium focus:outline-none focus:border-primary-500 focus:bg-white"
           />
         </div>
 
-        <div className="flex items-center gap-2 w-full md:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+          <select
+            value={filterMonth}
+            onChange={(e) => setFilterMonth(e.target.value)}
+            className="bg-surface-50 border border-surface-200 px-3 py-2 rounded-lg text-xs font-medium text-zinc-700 cursor-pointer"
+          >
+            <option value="all">All Months</option>
+            {availableMonths.map((ym) => (
+              <option key={ym} value={ym}>
+                {formatMonthOpt(ym)}
+              </option>
+            ))}
+          </select>
+
           <select
             value={filterCustomer}
             onChange={(e) => setFilterCustomer(e.target.value)}
@@ -342,20 +514,23 @@ export default function PaymentsPage() {
             onChange={(e) => setFilterMode(e.target.value)}
             className="bg-surface-50 border border-surface-200 px-3 py-2 rounded-lg text-xs font-medium text-zinc-700 cursor-pointer"
           >
-            <option value="all">All Modes</option>
+            <option value="all">All Modes &amp; Advances</option>
+            <option value="advance_only">Advance Payments Only</option>
             <option value="upi">UPI</option>
             <option value="bank_transfer">Bank Transfer</option>
             <option value="cheque">Cheque</option>
             <option value="cash">Cash</option>
+            <option value="ledger_entry">Ledger Receipts</option>
             <option value="other">Other</option>
           </select>
 
-          {(searchTerm || filterCustomer !== 'all' || filterMode !== 'all') && (
+          {(searchTerm || filterCustomer !== 'all' || filterMode !== 'all' || filterMonth !== 'all') && (
             <button
               onClick={() => {
                 setSearchTerm('');
                 setFilterCustomer('all');
                 setFilterMode('all');
+                setFilterMonth('all');
               }}
               className="text-xs text-red-600 hover:text-red-700 font-semibold px-2 py-1"
             >
@@ -365,95 +540,123 @@ export default function PaymentsPage() {
         </div>
       </div>
 
-      {/* Payments Table */}
+      {/* Payments & Advances Table */}
       <div className="bg-white border border-surface-200 rounded-xl overflow-hidden shadow-2xs">
         <div className="overflow-x-auto scrollbar-thin">
-          <table className="w-full text-left text-xs min-w-[720px]">
+          <table className="w-full text-left text-xs min-w-[820px]">
             <thead className="bg-surface-50 border-b border-surface-200 text-surface-600 uppercase tracking-wider font-semibold">
               <tr>
-                <th className="px-4 py-3">Receipt #</th>
+                <th className="px-4 py-3">Receipt / Ref #</th>
                 <th className="px-4 py-3">Date</th>
                 <th className="px-4 py-3">Customer / Party</th>
                 <th className="px-4 py-3">Site / Project</th>
                 <th className="px-4 py-3 text-right">Amount Received</th>
-                <th className="px-4 py-3">Mode</th>
-                <th className="px-4 py-3">Reference / Txn ID</th>
+                <th className="px-4 py-3">Mode / Type</th>
+                <th className="px-4 py-3">Justification / Notes</th>
                 <th className="px-4 py-3">Linked Challan</th>
-                <th className="px-4 py-3 text-center">Receipt</th>
+                <th className="px-4 py-3 text-center">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-100">
               {loading ? (
                 <tr>
                   <td colSpan={9} className="text-center py-10 text-surface-400">
-                    Loading payment records...
+                    Loading collections &amp; advance justification...
                   </td>
                 </tr>
-              ) : filteredPayments.length === 0 ? (
+              ) : filteredCollections.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="text-center py-12">
                     <div className="flex flex-col items-center justify-center text-zinc-400">
                       <WalletCards className="w-10 h-10 mb-2 stroke-[1.5] text-zinc-300" />
-                      <p className="font-semibold text-zinc-600">No payment receipts found</p>
-                      <p className="text-[11px] mt-0.5">Click "Record Payment Received" to log a collection.</p>
+                      <p className="font-semibold text-zinc-600">No payment or advance entries found</p>
+                      <p className="text-[11px] mt-0.5">Try clearing filters or click &quot;Record Payment Received&quot;.</p>
                     </div>
                   </td>
                 </tr>
               ) : (
-                filteredPayments.map((p) => (
-                  <tr key={p.id} className="hover:bg-surface-50/70 transition-colors">
-                    <td className="px-4 py-3 font-bold text-zinc-900">{p.receipt_number}</td>
-                    <td className="px-4 py-3 text-surface-600">{formatDate(p.payment_date)}</td>
-                    <td className="px-4 py-3">
-                      <span className="font-bold text-zinc-900 block">{p.customer_name}</span>
-                    </td>
-                    <td className="px-4 py-3 text-surface-600">
-                      {p.site_name ? (
-                        <span className="inline-flex items-center gap-1 font-medium text-zinc-700">
-                          <Building2 size={12} className="text-surface-400" />
-                          {p.site_name}
-                        </span>
-                      ) : (
-                        <span className="text-surface-400 italic">Party General</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right font-black text-emerald-600 text-sm">
-                      {formatCurrency(p.amount)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${getModeBadgeClass(
-                          p.payment_mode
-                        )}`}
-                      >
-                        {p.payment_mode.replace('_', ' ').toUpperCase()}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-surface-700">
-                      {p.reference_no || '—'}
-                    </td>
-                    <td className="px-4 py-3">
-                      {p.challan_number ? (
+                filteredCollections.map((p) => {
+                  const fullReceipt = p.source === 'payment' ? paymentMapById.get(p.id) : undefined;
+                  return (
+                    <tr key={p.id} className="hover:bg-surface-50/70 transition-colors">
+                      <td className="px-4 py-3 font-bold text-zinc-900 whitespace-nowrap">{p.receipt_number}</td>
+                      <td className="px-4 py-3 text-surface-600 whitespace-nowrap">{formatDate(p.payment_date)}</td>
+                      <td className="px-4 py-3">
                         <Link
-                          href={`/challans/${p.challan_id}`}
-                          className="font-semibold text-primary-600 hover:underline"
+                          href={p.customer_id ? `/ledger?customerId=${encodeURIComponent(p.customer_id)}` : '/ledger'}
+                          className="font-bold text-zinc-900 hover:text-primary-600 hover:underline block"
                         >
-                          {p.challan_number}
+                          {p.customer_name}
                         </Link>
-                      ) : (
-                        <span className="text-surface-400 text-[11px]">—</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-center">
-                      <button
-                        onClick={() => setViewPayment(p)}
-                        className="px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-md transition-colors"
-                      >
-                        Receipt
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                      <td className="px-4 py-3 text-surface-600">
+                        {p.site_name ? (
+                          <span className="inline-flex items-center gap-1 font-medium text-zinc-700">
+                            <Building2 size={12} className="text-surface-400 shrink-0" />
+                            <span>{p.site_name}</span>
+                          </span>
+                        ) : (
+                          <span className="text-surface-400 italic">Party General</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right font-black text-emerald-600 text-sm whitespace-nowrap">
+                        {formatCurrency(p.amount)}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${getModeBadgeClass(
+                            p.payment_mode
+                          )}`}
+                        >
+                          {p.mode_label}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-[11px] text-surface-700 max-w-xs">
+                        <span className="block truncate" title={p.notes || p.reference_no || ''}>
+                          {p.notes || p.reference_no || '—'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {p.challan_number && p.challan_id ? (
+                          <Link
+                            href={`/challans/${p.challan_id}`}
+                            className="font-semibold text-primary-600 hover:underline"
+                          >
+                            {p.challan_number}
+                          </Link>
+                        ) : p.challan_number ? (
+                          <span className="font-semibold text-zinc-700">{p.challan_number}</span>
+                        ) : (
+                          <span className="text-surface-400 text-[11px]">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-center whitespace-nowrap">
+                        {fullReceipt ? (
+                          <button
+                            onClick={() => setViewPayment(fullReceipt)}
+                            className="px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-md transition-colors cursor-pointer"
+                          >
+                            Receipt
+                          </button>
+                        ) : p.challan_id ? (
+                          <Link
+                            href={`/challans/${p.challan_id}`}
+                            className="px-2.5 py-1 text-xs font-semibold text-teal-700 hover:text-teal-800 bg-teal-50 hover:bg-teal-100 rounded-md transition-colors inline-block"
+                          >
+                            Challan
+                          </Link>
+                        ) : (
+                          <Link
+                            href={p.customer_id ? `/ledger?customerId=${encodeURIComponent(p.customer_id)}` : '/ledger'}
+                            className="px-2.5 py-1 text-xs font-semibold text-primary-700 hover:text-primary-800 bg-primary-50 hover:bg-primary-100 rounded-md transition-colors inline-block"
+                          >
+                            Ledger
+                          </Link>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
