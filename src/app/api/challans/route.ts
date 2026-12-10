@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
@@ -878,8 +878,12 @@ export async function POST(req: NextRequest) {
     }
 
     const validChallan = validationResult.data;
-    // Always merge Cloud DB + local DB so all 10 concurrent users share exact global numbering
-    const { list: mergedList, deletedIds, bundleLoaded } = await mergeLocalAndRemoteChallans(true);
+    // Always merge Cloud DB + active atomic locks in parallel so all concurrent devices share exact global numbering fast
+    const [{ list: mergedList, deletedIds, bundleLoaded }, existingChLocks, existingPiLocks] = await Promise.all([
+      mergeLocalAndRemoteChallans(true),
+      fetchCollectionDocsFromSupabase('challan_num_locks').catch(() => []),
+      fetchCollectionDocsFromSupabase('pi_num_locks').catch(() => []),
+    ]);
     const challans = await deduplicateAndRepairChallanNumbers(mergedList, false);
     const idx = challans.findIndex((c) => c.id === validChallan.id);
 
@@ -957,21 +961,18 @@ export async function POST(req: NextRequest) {
       if (!hasException) {
         // Read customer profile if exists
         try {
-          const custPath = path.join(DATA_DIR, 'customers.json');
-          if (fs.existsSync(custPath)) {
-            const customersList = JSON.parse(fs.readFileSync(custPath, 'utf-8'));
-            const matchedCust = customersList.find((c: any) => c.id === validChallan.customer_id);
-            if (matchedCust) {
-              const creditStatus = checkCustomerCreditStatus(matchedCust, challans);
-              if (creditStatus.isBlocked) {
-                return NextResponse.json(
-                  {
-                    success: false,
-                    error: `Customer is blocked from new challan creation: ${creditStatus.blockReason}. Only an Administrator can approve an exception.`,
-                  },
-                  { status: 403 }
-                );
-              }
+          const customersList = safeReadDataFile<any[]>('customers.json', []);
+          const matchedCust = customersList.find((c: any) => c.id === validChallan.customer_id);
+          if (matchedCust) {
+            const creditStatus = checkCustomerCreditStatus(matchedCust, challans);
+            if (creditStatus.isBlocked) {
+              return NextResponse.json(
+                {
+                  success: false,
+                  error: `Customer is blocked from new challan creation: ${creditStatus.blockReason}. Only an Administrator can approve an exception.`,
+                },
+                { status: 403 }
+              );
             }
           }
         } catch (creditErr) {
@@ -984,20 +985,32 @@ export async function POST(req: NextRequest) {
     const now = new Date().toISOString();
     let assignedChallanNumber = (validChallan.challan_number || '').trim();
     let assignedPINumber = validChallan.pi_number ? validChallan.pi_number.trim() : null;
+    let challanLockClaimed = false;
 
     if (idx < 0) {
       const activeOthers = challans.filter((c) => c.id !== validChallan.id && !c.is_deleted && c.status !== 'void');
       const parts = parseMonthlyChallanParts(assignedChallanNumber, validChallan.challan_date || now);
       const triedChallanNums: any[] = [...activeOthers];
+      if (Array.isArray(existingChLocks)) {
+        for (const lk of existingChLocks) {
+          if (
+            lk?.value &&
+            lk.challan_id !== validChallan.id &&
+            (!lk.challan_id || !deletedIds.has(String(lk.challan_id)))
+          ) {
+            triedChallanNums.push({ challan_number: lk.value });
+          }
+        }
+      }
 
       let candidateCh = assignedChallanNumber;
       const isPlaceholderOrConflict =
         !candidateCh ||
         candidateCh === 'SH/2026-27/0001' ||
-        activeOthers.some(
+        triedChallanNums.some(
           (c) =>
             c.challan_number &&
-            c.challan_number.trim().toLowerCase() === candidateCh.toLowerCase()
+            String(c.challan_number).trim().toLowerCase() === candidateCh.toLowerCase()
         );
       if (isPlaceholderOrConflict) {
         candidateCh = computeNextUniqueChallanNumber(
@@ -1014,7 +1027,11 @@ export async function POST(req: NextRequest) {
           candidateCh,
           validChallan.id
         );
-        if (claimStatus === 'claimed' || claimStatus === 'unavailable') {
+        if (claimStatus === 'claimed') {
+          challanLockClaimed = true;
+          break;
+        }
+        if (claimStatus === 'unavailable') {
           break;
         }
         // Conflict: check if lock was left behind by an explicitly deleted/void challan
@@ -1033,7 +1050,11 @@ export async function POST(req: NextRequest) {
             candidateCh,
             validChallan.id
           );
-          if (reclaim === 'claimed' || reclaim === 'unavailable') break;
+          if (reclaim === 'claimed') {
+            challanLockClaimed = true;
+            break;
+          }
+          if (reclaim === 'unavailable') break;
         }
         triedChallanNums.push({ challan_number: candidateCh });
         candidateCh = computeNextUniqueChallanNumber(
@@ -1046,11 +1067,22 @@ export async function POST(req: NextRequest) {
 
       // Atomically claim PI number as well
       const triedPiNums: any[] = [...activeOthers];
+      if (Array.isArray(existingPiLocks)) {
+        for (const lk of existingPiLocks) {
+          if (
+            lk?.value &&
+            lk.challan_id !== validChallan.id &&
+            (!lk.challan_id || !deletedIds.has(String(lk.challan_id)))
+          ) {
+            triedPiNums.push({ pi_number: lk.value });
+          }
+        }
+      }
       let candidatePi = assignedPINumber || '';
       const isPiConflict =
         !candidatePi ||
-        activeOthers.some(
-          (c) => c.pi_number && c.pi_number.trim().toLowerCase() === candidatePi.toLowerCase()
+        triedPiNums.some(
+          (c) => c.pi_number && String(c.pi_number).trim().toLowerCase() === candidatePi.toLowerCase()
         );
       if (isPiConflict) {
         candidatePi = computeNextUniquePINumber(triedPiNums, validChallan.challan_date || now);
@@ -1257,91 +1289,111 @@ export async function POST(req: NextRequest) {
         console.warn('Cloud individual challan save note:', remoteErr);
       }
 
-      // Fast Cross-Lambda Race Guard on New Creation (individual rows only, excluding 700KB+ bundle)
-      try {
-        await new Promise((r) => setTimeout(r, 40));
-        const supaDocs = await fetchCollectionDocsFromSupabase('challans', [
-          'all_challans',
-          'deleted_ids',
-          'sequence_counters',
-        ]).catch(() => []);
-        freshRemote = Array.isArray(supaDocs)
-          ? supaDocs.filter((d: any) => d && d.id && d.id !== 'all_challans' && !String(d.id).startsWith('seq_') && d.challan_number)
-          : [];
-        const conflicting = freshRemote.filter(
-          (rc: any) =>
-            rc &&
-            !rc.is_deleted &&
-            rc.status !== 'void' &&
-            rc.id !== finalRecord.id &&
-            rc.challan_number &&
-            String(rc.challan_number).trim().toLowerCase() === finalRecord.challan_number.trim().toLowerCase()
-        );
-        if (conflicting.length > 0) {
-          const allContenders = [...conflicting, finalRecord].sort((a, b) => {
-            const cA = new Date(a.created_at || 0).getTime();
-            const cB = new Date(b.created_at || 0).getTime();
-            if (cA !== cB) return cA - cB;
-            return String(a.id).localeCompare(String(b.id));
-          });
-          if (allContenders[0]?.id !== finalRecord.id) {
-            const parts = parseMonthlyChallanParts(finalRecord.challan_number, finalRecord.challan_date || now);
-            const combinedMap = new Map<string, any>();
-            for (const item of [...challans, ...freshRemote]) {
-              if (item && item.id) combinedMap.set(item.id, item);
+      // Only run slow post-save scan fallback if atomic PostgreSQL lock was unavailable
+      if (!challanLockClaimed) {
+        try {
+          await new Promise((r) => setTimeout(r, 40));
+          const supaDocs = await fetchCollectionDocsFromSupabase('challans', [
+            'all_challans',
+            'deleted_ids',
+            'sequence_counters',
+          ]).catch(() => []);
+          freshRemote = Array.isArray(supaDocs)
+            ? supaDocs.filter((d: any) => d && d.id && d.id !== 'all_challans' && !String(d.id).startsWith('seq_') && d.challan_number)
+            : [];
+          const conflicting = freshRemote.filter(
+            (rc: any) =>
+              rc &&
+              !rc.is_deleted &&
+              rc.status !== 'void' &&
+              rc.id !== finalRecord.id &&
+              rc.challan_number &&
+              String(rc.challan_number).trim().toLowerCase() === finalRecord.challan_number.trim().toLowerCase()
+          );
+          if (conflicting.length > 0) {
+            const allContenders = [...conflicting, finalRecord].sort((a, b) => {
+              const cA = new Date(a.created_at || 0).getTime();
+              const cB = new Date(b.created_at || 0).getTime();
+              if (cA !== cB) return cA - cB;
+              return String(a.id).localeCompare(String(b.id));
+            });
+            if (allContenders[0]?.id !== finalRecord.id) {
+              const parts = parseMonthlyChallanParts(finalRecord.challan_number, finalRecord.challan_date || now);
+              const combinedMap = new Map<string, any>();
+              for (const item of [...challans, ...freshRemote]) {
+                if (item && item.id) combinedMap.set(item.id, item);
+              }
+              const combined = Array.from(combinedMap.values());
+              finalRecord.challan_number = computeNextUniqueChallanNumber(
+                combined,
+                parts.prefix || 'SH/',
+                finalRecord.challan_date || now
+              );
+              if (
+                finalRecord.pi_number &&
+                freshRemote.some(
+                  (rc: any) =>
+                    rc &&
+                    !rc.is_deleted &&
+                    rc.id !== finalRecord.id &&
+                    rc.pi_number &&
+                    String(rc.pi_number).trim().toLowerCase() === finalRecord.pi_number!.trim().toLowerCase()
+                )
+              ) {
+                finalRecord.pi_number = computeNextUniquePINumber(combined, finalRecord.challan_date || now);
+              }
+              finalRecord.updated_at = new Date().toISOString();
+              const rIdx = challans.findIndex((c) => c.id === finalRecord.id);
+              if (rIdx >= 0) challans[rIdx] = finalRecord;
+              individualSaved = (await saveChallanToFirestoreRest(finalRecord as Challan)) || individualSaved;
             }
-            const combined = Array.from(combinedMap.values());
-            finalRecord.challan_number = computeNextUniqueChallanNumber(
-              combined,
-              parts.prefix || 'SH/',
-              finalRecord.challan_date || now
-            );
-            if (
-              finalRecord.pi_number &&
-              freshRemote.some(
-                (rc: any) =>
-                  rc &&
-                  !rc.is_deleted &&
-                  rc.id !== finalRecord.id &&
-                  rc.pi_number &&
-                  String(rc.pi_number).trim().toLowerCase() === finalRecord.pi_number!.trim().toLowerCase()
-              )
-            ) {
-              finalRecord.pi_number = computeNextUniquePINumber(combined, finalRecord.challan_date || now);
-            }
-            finalRecord.updated_at = new Date().toISOString();
-            const rIdx = challans.findIndex((c) => c.id === finalRecord.id);
-            if (rIdx >= 0) challans[rIdx] = finalRecord;
-            individualSaved = (await saveChallanToFirestoreRest(finalRecord as Challan)) || individualSaved;
           }
+        } catch (raceErr) {
+          console.warn('Cross-lambda race check note:', raceErr);
         }
-      } catch (raceErr) {
-        console.warn('Cross-lambda race check note:', raceErr);
       }
 
-      try {
-        if (freshRemote.length > 0) {
-          const currentIds = new Set(challans.map((c: any) => c.id));
-          for (const rc of freshRemote) {
-            if (rc?.id && rc.id !== finalRecord.id && !currentIds.has(rc.id) && !deletedIds.has(rc.id)) {
-              challans.push(rc);
-              currentIds.add(rc.id);
+      // Sync local /tmp cache immediately, and offload heavy 1MB+ all_challans bundle write to Next.js after()
+      // so 4 concurrent phones never block or timeout on PostgreSQL all_challans row lock contention!
+      const fIdx = challans.findIndex((c: any) => c.id === finalRecord.id);
+      if (fIdx >= 0) challans[fIdx] = finalRecord;
+      else challans.push(finalRecord);
+
+      if (canWriteFullBundle || challans.length >= 300) {
+        if (individualSaved) {
+          after(async () => {
+            try {
+              const { list: latestMerged } = await mergeLocalAndRemoteChallans(true);
+              const mergedMap = new Map<string, any>();
+              for (const item of latestMerged) {
+                if (item?.id) mergedMap.set(item.id, item);
+              }
+              const cur = mergedMap.get(finalRecord.id);
+              const tCur = cur ? new Date(cur.updated_at || cur.created_at || 0).getTime() : 0;
+              const tFinal = new Date(finalRecord.updated_at || finalRecord.created_at || 0).getTime();
+              if (!cur || tFinal >= tCur) {
+                mergedMap.set(finalRecord.id, finalRecord);
+              }
+              const nextBundle = Array.from(mergedMap.values());
+              await Promise.all([
+                safeWriteDataFileAsync('challans.json', nextBundle),
+                shouldSyncSequences ? syncSequenceCountersFromChallans(nextBundle) : Promise.resolve(),
+              ]);
+            } catch (bgErr) {
+              console.warn('Background challans bundle refresh note:', bgErr);
             }
+          });
+        } else {
+          try {
+            const [writeOk] = await Promise.all([
+              safeWriteDataFileAsync('challans.json', challans),
+              shouldSyncSequences ? syncSequenceCountersFromChallans(challans) : Promise.resolve(),
+            ]);
+            bundleSaved = writeOk;
+          } catch (writeErr) {
+            console.warn('Fallback bundle write skipped:', writeErr);
           }
         }
-        const fIdx = challans.findIndex((c: any) => c.id === finalRecord.id);
-        if (fIdx >= 0) challans[fIdx] = finalRecord;
-        else challans.push(finalRecord);
-
-        if (canWriteFullBundle || challans.length >= 300) {
-          const [writeOk] = await Promise.all([
-            safeWriteDataFileAsync('challans.json', challans),
-            shouldSyncSequences ? syncSequenceCountersFromChallans(challans) : Promise.resolve(),
-          ]);
-          bundleSaved = writeOk;
-        }
-      } catch (writeErr) {
-        console.warn('Async writeDb skipped:', writeErr);
       }
     }
 
