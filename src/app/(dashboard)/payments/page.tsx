@@ -55,6 +55,7 @@ export default function PaymentsPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCustomer, setFilterCustomer] = useState('all');
   const [filterMode, setFilterMode] = useState('all');
+  const [viewTab, setViewTab] = useState<'entries' | 'by_party'>('entries');
   const [filterMonth, setFilterMonth] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       const m = new URLSearchParams(window.location.search).get('month');
@@ -309,6 +310,84 @@ export default function PaymentsPage() {
     return Math.round(filteredCollections.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100;
   }, [filteredCollections]);
 
+  const modeBreakdown = useMemo(() => {
+    const scope = collections.filter((p) =>
+      filterMonth === 'all' ? true : (p.payment_date || p.created_at || '').slice(0, 7) === filterMonth
+    );
+    const sums = {
+      advance: { amt: 0, count: 0 },
+      upi: { amt: 0, count: 0 },
+      bank_transfer: { amt: 0, count: 0 },
+      cash: { amt: 0, count: 0 },
+      cheque: { amt: 0, count: 0 },
+    };
+    scope.forEach((p) => {
+      const a = Number(p.amount) || 0;
+      if (p.is_advance || p.payment_mode === 'advance') {
+        sums.advance.amt += a;
+        sums.advance.count += 1;
+      } else if (p.payment_mode === 'upi') {
+        sums.upi.amt += a;
+        sums.upi.count += 1;
+      } else if (p.payment_mode === 'bank_transfer') {
+        sums.bank_transfer.amt += a;
+        sums.bank_transfer.count += 1;
+      } else if (p.payment_mode === 'cash') {
+        sums.cash.amt += a;
+        sums.cash.count += 1;
+      } else if (p.payment_mode === 'cheque') {
+        sums.cheque.amt += a;
+        sums.cheque.count += 1;
+      }
+    });
+    return sums;
+  }, [collections, filterMonth]);
+
+  const partyWiseCollections = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        customer_id: string;
+        customer_name: string;
+        total: number;
+        advanceTotal: number;
+        receiptTotal: number;
+        count: number;
+        lastDate: string;
+        modes: Set<string>;
+        challans: Set<string>;
+      }
+    >();
+    filteredCollections.forEach((p) => {
+      const key = (p.customer_name || p.customer_id || 'Party').trim();
+      const existing = map.get(key) || {
+        customer_id: p.customer_id || '',
+        customer_name: p.customer_name || 'Party',
+        total: 0,
+        advanceTotal: 0,
+        receiptTotal: 0,
+        count: 0,
+        lastDate: '',
+        modes: new Set<string>(),
+        challans: new Set<string>(),
+      };
+      const amt = Number(p.amount) || 0;
+      existing.total = Math.round((existing.total + amt) * 100) / 100;
+      if (p.is_advance || p.payment_mode === 'advance') {
+        existing.advanceTotal = Math.round((existing.advanceTotal + amt) * 100) / 100;
+      } else {
+        existing.receiptTotal = Math.round((existing.receiptTotal + amt) * 100) / 100;
+      }
+      existing.count += 1;
+      const d = p.payment_date || (p.created_at || '').slice(0, 10);
+      if (d && d > existing.lastDate) existing.lastDate = d;
+      if (p.mode_label) existing.modes.add(p.mode_label);
+      if (p.challan_number) existing.challans.add(p.challan_number);
+      map.set(key, existing);
+    });
+    return Array.from(map.values()).sort((a, b) => b.total - a.total);
+  }, [filteredCollections]);
+
   const uniqueCustomers = useMemo(() => {
     return Array.from(new Set(collections.map((p) => p.customer_name).filter(Boolean))).sort();
   }, [collections]);
@@ -435,7 +514,7 @@ export default function PaymentsPage() {
                   : 'bg-teal-50 text-teal-800 border-teal-200'
               }`}
             >
-              Advance ({monthStats.advCount})
+              Advance: {formatCurrency(modeBreakdown.advance.amt)} ({modeBreakdown.advance.count})
             </button>
             <button
               type="button"
@@ -444,7 +523,7 @@ export default function PaymentsPage() {
                 filterMode === 'upi' ? 'bg-purple-600 text-white' : 'bg-purple-50 text-purple-700'
               }`}
             >
-              UPI
+              UPI: {formatCurrency(modeBreakdown.upi.amt)} ({modeBreakdown.upi.count})
             </button>
             <button
               type="button"
@@ -453,7 +532,7 @@ export default function PaymentsPage() {
                 filterMode === 'bank_transfer' ? 'bg-blue-600 text-white' : 'bg-blue-50 text-blue-700'
               }`}
             >
-              Bank
+              Bank: {formatCurrency(modeBreakdown.bank_transfer.amt)} ({modeBreakdown.bank_transfer.count})
             </button>
             <button
               type="button"
@@ -462,7 +541,7 @@ export default function PaymentsPage() {
                 filterMode === 'cash' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-700'
               }`}
             >
-              Cash
+              Cash: {formatCurrency(modeBreakdown.cash.amt)} ({modeBreakdown.cash.count})
             </button>
           </div>
           <p className="text-[11px] text-zinc-400 mt-2">Click any badge to view exact justification</p>
@@ -540,7 +619,127 @@ export default function PaymentsPage() {
         </div>
       </div>
 
-      {/* Payments & Advances Table */}
+      {/* View Toggle: Date-wise Entries vs Party-wise Summary */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="inline-flex bg-white border border-surface-200 rounded-lg p-1 shadow-2xs">
+          <button
+            type="button"
+            onClick={() => setViewTab('entries')}
+            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+              viewTab === 'entries'
+                ? 'bg-primary-600 text-white shadow-2xs'
+                : 'text-surface-600 hover:text-surface-900'
+            }`}
+          >
+            All Entries ({filteredCollections.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewTab('by_party')}
+            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+              viewTab === 'by_party'
+                ? 'bg-primary-600 text-white shadow-2xs'
+                : 'text-surface-600 hover:text-surface-900'
+            }`}
+          >
+            By Party ({partyWiseCollections.length})
+          </button>
+        </div>
+
+        <span className="text-xs font-semibold text-zinc-500">
+          Showing Total: <b className="text-emerald-700">{formatCurrency(filteredSum)}</b>
+        </span>
+      </div>
+
+      {/* Party-wise Summary View OR Detailed Entries Table */}
+      {viewTab === 'by_party' ? (
+        <div className="bg-white border border-surface-200 rounded-xl overflow-hidden shadow-2xs">
+          <div className="overflow-x-auto scrollbar-thin">
+            <table className="w-full text-left text-xs min-w-[760px]">
+              <thead className="bg-surface-50 border-b border-surface-200 text-surface-600 uppercase tracking-wider font-semibold">
+                <tr>
+                  <th className="px-4 py-3">Customer / Party</th>
+                  <th className="px-4 py-3 text-center">Entries</th>
+                  <th className="px-4 py-3">Last Date</th>
+                  <th className="px-4 py-3 text-right">Advance (₹)</th>
+                  <th className="px-4 py-3 text-right">Receipts / Other (₹)</th>
+                  <th className="px-4 py-3 text-right">Total Collected</th>
+                  <th className="px-4 py-3">Payment Types &amp; Challans</th>
+                  <th className="px-4 py-3 text-center">Inspect</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-surface-100">
+                {partyWiseCollections.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="text-center py-10 text-surface-400">
+                      No party collections found for selected filters.
+                    </td>
+                  </tr>
+                ) : (
+                  partyWiseCollections.map((party) => (
+                    <tr key={party.customer_name} className="hover:bg-surface-50/70 transition-colors">
+                      <td className="px-4 py-3">
+                        <Link
+                          href={party.customer_id ? `/ledger?customerId=${encodeURIComponent(party.customer_id)}` : '/ledger'}
+                          className="font-bold text-zinc-900 hover:text-primary-600 hover:underline"
+                        >
+                          {party.customer_name}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3 text-center font-semibold text-surface-700">{party.count}</td>
+                      <td className="px-4 py-3 text-surface-600 whitespace-nowrap">
+                        {party.lastDate ? formatDate(party.lastDate) : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-right font-bold text-teal-700 whitespace-nowrap">
+                        {party.advanceTotal > 0 ? formatCurrency(party.advanceTotal) : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-right font-bold text-zinc-700 whitespace-nowrap">
+                        {party.receiptTotal > 0 ? formatCurrency(party.receiptTotal) : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-right font-black text-emerald-600 text-sm whitespace-nowrap">
+                        {formatCurrency(party.total)}
+                      </td>
+                      <td className="px-4 py-3 text-[11px] text-surface-600">
+                        <div className="flex flex-wrap gap-1">
+                          {Array.from(party.modes).map((m) => (
+                            <span
+                              key={m}
+                              className="px-1.5 py-0.5 rounded bg-surface-100 border border-surface-200 text-[10px] font-semibold"
+                            >
+                              {m}
+                            </span>
+                          ))}
+                          {Array.from(party.challans).map((cn) => (
+                            <span
+                              key={cn}
+                              className="px-1.5 py-0.5 rounded bg-primary-50 border border-primary-200 text-primary-700 font-mono text-[10px] font-semibold"
+                            >
+                              {cn}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFilterCustomer(party.customer_name);
+                            setViewTab('entries');
+                          }}
+                          className="px-2.5 py-1 text-xs font-semibold text-primary-700 bg-primary-50 hover:bg-primary-100 rounded-md cursor-pointer"
+                        >
+                          View Entries
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+      /* Payments & Advances Table */
       <div className="bg-white border border-surface-200 rounded-xl overflow-hidden shadow-2xs">
         <div className="overflow-x-auto scrollbar-thin">
           <table className="w-full text-left text-xs min-w-[820px]">
@@ -662,6 +861,7 @@ export default function PaymentsPage() {
           </table>
         </div>
       </div>
+      )}
 
       {/* Record Payment Modal */}
       {isModalOpen && (

@@ -911,8 +911,8 @@ export default function DashboardPage() {
               <WalletCards size={16} />
             </div>
             <div className="truncate">
-              <span className="font-bold text-xs text-emerald-900 block leading-tight">Payments</span>
-              <span className="text-[10px] text-emerald-700">Record receipt</span>
+              <span className="font-bold text-xs text-emerald-900 block leading-tight">Collections</span>
+              <span className="text-[10px] text-emerald-700">Advances &amp; receipts</span>
             </div>
           </Link>
 
