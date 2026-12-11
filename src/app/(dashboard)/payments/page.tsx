@@ -17,6 +17,7 @@ import {
   CreditCard,
   ArrowUpRight,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import { PaymentRecord, Customer, CustomerSite, Challan, PaymentMode } from '@/types';
 import { getClientAuthToken, getCurrentUser, canManageAccounting } from '@/lib/auth';
@@ -77,11 +78,14 @@ export default function PaymentsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
-  // Selected receipt for printing/viewing
+  // Selected receipt for printing/viewing & delete confirmation
   const [viewPayment, setViewPayment] = useState<PaymentRecord | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<PaymentRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const currentUser = getCurrentUser();
   const canAddPayment = canManageAccounting();
+  const canDeletePayment = currentUser?.role !== 'employee';
 
   const fetchInitialData = async () => {
     try {
@@ -232,6 +236,29 @@ export default function PaymentsPage() {
       setSubmitError(err.message || 'Error communicating with server');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleDeletePayment = async () => {
+    if (!deleteTarget || deleting) return;
+    try {
+      setDeleting(true);
+      const token = getClientAuthToken();
+      const res = await fetch(`/api/payments?id=${encodeURIComponent(deleteTarget.id)}`, {
+        method: 'DELETE',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.success) {
+        alert(d.error || 'Failed to delete payment receipt');
+        return;
+      }
+      setDeleteTarget(null);
+      await fetchInitialData();
+    } catch (err: any) {
+      alert(err.message || 'Network error deleting payment receipt');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -831,12 +858,24 @@ export default function PaymentsPage() {
                       </td>
                       <td className="px-4 py-3 text-center whitespace-nowrap">
                         {fullReceipt ? (
-                          <button
-                            onClick={() => setViewPayment(fullReceipt)}
-                            className="px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-md transition-colors cursor-pointer"
-                          >
-                            Receipt
-                          </button>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              onClick={() => setViewPayment(fullReceipt)}
+                              className="px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-md transition-colors cursor-pointer"
+                            >
+                              Receipt
+                            </button>
+                            {canDeletePayment && (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(fullReceipt)}
+                                className="p-1 text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                                title={`Delete receipt ${fullReceipt.receipt_number}`}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </div>
                         ) : p.challan_id ? (
                           <Link
                             href={`/challans/${p.challan_id}`}
@@ -949,15 +988,30 @@ export default function PaymentsPage() {
                   </label>
                   <select
                     value={challanId}
-                    onChange={(e) => setChallanId(e.target.value)}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setChallanId(nextId);
+                      const chosen = customerChallans.find((c) => c.id === nextId);
+                      if (chosen && Number(chosen.total_amount) > 0) {
+                        const settled = Math.max(Number(chosen.paid_amount) || 0, Number(chosen.advance_payment) || 0);
+                        const rem = Math.max(0, Math.round((Number(chosen.total_amount) - settled) * 100) / 100);
+                        if (rem > 0) setAmount(String(rem));
+                      }
+                    }}
                     className="w-full px-3 py-2 bg-surface-50 border border-surface-200 rounded-lg text-xs font-medium focus:outline-none focus:border-primary-500"
                   >
                     <option value="">-- General Account Settlement --</option>
-                    {customerChallans.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.challan_number} ({formatDate(c.challan_date)}) — ₹{c.total_amount?.toLocaleString('en-IN')}
-                      </option>
-                    ))}
+                    {customerChallans.map((c) => {
+                      const tot = Number(c.total_amount) || 0;
+                      const settled = Math.max(Number(c.paid_amount) || 0, Number(c.advance_payment) || 0);
+                      const rem = Math.max(0, Math.round((tot - settled) * 100) / 100);
+                      return (
+                        <option key={c.id} value={c.id}>
+                          {c.challan_number} ({formatDate(c.challan_date)}) — Bill ₹{tot.toLocaleString('en-IN')}
+                          {settled > 0 ? ` | Paid/Adv ₹${settled.toLocaleString('en-IN')} | Bal ₹${rem.toLocaleString('en-IN')}` : ''}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
               )}
@@ -1133,6 +1187,37 @@ export default function PaymentsPage() {
                 className="btn-primary py-2 px-4 text-xs font-bold"
               >
                 Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Delete Payment Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-surface-200 space-y-4">
+            <div>
+              <h3 className="font-bold text-base text-zinc-900">Delete Payment Receipt?</h3>
+              <p className="text-xs text-zinc-600 mt-1">
+                Permanently remove <b>{deleteTarget.receipt_number}</b> ({formatCurrency(deleteTarget.amount)} •{' '}
+                {deleteTarget.payment_mode.toUpperCase()}) for <b>{deleteTarget.customer_name}</b> and update ledger/challan balance?
+              </p>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-surface-100">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="px-3 py-1.5 text-xs font-semibold text-surface-600 hover:bg-surface-100 rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleDeletePayment}
+                className="px-4 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg disabled:opacity-50 cursor-pointer"
+              >
+                {deleting ? 'Deleting...' : 'Yes, Delete'}
               </button>
             </div>
           </div>

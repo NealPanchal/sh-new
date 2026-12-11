@@ -4,12 +4,20 @@ import { getAuthenticatedSession } from '@/lib/server-auth';
 import {
   getPayments,
   addPayment,
+  deletePayment,
+  getAllChallans,
+  computeChallanPaidBreakdown,
   recordAuditLog,
   updateChallanPayment,
   computeAllPartiesLedgerSummary,
 } from '@/lib/server-accounting';
 import { syncFromFirestoreIfCold, safeWriteDataFileAsync, safeWriteDataFile } from '@/lib/server-storage';
-import { fetchAllChallansFromFirestore } from '@/lib/server-firestore';
+import {
+  fetchAllChallansFromFirestore,
+  saveChallanToFirestoreRest,
+  deleteDocFromFirestoreRest,
+} from '@/lib/server-firestore';
+import { deleteDocFromSupabase } from '@/lib/server-supabase';
 import { PaymentRecord, PaymentMode } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -105,6 +113,7 @@ export async function POST(req: NextRequest) {
       payment_date,
       reference_no,
       notes,
+      allow_overpayment,
     } = body;
 
     const numAmt = Number(amount);
@@ -116,15 +125,33 @@ export async function POST(req: NextRequest) {
     }
 
     await syncFromFirestoreIfCold('payments.json', [], true);
+    if (challan_id || challan_number) {
+      await fetchAllChallansFromFirestore(false)
+        .then((remoteCh) => {
+          if (Array.isArray(remoteCh) && remoteCh.length > 0) {
+            safeWriteDataFile('challans.json', remoteCh);
+          }
+        })
+        .catch(() => syncFromFirestoreIfCold('challans.json', [], false));
+    }
+
     const payments = getPayments();
     const year = new Date().getFullYear();
-    const seq = String(payments.length + 1).padStart(4, '0');
+    const maxSeq = payments.reduce((max, p) => {
+      const m = String(p.receipt_number || '').match(/(\d+)$/);
+      return m ? Math.max(max, Number(m[1]) || 0) : max;
+    }, payments.length);
+    const seq = String(maxSeq + 1).padStart(4, '0');
     const receipt_number = `BO/REC/${year}/${seq}`;
+    const targetDate = payment_date || new Date().toISOString().slice(0, 10);
+    const targetMode = (payment_mode as PaymentMode) || 'cash';
 
     // Prevent duplicate payment entry by reference number if provided
     if (reference_no && reference_no.trim()) {
       const dup = payments.find(
         (p) =>
+          !(p as any).is_deleted &&
+          !(p as any).is_cleared &&
           p.reference_no &&
           p.reference_no.trim().toLowerCase() === reference_no.trim().toLowerCase() &&
           p.customer_id === customer_id
@@ -134,6 +161,62 @@ export async function POST(req: NextRequest) {
           { success: false, error: `Duplicate payment detected with reference "${reference_no}"` },
           { status: 409 }
         );
+      }
+    }
+
+    // Prevent rapid double-click duplicate submissions of identical amount/mode/date for the same party/challan
+    const nowMs = Date.now();
+    const rapidDup = payments.find((p) => {
+      if ((p as any).is_deleted || (p as any).is_cleared) return false;
+      const createdMs = new Date(p.created_at || 0).getTime();
+      if (!createdMs || nowMs - createdMs > 120000) return false;
+      return (
+        p.customer_id === customer_id &&
+        Math.abs((Number(p.amount) || 0) - numAmt) < 0.01 &&
+        String(p.payment_mode) === String(targetMode) &&
+        String(p.payment_date || '').slice(0, 10) === targetDate &&
+        (p.challan_id || '') === (challan_id || '')
+      );
+    });
+    if (rapidDup) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Duplicate entry blocked: ₹${numAmt.toLocaleString('en-IN')} (${targetMode.toUpperCase()}) was already recorded just now (${rapidDup.receipt_number}).`,
+        },
+        { status: 409 }
+      );
+    }
+
+    // Prevent over-collecting against challans that already have an advance or full settlement
+    if ((challan_id || challan_number) && !allow_overpayment) {
+      const chLower = String(challan_number || '').trim().toLowerCase();
+      const linkedChallan = getAllChallans().find(
+        (c) =>
+          !c.is_deleted &&
+          ((challan_id && c.id === challan_id) ||
+            (chLower && c.challan_number && c.challan_number.trim().toLowerCase() === chLower))
+      );
+      if (linkedChallan && (Number(linkedChallan.total_amount) || 0) > 0) {
+        const bd = computeChallanPaidBreakdown(linkedChallan, payments);
+        if (bd.remainingBalance <= 0.01) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Challan ${linkedChallan.challan_number} (₹${bd.totalAmount.toLocaleString('en-IN')}) is already fully settled (Advance ₹${bd.advanceAmount.toLocaleString('en-IN')} + Receipts ₹${bd.receiptsAmount.toLocaleString('en-IN')}). Balance due is ₹0.`,
+            },
+            { status: 409 }
+          );
+        }
+        if (numAmt > bd.remainingBalance + 0.01) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Challan ${linkedChallan.challan_number} already has ₹${bd.totalPaid.toLocaleString('en-IN')} settled (Advance ₹${bd.advanceAmount.toLocaleString('en-IN')} + Receipts ₹${bd.receiptsAmount.toLocaleString('en-IN')}). Remaining balance is ₹${bd.remainingBalance.toLocaleString('en-IN')}.`,
+            },
+            { status: 409 }
+          );
+        }
       }
     }
 
@@ -147,8 +230,8 @@ export async function POST(req: NextRequest) {
       challan_id: challan_id || null,
       challan_number: challan_number || null,
       amount: numAmt,
-      payment_mode: (payment_mode as PaymentMode) || 'cash',
-      payment_date: payment_date || new Date().toISOString().slice(0, 10),
+      payment_mode: targetMode,
+      payment_date: targetDate,
       reference_no: reference_no || null,
       notes: notes || null,
       created_by: session.name || session.username,
@@ -158,7 +241,7 @@ export async function POST(req: NextRequest) {
     addPayment(newPayment);
     await safeWriteDataFileAsync('payments.json', getPayments());
 
-    // If payment is linked to a challan, update challan payment status
+    // If payment is linked to a challan, update challan payment status & persist challan row
     let updatedChallan = null;
     if (newPayment.challan_id || newPayment.challan_number) {
       updatedChallan = updateChallanPayment(
@@ -166,6 +249,12 @@ export async function POST(req: NextRequest) {
         newPayment.amount,
         newPayment.payment_date
       );
+      if (updatedChallan) {
+        await Promise.all([
+          safeWriteDataFileAsync('challans.json', getAllChallans()).catch(() => false),
+          saveChallanToFirestoreRest(updatedChallan).catch(() => false),
+        ]);
+      }
     }
 
     // Record Audit Log
@@ -188,6 +277,83 @@ export async function POST(req: NextRequest) {
     });
   } catch (err: any) {
     console.error('Error creating payment:', err);
+    return NextResponse.json({ success: false, error: err.message || 'Server error' }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  const session = getAuthenticatedSession(req);
+  if (!session) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
+  if (session.role === 'employee') {
+    return NextResponse.json(
+      { success: false, error: 'Permission denied. Only Administrators can delete payment receipts.' },
+      { status: 403 }
+    );
+  }
+
+  try {
+    const { searchParams } = new URL(req.url);
+    const id = (searchParams.get('id') || '').trim();
+    if (!id) {
+      return NextResponse.json({ success: false, error: 'Payment receipt id is required' }, { status: 400 });
+    }
+
+    await syncFromFirestoreIfCold('payments.json', [], true);
+    const target = getPayments().find(
+      (p) => p.id === id || (p.receipt_number && p.receipt_number.trim().toLowerCase() === id.toLowerCase())
+    );
+    if (!target) {
+      return NextResponse.json({ success: false, error: 'Payment receipt not found' }, { status: 404 });
+    }
+
+    const ok = deletePayment(target.id, target.receipt_number);
+    if (!ok) {
+      return NextResponse.json({ success: false, error: 'Failed to delete payment receipt' }, { status: 500 });
+    }
+
+    await Promise.all([
+      safeWriteDataFileAsync('payments.json', getPayments()),
+      deleteDocFromSupabase('payments', target.id).catch(() => false),
+      deleteDocFromFirestoreRest('payments', target.id).catch(() => false),
+    ]);
+
+    // Recalculate linked challan paid status if this receipt was linked to a challan
+    if (target.challan_id || target.challan_number) {
+      await fetchAllChallansFromFirestore(false)
+        .then((remoteCh) => {
+          if (Array.isArray(remoteCh) && remoteCh.length > 0) {
+            safeWriteDataFile('challans.json', remoteCh);
+          }
+        })
+        .catch(() => syncFromFirestoreIfCold('challans.json', [], false));
+
+      const recalculated = updateChallanPayment(
+        target.challan_id || target.challan_number!,
+        0
+      );
+      if (recalculated) {
+        await Promise.all([
+          safeWriteDataFileAsync('challans.json', getAllChallans()).catch(() => false),
+          saveChallanToFirestoreRest(recalculated).catch(() => false),
+        ]);
+      }
+    }
+
+    recordAuditLog({
+      entity_type: 'payment',
+      entity_id: target.id,
+      reference_no: target.receipt_number,
+      user_id: session.username,
+      user_name: session.name,
+      action: 'DELETE_PAYMENT',
+      reason: `Deleted payment receipt ${target.receipt_number} (₹${Number(target.amount).toLocaleString('en-IN')}) for ${target.customer_name}`,
+    });
+
+    return NextResponse.json({ success: true, deletedId: target.id });
+  } catch (err: any) {
+    console.error('Error deleting payment:', err);
     return NextResponse.json({ success: false, error: err.message || 'Server error' }, { status: 500 });
   }
 }

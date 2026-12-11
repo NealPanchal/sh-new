@@ -105,10 +105,20 @@ export default function ChallanDetailPage() {
     challan?.status === 'delivered' ||
     challan?.status === 'final'
   );
-  const isChallanPaid = Boolean(
-    challan?.payment_status === 'paid' ||
-    (challan?.total_amount && challan.paid_amount && challan.paid_amount >= challan.total_amount)
-  );
+  const challanSettlement = useMemo(() => {
+    const total = Math.max(0, Number(challan?.total_amount) || 0);
+    const adv = Math.max(0, Number(challan?.advance_payment) || 0);
+    const paidRecorded = Math.max(0, Number(challan?.paid_amount) || 0);
+    const settled = Math.max(paidRecorded, adv);
+    const remaining = Math.max(0, Math.round((total - settled) * 100) / 100);
+    const paid = Boolean(
+      challan?.payment_status === 'paid' ||
+      (total > 0 && settled + 0.01 >= total)
+    );
+    return { total, adv, paidRecorded, settled, remaining, paid };
+  }, [challan]);
+
+  const isChallanPaid = challanSettlement.paid;
   // Only Administrator can edit or delete challan data
   const canEdit = !isEmp;
 
@@ -652,14 +662,15 @@ export default function ChallanDetailPage() {
             {/* Record Payment Received Button */}
             <button
               onClick={() => {
-                setPayAmount(challan.total_amount ? String(challan.total_amount) : '');
+                const defaultAmt = challanSettlement.remaining > 0 ? String(challanSettlement.remaining) : '';
+                setPayAmount(defaultAmt);
                 setIsPaymentModalOpen(true);
               }}
               className="btn-primary py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs whitespace-nowrap cursor-pointer"
               title="Record Payment Received against this challan"
             >
               <WalletCards size={14} />
-              <span>Payment Received</span>
+              <span>{isChallanPaid ? 'Payment Settled ✓' : 'Payment Received'}</span>
             </button>
 
             {/* Goods Return Modal Trigger */}
@@ -1021,13 +1032,39 @@ export default function ChallanDetailPage() {
             </div>
 
             <form onSubmit={handleRecordPayment} className="py-4 space-y-3.5">
-              <div className="p-3 bg-surface-50 rounded-xl border border-surface-200">
-                <span className="text-[10px] text-zinc-400 font-semibold uppercase block">Customer / Party</span>
-                <span className="font-bold text-zinc-900 text-sm block">{challan.customer_name}</span>
-                {challan.site_name && (
-                  <span className="text-[11px] text-zinc-500 block mt-0.5">Site: {challan.site_name}</span>
+              <div className="p-3 bg-surface-50 rounded-xl border border-surface-200 space-y-2">
+                <div>
+                  <span className="text-[10px] text-zinc-400 font-semibold uppercase block">Customer / Party</span>
+                  <span className="font-bold text-zinc-900 text-sm block">{challan.customer_name}</span>
+                  {challan.site_name && (
+                    <span className="text-[11px] text-zinc-500 block mt-0.5">Site: {challan.site_name}</span>
+                  )}
+                </div>
+                {challanSettlement.total > 0 && (
+                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-surface-200 text-[11px]">
+                    <div>
+                      <span className="text-zinc-400 block">Bill Total</span>
+                      <span className="font-bold text-zinc-900">₹{challanSettlement.total.toLocaleString('en-IN')}</span>
+                    </div>
+                    <div>
+                      <span className="text-zinc-400 block">Advance / Paid</span>
+                      <span className="font-bold text-teal-700">₹{challanSettlement.settled.toLocaleString('en-IN')}</span>
+                    </div>
+                    <div>
+                      <span className="text-zinc-400 block">Balance Due</span>
+                      <span className={`font-bold ${challanSettlement.remaining > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                        ₹{challanSettlement.remaining.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  </div>
                 )}
               </div>
+
+              {isChallanPaid && (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg text-[11px] font-semibold">
+                  This challan is already fully settled (Advance + Receipts cover ₹{challanSettlement.total.toLocaleString('en-IN')}). Check Collections &amp; Payments before adding another entry.
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">

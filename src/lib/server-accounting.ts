@@ -1180,9 +1180,55 @@ export function saveAllChallans(challans: Challan[]): void {
   writeJsonFile('challans.json', challans, true);
 }
 
+export function isAdvancePaymentRecord(p: Partial<PaymentRecord>): boolean {
+  const mode = String(p.payment_mode || '').toLowerCase();
+  return Boolean(
+    (p as any).is_advance ||
+    mode === 'advance' ||
+    mode === 'advance_payment' ||
+    /advance/i.test(p.notes || '')
+  );
+}
+
+/**
+ * Compute settled amount (non-duplicated advance + active payment receipts) and remaining balance for a challan.
+ */
+export function computeChallanPaidBreakdown(
+  ch: Partial<Challan>,
+  paymentsList: PaymentRecord[]
+): {
+  totalAmount: number;
+  advanceAmount: number;
+  receiptsAmount: number;
+  totalPaid: number;
+  remainingBalance: number;
+  isPaid: boolean;
+} {
+  const chId = (ch.id || '').trim();
+  const chNumLower = (ch.challan_number || '').trim().toLowerCase();
+  const matching = paymentsList.filter((p) => {
+    if (!p || (p as any).is_cleared || (p as any).cleared_at || (p as any).is_deleted) return false;
+    if (chId && p.challan_id === chId) return true;
+    const pNumLower = (p.challan_number || '').trim().toLowerCase();
+    return Boolean(chNumLower && pNumLower && pNumLower === chNumLower);
+  });
+
+  const receiptsAmount =
+    Math.round(matching.reduce((sum, p) => sum + (Number(p.amount) || 0), 0) * 100) / 100;
+  const hasExplicitAdvancePayment = matching.some((p) => isAdvancePaymentRecord(p));
+  const rawAdvance = Math.max(0, Number(ch.advance_payment) || 0);
+  const advanceAmount = hasExplicitAdvancePayment ? 0 : Math.round(rawAdvance * 100) / 100;
+  const totalPaid = Math.round((receiptsAmount + advanceAmount) * 100) / 100;
+  const totalAmount = Math.max(0, Number(ch.total_amount) || 0);
+  const remainingBalance = Math.max(0, Math.round((totalAmount - totalPaid) * 100) / 100);
+  const isPaid = totalAmount > 0 && totalPaid + 0.01 >= totalAmount;
+
+  return { totalAmount, advanceAmount, receiptsAmount, totalPaid, remainingBalance, isPaid };
+}
+
 export function updateChallanPayment(
   challanIdentifier: string,
-  amountPaid: number,
+  _amountPaid: number,
   paidAt?: string
 ): Challan | null {
   const challans = getAllChallans();
@@ -1197,19 +1243,10 @@ export function updateChallanPayment(
 
   const payments = getPayments();
   const ch = challans[idx];
-  const totalPaid = payments
-    .filter(
-      (p) =>
-        p.challan_id === ch.id ||
-        (p.challan_number && p.challan_number.trim().toLowerCase() === ch.challan_number.trim().toLowerCase())
-    )
-    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-
-  const totalAmt = Number(ch.total_amount) || 0;
-  const isPaid = totalAmt > 0 && totalPaid >= totalAmt;
+  const { totalPaid, isPaid } = computeChallanPaidBreakdown(ch, payments);
   ch.paid_amount = totalPaid;
   ch.payment_status = isPaid ? 'paid' : (totalPaid > 0 ? 'partial' : 'unpaid');
-  ch.paid_at = paidAt || new Date().toISOString();
+  ch.paid_at = totalPaid > 0 ? (paidAt || ch.paid_at || new Date().toISOString()) : undefined;
   ch.updated_at = new Date().toISOString();
 
   challans[idx] = ch;
@@ -2055,29 +2092,9 @@ export function computeCustomerLedger(
     if (c.reference_number) challanLookup.set(c.reference_number.trim().toLowerCase(), c.id);
   });
 
-  // Pre-calculate payments & challan advance payments by challan id & number for instant lookup
-  const paymentsByChallan = new Map<string, number>();
-  payments.forEach((p) => {
-    if ((p as any).is_cleared || (p as any).cleared_at || (p as any).is_deleted) return;
-    if (p.challan_id) {
-      paymentsByChallan.set(p.challan_id, (paymentsByChallan.get(p.challan_id) || 0) + (Number(p.amount) || 0));
-    }
-    if (p.challan_number) {
-      const lower = p.challan_number.trim().toLowerCase();
-      paymentsByChallan.set(lower, (paymentsByChallan.get(lower) || 0) + (Number(p.amount) || 0));
-    }
-  });
-  challans.forEach((c) => {
-    if (c.is_deleted || (c as any).is_cleared || (c as any).cleared_at || c.status === 'cancelled' || c.status === 'void') return;
-    const adv = Number(c.advance_payment) || 0;
-    if (adv > 0) {
-      if (c.id) paymentsByChallan.set(c.id, (paymentsByChallan.get(c.id) || 0) + adv);
-      if (c.challan_number) {
-        const lower = c.challan_number.trim().toLowerCase();
-        paymentsByChallan.set(lower, (paymentsByChallan.get(lower) || 0) + adv);
-      }
-    }
-  });
+  // Pre-calculate settled amount per challan without double-counting challan_id vs challan_number
+  const getChallanPaidSum = (ch: Partial<Challan>): number =>
+    computeChallanPaidBreakdown(ch, payments).totalPaid;
 
   // Keep track of already included vouchers / challans / goods returns / advance overrides so no double entry occurs
   const addedChallanKeys = new Set<string>();
@@ -2175,8 +2192,8 @@ export function computeCustomerLedger(
     if (!isPaid && linkedId) {
       const ch = linkedChallan || challans.find((c) => c.id === linkedId || (c.challan_number && c.challan_number.trim().toLowerCase() === displayRef.trim().toLowerCase()));
       if (ch) {
-        const paidSum = (paymentsByChallan.get(ch.id) || 0) + (paymentsByChallan.get(ch.challan_number?.trim().toLowerCase()) || 0);
-        isPaid = ch.payment_status === 'paid' || (Number(mle.debit) > 0 && paidSum >= Number(mle.debit));
+        const paidSum = getChallanPaidSum(ch);
+        isPaid = ch.payment_status === 'paid' || (Number(mle.debit) > 0 && paidSum + 0.01 >= Number(mle.debit));
       }
     }
 
@@ -2282,8 +2299,8 @@ export function computeCustomerLedger(
           ? `${basePrefix}: ${itemSummary}`
           : `${basePrefix} (${itemsCount} items)`;
 
-      const paidSum = (paymentsByChallan.get(c.id) || 0) + (paymentsByChallan.get(c.challan_number?.trim().toLowerCase()) || 0);
-      const isPaid = Boolean(c.payment_status === 'paid' || (amt > 0 && paidSum >= amt));
+      const paidSum = getChallanPaidSum(c);
+      const isPaid = Boolean(c.payment_status === 'paid' || (amt > 0 && paidSum + 0.01 >= amt));
 
       const revs = Array.isArray(c.revision_history) && c.revision_history.length > 0
         ? c.revision_history[c.revision_history.length - 1]
