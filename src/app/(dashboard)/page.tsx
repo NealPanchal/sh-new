@@ -85,7 +85,31 @@ interface DashboardAccountingSnapshot {
   monthlyAdvanceCollections?: Record<string, number>;
 }
 
+const DASHBOARD_ACCOUNTING_CACHE_KEY = 'showhouse_dashboard_accounting_v1';
 let cachedDashboardAccounting: DashboardAccountingSnapshot | null = null;
+
+function readSavedAccountingSnapshot(): DashboardAccountingSnapshot | null {
+  if (cachedDashboardAccounting) return cachedDashboardAccounting;
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(DASHBOARD_ACCOUNTING_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.totalOutstanding === 'number') {
+      cachedDashboardAccounting = {
+        totalCollections: Number(parsed.totalCollections) || 0,
+        totalOutstanding: Number(parsed.totalOutstanding) || 0,
+        overdueCount: Number(parsed.overdueCount) || 0,
+        blockedCount: Number(parsed.blockedCount) || 0,
+        payments: [],
+        monthlyCollections: parsed.monthlyCollections || undefined,
+        monthlyAdvanceCollections: parsed.monthlyAdvanceCollections || undefined,
+      };
+      return cachedDashboardAccounting;
+    }
+  } catch {}
+  return null;
+}
 
 export default function DashboardPage() {
   const {
@@ -116,9 +140,9 @@ export default function DashboardPage() {
 
   const isEmp = currentUser?.role === 'employee';
 
-  // Accounting Overview State (initialized from session snapshot to avoid zero-flash)
+  // Accounting Overview State (initialized from session/localStorage snapshot to avoid zero-flash)
   const [accountingStats, setAccountingStats] = useState<DashboardAccountingSnapshot>(() =>
-    cachedDashboardAccounting || {
+    readSavedAccountingSnapshot() || {
       totalCollections: 0,
       totalOutstanding: 0,
       overdueCount: 0,
@@ -126,9 +150,23 @@ export default function DashboardPage() {
       payments: [],
     }
   );
-  const [accountingReady, setAccountingReady] = useState(() => Boolean(cachedDashboardAccounting));
-  const accountingFetchSeqRef = React.useRef(0);
+  const [accountingReady, setAccountingReady] = useState(() => Boolean(readSavedAccountingSnapshot()));
+  const isMountedRef = React.useRef(true);
+  const accountingInFlightRef = React.useRef(false);
+  const accountingQueuedRef = React.useRef(false);
+  const accountingRetryCountRef = React.useRef(0);
+  const accountingRetryTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const accountingStatsRef = React.useRef(accountingStats);
+  accountingStatsRef.current = accountingStats;
   const lastAccountingJsonRef = React.useRef('');
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (accountingRetryTimerRef.current) clearTimeout(accountingRetryTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     setMounted(true);
@@ -141,24 +179,28 @@ export default function DashboardPage() {
       return;
     }
 
-    const seq = ++accountingFetchSeqRef.current;
-
     const fetchAccounting = async () => {
+      if (accountingInFlightRef.current) {
+        accountingQueuedRef.current = true;
+        return;
+      }
+      accountingInFlightRef.current = true;
       try {
         const { getClientAuthToken } = await import('@/lib/auth');
         const token = getClientAuthToken();
         const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
         const [resPay, resCredit, resLedger] = await Promise.all([
-          fetch('/api/payments', { headers, cache: 'no-store', signal: AbortSignal.timeout(15000) }).catch(() => null),
-          fetch('/api/credit-control', { headers, cache: 'no-store', signal: AbortSignal.timeout(15000) }).catch(() => null),
-          fetch('/api/ledger?summary=all', { headers, cache: 'no-store', signal: AbortSignal.timeout(15000) }).catch(() => null),
+          fetch('/api/payments', { credentials: 'same-origin', headers, cache: 'no-store', signal: AbortSignal.timeout(35000) }).catch(() => null),
+          fetch('/api/credit-control', { credentials: 'same-origin', headers, cache: 'no-store', signal: AbortSignal.timeout(35000) }).catch(() => null),
+          fetch('/api/ledger?summary=all', { credentials: 'same-origin', headers, cache: 'no-store', signal: AbortSignal.timeout(35000) }).catch(() => null),
         ]);
 
-        if (seq !== accountingFetchSeqRef.current) return;
+        if (!isMountedRef.current) return;
 
-        let colTotal = accountingStats.totalCollections;
-        let pays: PaymentRecord[] = accountingStats.payments;
+        const prev = accountingStatsRef.current;
+        let colTotal = prev.totalCollections;
+        let pays: PaymentRecord[] = prev.payments;
 
         if (resPay && resPay.ok) {
           const pd = await resPay.json();
@@ -166,34 +208,40 @@ export default function DashboardPage() {
           colTotal = Math.round(pays.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100;
         }
 
-        let outTotal = accountingStats.totalOutstanding;
-        let odCount = accountingStats.overdueCount;
-        let blCount = accountingStats.blockedCount;
-        let monthlyCols = accountingStats.monthlyCollections;
-        let monthlyAdvCols = accountingStats.monthlyAdvanceCollections;
+        let outTotal = prev.totalOutstanding;
+        let odCount = prev.overdueCount;
+        let blCount = prev.blockedCount;
+        let monthlyCols = prev.monthlyCollections;
+        let monthlyAdvCols = prev.monthlyAdvanceCollections;
+        let creditLoaded = false;
+        let ledgerLoaded = false;
 
         if (resCredit && resCredit.ok) {
+          creditLoaded = true;
           const cd = await resCredit.json();
           const stList: CustomerCreditStatus[] = cd.statuses || [];
-          outTotal = stList.reduce((s, c) => s + (c.totalOutstanding || 0), 0);
+          const creditOut = stList.reduce((s, c) => s + (c.totalOutstanding || 0), 0);
+          if (outTotal <= 0 && creditOut > 0) outTotal = creditOut;
           odCount = stList.filter((c) => c.isOverdue).length;
           blCount = stList.filter((c) => c.isBlocked).length;
         }
 
         if (resLedger && resLedger.ok) {
           const ld = await resLedger.json();
-          const netOut = ld?.allPartiesSummary?.summary?.totalOutstanding ?? ld?.allPartiesSummary?.summary?.totalReceivable;
-          if (typeof netOut === 'number' && !isNaN(netOut)) {
-            outTotal = netOut;
-          }
-          if (ld?.allPartiesSummary?.summary?.monthlyCollections) {
-            monthlyCols = ld.allPartiesSummary.summary.monthlyCollections;
-          }
-          if (ld?.allPartiesSummary?.summary?.monthlyAdvanceCollections) {
-            monthlyAdvCols = ld.allPartiesSummary.summary.monthlyAdvanceCollections;
-          }
-          if (monthlyCols && typeof monthlyCols === 'object') {
-            colTotal = Object.values(monthlyCols).reduce((s, v) => s + (Number(v) || 0), 0);
+          const sumObj = ld?.allPartiesSummary?.summary;
+          if (sumObj) {
+            ledgerLoaded = true;
+            const netOut = sumObj.totalOutstanding ?? sumObj.totalReceivable;
+            if (typeof netOut === 'number' && !isNaN(netOut)) {
+              outTotal = netOut;
+            }
+            if (sumObj.monthlyCollections) {
+              monthlyCols = sumObj.monthlyCollections;
+              colTotal = Object.values(monthlyCols!).reduce((s, v) => s + (Number(v) || 0), 0);
+            }
+            if (sumObj.monthlyAdvanceCollections) {
+              monthlyAdvCols = sumObj.monthlyAdvanceCollections;
+            }
           }
         }
 
@@ -216,15 +264,46 @@ export default function DashboardPage() {
           monthlyCols: monthlyCols || null,
           monthlyAdvCols: monthlyAdvCols || null,
         });
-        cachedDashboardAccounting = nextSnapshot;
+        if (ledgerLoaded) {
+          cachedDashboardAccounting = nextSnapshot;
+          try {
+            localStorage.setItem(
+              DASHBOARD_ACCOUNTING_CACHE_KEY,
+              JSON.stringify({
+                totalCollections: nextSnapshot.totalCollections,
+                totalOutstanding: nextSnapshot.totalOutstanding,
+                overdueCount: nextSnapshot.overdueCount,
+                blockedCount: nextSnapshot.blockedCount,
+                monthlyCollections: nextSnapshot.monthlyCollections,
+                monthlyAdvanceCollections: nextSnapshot.monthlyAdvanceCollections,
+              })
+            );
+          } catch {}
+        }
         if (serialized !== lastAccountingJsonRef.current) {
           lastAccountingJsonRef.current = serialized;
           setAccountingStats(nextSnapshot);
         }
         setAccountingReady(true);
+
+        if ((!ledgerLoaded || !creditLoaded) && accountingRetryCountRef.current < 2) {
+          accountingRetryCountRef.current += 1;
+          if (accountingRetryTimerRef.current) clearTimeout(accountingRetryTimerRef.current);
+          accountingRetryTimerRef.current = setTimeout(() => {
+            if (isMountedRef.current) fetchAccounting();
+          }, 3000);
+        } else if (ledgerLoaded && creditLoaded) {
+          accountingRetryCountRef.current = 0;
+        }
       } catch (err) {
         console.warn('Accounting dashboard fetch note:', err);
         setAccountingReady(true);
+      } finally {
+        accountingInFlightRef.current = false;
+        if (accountingQueuedRef.current && isMountedRef.current) {
+          accountingQueuedRef.current = false;
+          fetchAccounting();
+        }
       }
     };
 
