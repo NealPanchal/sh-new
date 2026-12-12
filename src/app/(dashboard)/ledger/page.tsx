@@ -644,12 +644,16 @@ function MasterPartyLedgerContent() {
     }
   }, [paramParty, customers]);
 
-  // Stable refs to prevent cascading re-render and re-fetch loops
+  // Stable refs & request-sequence guards to prevent cascading flicker and out-of-order overwrites
   const customersRef = React.useRef(customers);
   const contextCustomersRef = React.useRef(contextCustomers);
   const contextChallansRef = React.useRef(contextChallans);
   const contextQuotationsRef = React.useRef(contextQuotations);
   const lastLedgerCustomerIdRef = React.useRef<string>('');
+  const ledgerFetchSeqRef = React.useRef(0);
+  const lastAllPartiesSyncAtRef = React.useRef(0);
+  const partyLedgerCacheRef = React.useRef<Map<string, any>>(new Map());
+  const OVERVIEW_CACHE_KEY = 'showhouse_overview_parties_cache_v2';
 
   useEffect(() => {
     customersRef.current = customers;
@@ -671,6 +675,7 @@ function MasterPartyLedgerContent() {
   // Uses instant client-cache computation (<10ms) + single fast /api/ledger sync (bundles goodsReturns too)
   const fetchLedger = async (silent: boolean = false) => {
     if (!selectedCustomerId) return;
+    const reqSeq = ++ledgerFetchSeqRef.current;
     try {
       const token = getClientAuthToken();
       const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
@@ -719,22 +724,30 @@ function MasterPartyLedgerContent() {
 
       const cachedReturnsSnapshot = readCachedGoodsReturns();
 
-      // Overall Summary for Parties (instant client render + fast server reconciliation)
+      // Overall Summary for Parties (authoritative server computation — zero fake client pre-render jumps)
       if (selectedCustomerId === 'all') {
-        const buildOverviewFromParties = (basePartiesInput: any[], returnsList: any[]) => {
+        const buildOverviewFromParties = (
+          basePartiesInput: any[],
+          returnsList: any[],
+          authoritativeServer: boolean = false
+        ) => {
           const baseParties: any[] = [...basePartiesInput];
-          const allLocalCusts = [...(customersRef.current || []), ...(contextCustomersRef.current || [])];
-          // Wait: when server responded, only offline-pending local entries should adjust summary totals
+          const allLocalCusts = authoritativeServer
+            ? []
+            : [...(customersRef.current || []), ...(contextCustomersRef.current || [])];
+          // Only apply truly unsynced local pending manual entries on top of authoritative server summary
           const localManuals = getLocalManualEntries().filter((lme: any) => lme?.pendingSync === true);
           const clearedMap = getClearedCustomersMap();
-          const liveChallans = (contextChallansRef.current || []).filter(
-            (c: any) =>
-              !(c as any).is_cleared &&
-              !(c as any).cleared_at &&
-              isChallanLedgerEligible(c) &&
-              !deletedRefs.has(String(c.id || '').trim().toLowerCase()) &&
-              !deletedRefs.has(String(c.challan_number || '').trim().toLowerCase())
-          );
+          const liveChallans = authoritativeServer
+            ? []
+            : (contextChallansRef.current || []).filter(
+                (c: any) =>
+                  !(c as any).is_cleared &&
+                  !(c as any).cleared_at &&
+                  isChallanLedgerEligible(c) &&
+                  !deletedRefs.has(String(c.id || '').trim().toLowerCase()) &&
+                  !deletedRefs.has(String(c.challan_number || '').trim().toLowerCase())
+              );
 
           const seenPartyKeys = new Set<string>();
           baseParties.forEach((p) => {
@@ -823,7 +836,8 @@ function MasterPartyLedgerContent() {
               extraCredit += Number(lme.credit) || 0;
             });
 
-            returnsList.forEach((gr: any) => {
+            const retPool = authoritativeServer ? [] : returnsList;
+            retPool.forEach((gr: any) => {
               if (gr.is_deleted || gr.is_cleared || gr.cleared_at) return;
               if (!matchParty(gr.customer_id, gr.customer_name)) return;
               const grIdL = (gr.id || '').trim().toLowerCase();
@@ -923,36 +937,43 @@ function MasterPartyLedgerContent() {
         };
 
         try {
-          // 1. Instant 0ms render from stable overview cache (or local client cache) so Overview never flickers
+          // 1. Render immediately ONLY from an authoritative v2 overview snapshot (never flash empty/partial client sums)
           let initialParties: any[] = [];
           if (typeof window !== 'undefined') {
             try {
-              const cachedOv = localStorage.getItem('showhouse_overview_parties_cache');
+              localStorage.removeItem('showhouse_overview_parties_cache');
+              const cachedOv = localStorage.getItem(OVERVIEW_CACHE_KEY);
               if (cachedOv) {
                 const parsedOv = JSON.parse(cachedOv);
                 if (Array.isArray(parsedOv) && parsedOv.length > 0) initialParties = parsedOv;
               }
             } catch {}
           }
-          if (!allPartiesData) {
-            setAllPartiesData(buildOverviewFromParties(initialParties, cachedReturnsSnapshot));
+          if (!allPartiesData && initialParties.length > 0) {
+            setAllPartiesData(buildOverviewFromParties(initialParties, cachedReturnsSnapshot, true));
+            setLoading(false);
+          } else if (!allPartiesData) {
+            setLoading(true);
           }
-          setLoading(false);
 
-          // 2. Single fast server API sync (pass fresh=1 only on explicit/mutation reload)
-          const res = await fetch(`/api/ledger?summary=all${silent ? '&fresh=1' : ''}`, {
+          // 2. Single authoritative server API fetch (stale responses discarded via reqSeq)
+          const useFresh = silent && Date.now() - lastAllPartiesSyncAtRef.current > 2500;
+          const res = await fetch(`/api/ledger?summary=all${useFresh ? '&fresh=1' : ''}`, {
+            credentials: 'same-origin',
             headers,
             cache: 'no-store',
-            signal: AbortSignal.timeout(30000),
+            signal: AbortSignal.timeout(35000),
           });
+          if (reqSeq !== ledgerFetchSeqRef.current) return;
           if (res.ok) {
             const d = await res.json();
+            if (reqSeq !== ledgerFetchSeqRef.current) return;
             const mergedReturns = mergeAndCacheGoodsReturns(d.goodsReturns);
             const serverParties = Array.isArray(d?.allPartiesSummary?.parties) ? d.allPartiesSummary.parties : [];
             const isCloudAuthoritative = Boolean(d?.cloudSynced);
 
             if (serverParties.length > 0) {
-              // Merge non-destructively with cached parties if cloud DB is degraded (522/429) so values don't jump across Lambdas
+              lastAllPartiesSyncAtRef.current = Date.now();
               let effectiveParties = serverParties;
               if (!isCloudAuthoritative && initialParties.length > 0) {
                 const cachedMap = new Map<string, any>();
@@ -968,16 +989,23 @@ function MasterPartyLedgerContent() {
                 });
               } else if (isCloudAuthoritative && typeof window !== 'undefined') {
                 try {
-                  localStorage.setItem('showhouse_overview_parties_cache', JSON.stringify(serverParties));
+                  localStorage.setItem(OVERVIEW_CACHE_KEY, JSON.stringify(serverParties));
                 } catch {}
               }
-              setAllPartiesData(buildOverviewFromParties(effectiveParties, mergedReturns));
+              setAllPartiesData(buildOverviewFromParties(effectiveParties, mergedReturns, true));
             }
+          } else if (!allPartiesData) {
+            setAllPartiesData(buildOverviewFromParties(initialParties, cachedReturnsSnapshot, false));
           }
         } catch (err) {
           console.warn('All parties summary fetch note:', err);
+          if (reqSeq === ledgerFetchSeqRef.current && !allPartiesData) {
+            setAllPartiesData(buildOverviewFromParties([], cachedReturnsSnapshot, false));
+          }
         } finally {
-          setLoading(false);
+          if (reqSeq === ledgerFetchSeqRef.current) {
+            setLoading(false);
+          }
         }
         return;
       }
@@ -1170,7 +1198,8 @@ function MasterPartyLedgerContent() {
           }
         });
 
-        matchingContextChallans.forEach((c: any) => {
+        if (!hasServerLedger) {
+          matchingContextChallans.forEach((c: any) => {
           const vch = (c.challan_number || c.reference_number || '').trim().toLowerCase();
           const cId = (c.id || '').toLowerCase();
           if ((vch && existingRefKeys.has(vch)) || (cId && existingChallanIds.has(cId))) return;
@@ -1243,6 +1272,7 @@ function MasterPartyLedgerContent() {
             created_at: c.created_at || c.challan_date,
           });
         });
+        }
 
         // Merge live Goods Returns so credit notes stay permanently reflected
         if (!isCustomerClearedZero && Array.isArray(liveGoodsReturns) && liveGoodsReturns.length > 0) {
@@ -1313,7 +1343,8 @@ function MasterPartyLedgerContent() {
           });
         };
 
-        currentContextChallans.forEach((c: any) => {
+        if (!hasServerLedger) {
+          currentContextChallans.forEach((c: any) => {
           if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return;
           const cId = (c.customer_id || '').trim().toLowerCase();
           const cName = (c.customer_name || '').trim().toLowerCase();
@@ -1354,6 +1385,7 @@ function MasterPartyLedgerContent() {
             created_at: c.created_at || c.challan_date,
           });
         });
+        }
 
         // Merge sites from Approved / Signed-Copy / Delivered challans
         let mergedSites = [...(baseLedger.sites || [])];
@@ -1481,23 +1513,30 @@ function MasterPartyLedgerContent() {
         };
       };
 
-      // 1. Instant 0ms render ONLY when switching to a brand-new customer; never wipe out live server ledger during refreshes
-      if (lastLedgerCustomerIdRef.current !== selectedCustomerId) {
-        setLedgerData(buildSingleCustomerLedger(null, cachedReturnsSnapshot));
+      // 1. Render instantly ONLY if we already have an authoritative cached ledger for this party+filter (zero incomplete pre-flash!)
+      const partyCacheKey = `${selectedCustomerId}|${fromDate}|${toDate}|${typeFilter}|${siteFilter}`;
+      const cachedPartyLedger = partyLedgerCacheRef.current.get(partyCacheKey);
+      if (cachedPartyLedger) {
+        setLedgerData(cachedPartyLedger);
+        setLoading(false);
+      } else if (lastLedgerCustomerIdRef.current !== selectedCustomerId) {
+        setLoading(true);
       }
-      setLoading(false);
 
-      // 2. Single fast server API reconciliation
+      // 2. Single authoritative server API fetch
       let baseLedger: any = null;
       let serverReturns: any[] | undefined = undefined;
       try {
         const res = await fetch(`/api/ledger?${params.toString()}`, {
+          credentials: 'same-origin',
           headers,
           cache: 'no-store',
-          signal: AbortSignal.timeout(30000),
+          signal: AbortSignal.timeout(35000),
         });
+        if (reqSeq !== ledgerFetchSeqRef.current) return;
         if (res.ok) {
           const d = await res.json();
+          if (reqSeq !== ledgerFetchSeqRef.current) return;
           baseLedger = d.ledger;
           serverReturns = d.goodsReturns;
         }
@@ -1505,15 +1544,23 @@ function MasterPartyLedgerContent() {
         console.warn('Server ledger fetch note:', e);
       }
 
+      if (reqSeq !== ledgerFetchSeqRef.current) return;
       const reconciledReturns = mergeAndCacheGoodsReturns(serverReturns);
-      if (baseLedger || reconciledReturns.length > 0) {
+      if (baseLedger) {
+        const built = buildSingleCustomerLedger(baseLedger, reconciledReturns);
+        partyLedgerCacheRef.current.set(partyCacheKey, built);
         lastLedgerCustomerIdRef.current = selectedCustomerId;
-        setLedgerData(buildSingleCustomerLedger(baseLedger, reconciledReturns));
+        setLedgerData(built);
+      } else if (!cachedPartyLedger) {
+        lastLedgerCustomerIdRef.current = selectedCustomerId;
+        setLedgerData(buildSingleCustomerLedger(null, reconciledReturns));
       }
     } catch (err) {
       console.error('Failed to load ledger:', err);
     } finally {
-      setLoading(false);
+      if (reqSeq === ledgerFetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -1627,6 +1674,7 @@ function MasterPartyLedgerContent() {
 
   useEffect(() => {
     if (dataVersion > 0 && selectedCustomerId) {
+      if (Date.now() - lastAllPartiesSyncAtRef.current < 2500) return;
       fetchLedger(true);
       fetchCustomerChallans(selectedCustomerId);
     }
