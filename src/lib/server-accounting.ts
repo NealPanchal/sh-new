@@ -2402,23 +2402,15 @@ export function computeCustomerLedger(
     }
   });
 
-  // 3B. Advance Payments recorded on Challans & Quotations -> CREDIT (Green Advance Payment)
-  const challanAdvanceByQuotationId = new Set<string>();
-  const convertedQuotationIds = new Set<string>();
+  // 3B. Advance Payments recorded on Challans ONLY (never quotations) -> CREDIT (Green Advance Payment)
   challans.forEach((c) => {
     if (c.is_deleted || (c as any).is_cleared || (c as any).cleared_at || c.status === 'cancelled' || c.status === 'void') return;
-    if (c.source_quotation_id) {
-      convertedQuotationIds.add(c.source_quotation_id);
-    }
     if (!isMatchCust(c.customer_id, c.customer_name)) return;
     if (options?.siteId && c.site_id && c.site_id !== options.siteId) return;
     if (!matchesSiteOption(c.site_name || c.delivery_address, c.delivery_address)) return;
 
     const advAmt = Number(c.advance_payment) || 0;
     if (advAmt > 0) {
-      if (c.source_quotation_id) {
-        challanAdvanceByQuotationId.add(c.source_quotation_id);
-      }
       const cIdL = (c.id || '').toLowerCase();
       const cNumL = (c.challan_number || '').trim().toLowerCase();
       if ((cIdL && addedChallanAdvanceKeys.has(cIdL)) || (cNumL && addedChallanAdvanceKeys.has(cNumL))) {
@@ -2442,45 +2434,6 @@ export function computeCustomerLedger(
         created_at: c.created_at || c.challan_date,
       });
     }
-  });
-
-  const quotationsList = options?.quotations || getAllQuotations();
-  quotationsList.forEach((q) => {
-    if ((q as any).is_cleared || (q as any).cleared_at || (q as any).is_deleted) return;
-    if (!isMatchCust(q.customer_id, q.customer_name)) return;
-    if (options?.siteId && q.site_id && q.site_id !== options.siteId) return;
-    if (!matchesSiteOption(q.site_name || q.delivery_address, q.delivery_address)) return;
-
-    const advAmt = Number(q.advance_payment) || 0;
-    if (advAmt <= 0) return;
-
-    // Never re-emit quotation advance once a converted challan exists for this quotation
-    if (challanAdvanceByQuotationId.has(q.id) || convertedQuotationIds.has(q.id)) return;
-    if (q.status === 'converted' && q.converted_challan_id) {
-      const convertedChallan = challans.find(
-        (c) => c.id === q.converted_challan_id && !c.is_deleted && c.status !== 'cancelled' && c.status !== 'void'
-      );
-      if (convertedChallan) {
-        return;
-      }
-    }
-
-    rawEntries.push({
-      date: q.quotation_date || q.created_at,
-      particulars: `By Advance Payment (${q.quotation_number})`,
-      reference: q.quotation_number,
-      voucher_type: 'receipt',
-      source_type: 'payment',
-      payment_type: 'Advance Payment',
-      site_name: q.site_name || q.delivery_address || undefined,
-      debit: 0,
-      credit: advAmt,
-      is_paid: true,
-      is_advance: true,
-      paid_amount: advAmt,
-      payment_status: 'paid',
-      created_at: q.created_at || q.quotation_date,
-    });
   });
 
   // 4. Goods Returns -> CREDIT
@@ -2718,7 +2671,7 @@ export interface UnifiedCollectionItem {
   mode_label: string;
   reference_no?: string | null;
   notes?: string | null;
-  source: 'payment' | 'challan_advance' | 'quotation_advance' | 'ledger_entry';
+  source: 'payment' | 'challan_advance' | 'ledger_entry';
   is_advance: boolean;
   created_by?: string | null;
   created_at?: string;
@@ -3038,10 +2991,10 @@ export function computeAllPartiesLedgerSummary(options?: {
           challan_number: chRec?.challan_number || (/^(SH|CH)\//i.test(e.reference || '') ? e.reference : null),
           amount: creditAmt,
           payment_mode: normalizeCollectionMode(e.payment_type, isAdv),
-          mode_label: isAdv ? 'ADVANCE (QUOTATION)' : String(e.payment_type || 'COLLECTION').toUpperCase(),
+          mode_label: isAdv ? 'ADVANCE RECEIPT' : String(e.payment_type || 'COLLECTION').toUpperCase(),
           reference_no: e.reference || null,
           notes: e.particulars || 'Collection',
-          source: 'quotation_advance',
+          source: isAdv ? 'challan_advance' : 'ledger_entry',
           is_advance: isAdv,
           created_at: e.created_at || e.date,
         };

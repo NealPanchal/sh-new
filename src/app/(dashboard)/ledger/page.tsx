@@ -1313,7 +1313,6 @@ function MasterPartyLedgerContent() {
           });
         };
 
-        const challanAdvQuotationIds = new Set<string>();
         currentContextChallans.forEach((c: any) => {
           if (c.is_deleted || c.is_cleared || c.cleared_at || c.status === 'cancelled' || c.status === 'void') return;
           const cId = (c.customer_id || '').trim().toLowerCase();
@@ -1333,7 +1332,6 @@ function MasterPartyLedgerContent() {
 
           const adv = Number(c.advance_payment) || 0;
           if (adv <= 0) return;
-          if (c.source_quotation_id) challanAdvQuotationIds.add(c.source_quotation_id);
           if (hasAdvanceForRef(c.challan_number, c.id)) return;
 
           mergedEntries.push({
@@ -1354,54 +1352,6 @@ function MasterPartyLedgerContent() {
             paid_amount: adv,
             payment_status: 'paid',
             created_at: c.created_at || c.challan_date,
-          });
-        });
-
-        (contextQuotationsRef.current || []).forEach((q: any) => {
-          if (q.is_deleted || q.is_cleared || q.cleared_at) return;
-          const qId = (q.customer_id || '').trim().toLowerCase();
-          const qName = (q.customer_name || '').trim().toLowerCase();
-          const qIdForeign = Boolean(qId && qId.startsWith('cust_') && targetId && qId !== targetId);
-          const matchQ =
-            (targetId && (qId === targetId || qName === targetId)) ||
-            (!qIdForeign && targetName && (qName === targetName || qId === targetName));
-          if (!matchQ) return;
-
-          const advQtId = `adv_qt_${q.id}`;
-          if (deletedRefs.has(advQtId.toLowerCase())) return;
-          if (siteFilter && siteFilter !== 'all') {
-            const qSite = (q.site_name || q.delivery_address || '').trim().toLowerCase();
-            if (!qSite.includes(siteFilter.trim().toLowerCase())) return;
-          }
-
-          const adv = Number(q.advance_payment) || 0;
-          if (adv <= 0) return;
-          if (challanAdvQuotationIds.has(q.id)) return;
-          if (q.status === 'converted' && q.converted_challan_id) {
-            const convC = currentContextChallans.find(
-              (c: any) => c.id === q.converted_challan_id && !c.is_deleted && c.status !== 'cancelled' && c.status !== 'void'
-            );
-            if (convC && (Number(convC.advance_payment) || 0) > 0) return;
-          }
-          if (hasAdvanceForRef(q.quotation_number, null)) return;
-
-          mergedEntries.push({
-            id: advQtId,
-            date: toInputDateFormat(q.quotation_date || q.created_at),
-            particulars: `By Advance Payment (${q.quotation_number})`,
-            reference: q.quotation_number || 'QT',
-            voucher_type: 'receipt',
-            source_type: 'payment',
-            payment_type: 'Advance Payment',
-            site_name: q.site_name || q.delivery_address || undefined,
-            debit: 0,
-            credit: adv,
-            running_balance: 0,
-            is_paid: true,
-            is_advance: true,
-            paid_amount: adv,
-            payment_status: 'paid',
-            created_at: q.created_at || q.quotation_date,
           });
         });
 

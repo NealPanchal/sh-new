@@ -988,6 +988,39 @@ export async function POST(req: NextRequest) {
     let challanLockClaimed = false;
 
     if (idx < 0) {
+      // Guard against stale offline device retries re-uploading a challan hours/days later when a live copy already exists
+      const firstItemTs = validChallan.items?.[0]?.created_at
+        ? new Date(validChallan.items[0].created_at).getTime()
+        : 0;
+      const isStaleOfflineRetry = Boolean(firstItemTs && Date.now() - firstItemTs > 2 * 3600 * 1000);
+      if (isStaleOfflineRetry) {
+        const firstDesc = String(validChallan.items?.[0]?.item_description || '').trim().toLowerCase();
+        const alreadySavedMatch = challans.find((c) => {
+          if (!c || c.is_deleted || c.status === 'void' || c.id === validChallan.id) return false;
+          const sameCust =
+            (validChallan.customer_id && c.customer_id === validChallan.customer_id) ||
+            (validChallan.customer_name &&
+              String(c.customer_name || '').trim().toLowerCase() ===
+                String(validChallan.customer_name).trim().toLowerCase());
+          if (!sameCust) return false;
+          if (String(c.challan_date || '').slice(0, 10) !== String(validChallan.challan_date || '').slice(0, 10)) {
+            return false;
+          }
+          if (Math.abs((Number(c.total_amount) || 0) - (Number(validChallan.total_amount) || 0)) > 0.01) {
+            return false;
+          }
+          const cDesc = String(c.items?.[0]?.item_description || '').trim().toLowerCase();
+          return !firstDesc || !cDesc || firstDesc === cDesc;
+        });
+        if (alreadySavedMatch) {
+          return NextResponse.json({
+            success: true,
+            challan: alreadySavedMatch,
+            deduplicatedRetry: true,
+          });
+        }
+      }
+
       const activeOthers = challans.filter((c) => c.id !== validChallan.id && !c.is_deleted && c.status !== 'void');
       const parts = parseMonthlyChallanParts(assignedChallanNumber, validChallan.challan_date || now);
       const triedChallanNums: any[] = [...activeOthers];

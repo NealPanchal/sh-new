@@ -194,6 +194,8 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
   return finalChallan;
 }
 
+const MAX_PENDING_SYNC_AGE_MS = 6 * 60 * 60 * 1000;
+
 export async function flushPendingSyncChallans(
   getChallanById: (id: string) => Challan | undefined,
   onSynced?: (resolved: Challan) => void
@@ -202,9 +204,15 @@ export async function flushPendingSyncChallans(
   const pendingIds = getPendingSyncChallanIds();
   if (pendingIds.length === 0) return;
 
+  const nowMs = Date.now();
   for (const id of pendingIds) {
     const ch = getChallanById(id);
     if (!ch || ch.is_deleted) {
+      clearPendingSyncChallan(id);
+      continue;
+    }
+    const chTs = new Date(ch.updated_at || ch.created_at || 0).getTime();
+    if (chTs && nowMs - chTs > MAX_PENDING_SYNC_AGE_MS) {
       clearPendingSyncChallan(id);
       continue;
     }

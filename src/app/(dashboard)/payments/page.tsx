@@ -38,7 +38,7 @@ interface UnifiedCollectionRecord {
   mode_label: string;
   reference_no?: string | null;
   notes?: string | null;
-  source: 'payment' | 'challan_advance' | 'quotation_advance' | 'ledger_entry';
+  source: 'payment' | 'challan_advance' | 'ledger_entry';
   is_advance: boolean;
   created_by?: string;
   created_at?: string;
