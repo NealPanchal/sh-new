@@ -150,6 +150,27 @@ function CreateChallanContent() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
+  const fetchLatestCreditStatus = useCallback(async (custId: string): Promise<CustomerCreditStatus | null> => {
+    if (!custId) return null;
+    try {
+      const token = typeof window !== 'undefined'
+        ? (localStorage.getItem('showhouse_admin_token') || localStorage.getItem('showhouse_auth_token'))
+        : null;
+      const res = await fetch(`/api/credit-control?customerId=${encodeURIComponent(custId)}&_t=${Date.now()}`, {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) return null;
+      const d = await res.json();
+      if (d?.success && d.status) {
+        setCreditStatus(d.status);
+        return d.status;
+      }
+    } catch {}
+    return null;
+  }, []);
+
   // Fetch sites and credit control whenever customer changes
   useEffect(() => {
     const custId =
@@ -171,17 +192,8 @@ function CreateChallanContent() {
         })
         .catch(() => setAvailableSites([]));
 
-      // 2. Fetch Credit Status
-      fetch(`/api/credit-control?customerId=${custId}`)
-        .then((r) => r.json())
-        .then((d) => {
-          if (d.success && d.status) {
-            setCreditStatus(d.status);
-          } else {
-            setCreditStatus(null);
-          }
-        })
-        .catch(() => setCreditStatus(null));
+      // 2. Fetch fresh Credit Status
+      fetchLatestCreditStatus(custId);
     } else {
       setAvailableSites([]);
       setCreditStatus(null);
@@ -205,7 +217,32 @@ function CreateChallanContent() {
     } else {
       setPreviousChallan(null);
     }
-  }, [selectedCustomerId, customerName, customers, liveChallans]);
+  }, [selectedCustomerId, customerName, customers, liveChallans, fetchLatestCreditStatus]);
+
+  // Auto-refresh credit status on focus / every 8s while blocked for an employee
+  // so Admin Unblock takes effect immediately without requiring a page reload
+  useEffect(() => {
+    const custId =
+      selectedCustomerId ||
+      customers.find(
+        (c) => c.business_name.toLowerCase() === customerName.trim().toLowerCase()
+      )?.id;
+    if (!custId || !creditStatus?.isBlocked) return;
+
+    const recheck = () => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        fetchLatestCreditStatus(custId);
+      }
+    };
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', recheck);
+    const interval = setInterval(recheck, 8000);
+    return () => {
+      window.removeEventListener('focus', recheck);
+      document.removeEventListener('visibilitychange', recheck);
+      clearInterval(interval);
+    };
+  }, [selectedCustomerId, customerName, customers, creditStatus?.isBlocked, fetchLatestCreditStatus]);
 
   const handleUsePreviousItems = () => {
     if (!previousChallan || !previousChallan.items || previousChallan.items.length === 0) return;
@@ -1069,13 +1106,20 @@ function CreateChallanContent() {
       return;
     }
 
-    // 45-day overdue / credit limit company-wide guard for employees
+    // 45-day overdue / credit limit company-wide guard for employees (live re-check before blocking!)
     if (creditStatus?.isBlocked && isEmployee) {
-      showToast(
-        'BILLING RESTRICTED: Customer has invoices overdue for >45 days or credit limit exceeded. Staff cannot create challans.',
-        'error'
-      );
-      return;
+      const checkId =
+        selectedCustomerId ||
+        customers.find((c) => c.business_name.toLowerCase() === customerName.trim().toLowerCase())?.id ||
+        '';
+      const liveStatus = checkId ? await fetchLatestCreditStatus(checkId) : null;
+      if (!liveStatus || liveStatus.isBlocked) {
+        showToast(
+          'BILLING RESTRICTED: Customer has invoices overdue for >45 days or credit limit exceeded. Staff cannot create challans.',
+          'error'
+        );
+        return;
+      }
     }
 
     setSaving(true);
@@ -1674,7 +1718,7 @@ function CreateChallanContent() {
           {creditStatus?.isBlocked && (
             <div className="sm:col-span-12 p-3 bg-red-50 border border-red-300 rounded-xl text-xs text-red-800 flex items-start gap-2.5">
               <AlertTriangle size={18} className="text-red-600 shrink-0 mt-0.5" />
-              <div>
+              <div className="flex-1">
                 <span className="font-extrabold block text-sm">
                   ⚠️ BILLING RESTRICTED: Customer Credit Block
                 </span>
@@ -1688,6 +1732,27 @@ function CreateChallanContent() {
                     : ' Admin override authority active.'}
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const checkId =
+                    selectedCustomerId ||
+                    customers.find((c) => c.business_name.toLowerCase() === customerName.trim().toLowerCase())?.id ||
+                    '';
+                  if (checkId) {
+                    fetchLatestCreditStatus(checkId).then((st) => {
+                      if (st && !st.isBlocked) {
+                        showToast('Party unblocked! You can create challans now.', 'success');
+                      } else {
+                        showToast('Still blocked by Admin credit control.', 'info');
+                      }
+                    });
+                  }
+                }}
+                className="px-2.5 py-1 text-[11px] font-bold bg-white hover:bg-red-100 text-red-700 border border-red-300 rounded-lg shrink-0 cursor-pointer"
+              >
+                Re-check Status
+              </button>
             </div>
           )}
 

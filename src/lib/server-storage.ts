@@ -109,6 +109,13 @@ const FIRESTORE_SYNC_MAP: Record<string, SyncConfig> = {
     saveIndividualToCollection: 'customer_sites',
     idField: 'id',
   },
+  'credit_exceptions.json': {
+    collection: 'credit_exceptions',
+    docId: 'all_exceptions',
+    wrapAs: 'list',
+    saveIndividualToCollection: 'credit_exceptions',
+    idField: 'id',
+  },
   'user_totp_credentials.json': {
     collection: 'auth_config',
     docId: 'user_totp_credentials',

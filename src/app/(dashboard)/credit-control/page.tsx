@@ -53,13 +53,19 @@ export default function CreditControlPage() {
   const currentUser = getCurrentUser();
   const isAdministrator = isAdmin();
 
-  const loadData = async () => {
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const loadData = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const token = getClientAuthToken();
       const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
-      const res = await fetch('/api/credit-control', { headers });
+      const res = await fetch(`/api/credit-control?_t=${Date.now()}`, {
+        headers,
+        cache: 'no-store',
+      });
       if (res.ok) {
         const d = await res.json();
         setStatuses(d.statuses || []);
@@ -68,7 +74,7 @@ export default function CreditControlPage() {
     } catch (err) {
       console.error('Failed to load credit control data:', err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -92,7 +98,10 @@ export default function CreditControlPage() {
   // Overall KPI metrics
   const totalBlocked = useMemo(() => statuses.filter((s) => s.isBlocked).length, [statuses]);
   const totalOverdue = useMemo(() => statuses.filter((s) => s.isOverdue).length, [statuses]);
-  const activeExceptionsCount = useMemo(() => exceptions.filter((e) => e.is_active).length, [exceptions]);
+  const activeExceptionsCount = useMemo(() => {
+    const nowIso = new Date().toISOString();
+    return exceptions.filter((e) => e.is_active !== false && (!e.expires_at || e.expires_at > nowIso)).length;
+  }, [exceptions]);
   const totalReceivables = useMemo(
     () => statuses.reduce((acc, s) => acc + (s.totalOutstanding || 0), 0),
     [statuses]
@@ -136,8 +145,15 @@ export default function CreditControlPage() {
         return;
       }
 
+      if (d.status) {
+        setStatuses((prev) =>
+          prev.map((row) => (row.customerId === d.status.customerId ? d.status : row))
+        );
+      }
       setIsExceptionModalOpen(false);
-      await loadData();
+      setActionMessage({ type: 'success', text: `Override granted for ${selectedCustomer.customerName}. Employees can create challans immediately.` });
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('app-reload-data'));
+      await loadData(true);
     } catch (err: any) {
       setModalError(err.message || 'Network error');
     } finally {
@@ -147,12 +163,15 @@ export default function CreditControlPage() {
 
   // Handle Toggle Manual Block
   const handleToggleBlock = async (st: CustomerCreditStatus) => {
+    if (actionBusyId) return;
     const targetAction = st.isBlocked ? 'unblock' : 'block';
     if (!confirm(`Are you sure you want to ${targetAction} party "${st.customerName}"?`)) {
       return;
     }
 
     try {
+      setActionBusyId(st.customerId);
+      setActionMessage(null);
       const token = getClientAuthToken();
       const res = await fetch('/api/credit-control', {
         method: 'POST',
@@ -163,19 +182,34 @@ export default function CreditControlPage() {
         body: JSON.stringify({
           action: 'toggle_block',
           customer_id: st.customerId,
+          is_blocked: !st.isBlocked,
           blocked: !st.isBlocked,
         }),
       });
 
       const d = await res.json();
       if (!res.ok || !d.success) {
-        alert(d.error || 'Failed to update block status');
+        setActionMessage({ type: 'error', text: d.error || 'Failed to update block status' });
         return;
       }
 
-      await loadData();
+      if (d.status) {
+        setStatuses((prev) =>
+          prev.map((row) => (row.customerId === d.status.customerId ? d.status : row))
+        );
+      }
+      setActionMessage({
+        type: 'success',
+        text: st.isBlocked
+          ? `${st.customerName} UNBLOCKED! All employees can now create challans immediately.`
+          : `${st.customerName} has been blocked from billing.`,
+      });
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('app-reload-data'));
+      await loadData(true);
     } catch (err: any) {
-      alert(err.message || 'Network error');
+      setActionMessage({ type: 'error', text: err.message || 'Network error' });
+    } finally {
+      setActionBusyId(null);
     }
   };
 
@@ -209,8 +243,15 @@ export default function CreditControlPage() {
         return;
       }
 
+      if (d.status) {
+        setStatuses((prev) =>
+          prev.map((row) => (row.customerId === d.status.customerId ? d.status : row))
+        );
+      }
       setIsLimitsModalOpen(false);
-      await loadData();
+      setActionMessage({ type: 'success', text: `Credit limits updated for ${selectedCustomer.customerName}.` });
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('app-reload-data'));
+      await loadData(true);
     } catch (err: any) {
       setModalError(err.message || 'Network error');
     } finally {
@@ -238,6 +279,22 @@ export default function CreditControlPage() {
           </div>
         </div>
       </div>
+
+      {/* Status feedback banner */}
+      {actionMessage && (
+        <div
+          className={`p-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${
+            actionMessage.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-800'
+          }`}
+        >
+          <span>{actionMessage.text}</span>
+          <button onClick={() => setActionMessage(null)} className="p-0.5 hover:opacity-70">
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -453,13 +510,18 @@ export default function CreditControlPage() {
 
                           <button
                             onClick={() => handleToggleBlock(st)}
-                            className={`px-2.5 py-1 text-[11px] font-bold rounded-md transition-colors ${
+                            disabled={actionBusyId === st.customerId}
+                            className={`px-2.5 py-1 text-[11px] font-bold rounded-md transition-colors disabled:opacity-50 ${
                               st.isBlocked
                                 ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200'
                                 : 'text-red-700 bg-red-50 hover:bg-red-100 border border-red-200'
                             }`}
                           >
-                            {st.isBlocked ? 'Unblock' : 'Block'}
+                            {actionBusyId === st.customerId
+                              ? 'Updating...'
+                              : st.isBlocked
+                              ? 'Unblock'
+                              : 'Block'}
                           </button>
                         </>
                       )}

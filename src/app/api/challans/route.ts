@@ -957,27 +957,31 @@ export async function POST(req: NextRequest) {
 
     // 2. 45-Day Payment Limit & Credit Control Check on new challan creation (Requirement 11)
     if (idx < 0 && validChallan.customer_id && operatorRole !== 'admin') {
-      const hasException = hasActiveCreditException(validChallan.customer_id);
-      if (!hasException) {
-        // Read customer profile if exists
-        try {
-          const customersList = safeReadDataFile<any[]>('customers.json', []);
-          const matchedCust = customersList.find((c: any) => c.id === validChallan.customer_id);
-          if (matchedCust) {
-            const creditStatus = checkCustomerCreditStatus(matchedCust, challans);
-            if (creditStatus.isBlocked) {
-              return NextResponse.json(
-                {
-                  success: false,
-                  error: `Customer is blocked from new challan creation: ${creditStatus.blockReason}. Only an Administrator can approve an exception.`,
-                },
-                { status: 403 }
-              );
-            }
+      try {
+        await Promise.all([
+          syncFromFirestoreIfCold('credit_exceptions.json', [], true),
+          syncFromFirestoreIfCold('customers.json', [], true),
+          syncFromFirestoreIfCold('payments.json', [], false),
+          syncFromFirestoreIfCold('goods_returns.json', [], false),
+        ]);
+        const customersList = safeReadDataFile<any[]>('customers.json', []);
+        const matchedCust = customersList.find((c: any) => c.id === validChallan.customer_id);
+        const custNameForException = matchedCust?.business_name || matchedCust?.name || validChallan.customer_name;
+        const hasException = hasActiveCreditException(validChallan.customer_id, undefined, custNameForException);
+        if (!hasException && matchedCust) {
+          const creditStatus = checkCustomerCreditStatus(matchedCust, challans, { allCustomers: customersList });
+          if (creditStatus.isBlocked) {
+            return NextResponse.json(
+              {
+                success: false,
+                error: `Customer is blocked from new challan creation: ${creditStatus.blockReason}. Only an Administrator can approve an exception.`,
+              },
+              { status: 403 }
+            );
           }
-        } catch (creditErr) {
-          console.warn('Credit check note:', creditErr);
         }
+      } catch (creditErr) {
+        console.warn('Credit check note:', creditErr);
       }
     }
 
