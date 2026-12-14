@@ -274,7 +274,9 @@ export default function ChallanDetailPage() {
         const { syncFromFirebase } = await import('@/lib/demo-store');
         syncFromFirebase([remote]);
         const remoteTs = new Date(remote.updated_at || remote.created_at || 0).getTime();
-        if (!local || remoteTs > localTs) {
+        const localMissingItems = !Array.isArray(local?.items) || local.items.length === 0;
+        const remoteHasItems = Array.isArray(remote.items) && remote.items.length > 0;
+        if (!local || remoteTs > localTs || (localMissingItems && remoteHasItems)) {
           setChallan(remote);
           setPageLoading(false);
         }

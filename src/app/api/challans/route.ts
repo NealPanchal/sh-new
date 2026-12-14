@@ -573,7 +573,7 @@ export async function GET(req: NextRequest) {
 
     let remote: Challan | null = null;
     try {
-      remote = await fetchSingleChallanFromFirestore(targetId);
+      remote = await fetchSingleChallanFromFirestore(foundLocal?.id || targetId);
     } catch (err) {
       console.warn('API GET single challan Firestore note:', err);
     }
@@ -583,7 +583,14 @@ export async function GET(req: NextRequest) {
       if (foundLocal) {
         const tLocal = new Date(foundLocal.updated_at || foundLocal.created_at || 0).getTime();
         const tRemote = new Date(remote.updated_at || remote.created_at || 0).getTime();
-        resolved = tRemote >= tLocal ? remote : foundLocal;
+        const winner = tRemote >= tLocal ? remote : foundLocal;
+        const loser = tRemote >= tLocal ? foundLocal : remote;
+        const hasWinnerItems = Array.isArray(winner.items) && winner.items.length > 0;
+        const hasLoserItems = Array.isArray(loser.items) && loser.items.length > 0;
+        resolved =
+          !hasWinnerItems && hasLoserItems
+            ? { ...winner, items: loser.items }
+            : winner;
       } else {
         resolved = remote;
       }

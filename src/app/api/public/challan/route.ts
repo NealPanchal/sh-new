@@ -40,12 +40,16 @@ export async function GET(req: NextRequest) {
       } catch {}
     }
 
-    // 2. Fallback to Cloud Firestore REST API (essential for Vercel / Cloud deployments)
-    if (!challan) {
+    // 2. Fallback to Cloud Firestore REST API (if missing OR cached local bundle lacks items)
+    if (!challan || !Array.isArray(challan.items) || challan.items.length === 0) {
       try {
-        const remote = await fetchSingleChallanFromFirestore(id);
+        const lookupId = challan?.id || id;
+        const remote = await fetchSingleChallanFromFirestore(lookupId);
         if (remote && !remote.is_deleted) {
-          challan = remote;
+          challan =
+            challan && (!Array.isArray(remote.items) || remote.items.length === 0)
+              ? { ...remote, ...challan }
+              : remote;
         }
       } catch (remoteErr) {
         console.warn('Public challan Firestore fetch note:', remoteErr);

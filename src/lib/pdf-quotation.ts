@@ -249,8 +249,8 @@ export function exportQuotationToPDF(
     allTableRows.push(['', 'LOADING & UNLOADING CHARGES', '', '', formatAmountNum(Number(quotation.selection_charges))]);
   }
 
-  // Pagination: 8 items max on Page 1 (same as Delivery Challan PDF)
-  const MAX_ITEMS_PAGE1 = isA4 ? 9 : 8;
+  // Pagination: up to 20 items max on Page 1 for A4 Quotation (12 for A5)
+  const MAX_ITEMS_PAGE1 = isA4 ? 20 : 12;
   const isMultiPage = allTableRows.length > MAX_ITEMS_PAGE1;
   const page1Rows = isMultiPage ? allTableRows.slice(0, MAX_ITEMS_PAGE1) : allTableRows;
   const page2Rows = isMultiPage ? allTableRows.slice(MAX_ITEMS_PAGE1) : [];
@@ -273,11 +273,11 @@ export function exportQuotationToPDF(
 
   drawWatermark(y + 10);
 
-  // Dynamic row sizing matching Challan PDF
+  // Dynamic row sizing (compact cleanly when > 9 items so up to 20 particulars fit on Page 1)
   const p1Count = page1Rows.length;
-  let p1CellPadding = isA4 ? 2.8 : 2.2;
-  let p1MinHeight = isA4 ? 9.5 : 8.8;
-  let p1FontSize = isA4 ? 8.5 : 7.3;
+  let p1CellPadding = isA4 ? 2.6 : 2.1;
+  let p1MinHeight = isA4 ? 9.0 : 8.2;
+  let p1FontSize = isA4 ? 8.3 : 7.2;
 
   if (p1Count <= 4) {
     p1CellPadding = isA4 ? 3.6 : 2.5;
@@ -287,6 +287,10 @@ export function exportQuotationToPDF(
     p1CellPadding = isA4 ? 3.2 : 2.4;
     p1MinHeight = isA4 ? 10.5 : 10.5;
     p1FontSize = isA4 ? 8.8 : 7.5;
+  } else if (p1Count > 9) {
+    p1CellPadding = isA4 ? 1.25 : 1.05;
+    p1MinHeight = isA4 ? 6.0 : 5.2;
+    p1FontSize = isA4 ? 7.4 : 6.6;
   }
 
   // Column styling
@@ -392,10 +396,10 @@ export function exportQuotationToPDF(
         lineWidth: 0.3,
       },
       bodyStyles: {
-        fontSize: isA4 ? 8.0 : 7.0,
+        fontSize: isA4 ? 7.4 : 6.6,
         textColor: blackColor,
-        cellPadding: isA4 ? 2.2 : 1.8,
-        minCellHeight: isA4 ? 8.5 : 7.5,
+        cellPadding: isA4 ? 1.4 : 1.1,
+        minCellHeight: isA4 ? 6.2 : 5.4,
         lineColor: [60, 60, 60],
         lineWidth: 0.25,
         valign: 'middle',

@@ -1468,8 +1468,12 @@ export function syncFromFirebase(firebaseChallans: Challan[], authoritativeServe
     } else {
       const tLocal = new Date(existing.updated_at || existing.created_at || 0).getTime();
       const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
-      if (tRemote >= tLocal) {
-        map.set(rc.id, rc);
+      const localMissingItems = !Array.isArray(existing.items) || existing.items.length === 0;
+      const remoteHasItems = Array.isArray(rc.items) && rc.items.length > 0;
+      if (tRemote >= tLocal || (localMissingItems && remoteHasItems)) {
+        const preservedItems =
+          !remoteHasItems && !localMissingItems ? existing.items : rc.items;
+        map.set(rc.id, preservedItems !== rc.items ? { ...rc, items: preservedItems } : rc);
       }
     }
   });
