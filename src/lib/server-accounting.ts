@@ -3300,7 +3300,12 @@ export function checkCustomerCreditStatus(
   let isBlocked = false;
   let blockReason = '';
 
-  if (customer.is_credit_blocked) {
+  const hasExplicitManualBlock = Boolean(
+    customer.is_credit_blocked &&
+      (customer.credit_block_reason || customer.credit_status !== 'no_credit')
+  );
+
+  if (hasExplicitManualBlock) {
     isBlocked = true;
     blockReason = customer.credit_block_reason || 'Manually blocked by administration';
   } else if (!hasException) {

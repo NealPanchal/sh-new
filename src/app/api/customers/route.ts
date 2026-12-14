@@ -248,7 +248,11 @@ export async function POST(req: NextRequest) {
       credit_limit: credit_limit !== undefined ? (Number(credit_limit) || 200000) : (prevRecord?.credit_limit ?? 200000),
       credit_days: credit_days !== undefined ? (Number(credit_days) || 45) : (prevRecord?.credit_days ?? 45),
       credit_status: credit_status !== undefined ? credit_status : (prevRecord?.credit_status ?? 'credit'),
-      is_credit_blocked: is_credit_blocked !== undefined ? Boolean(is_credit_blocked) : (prevRecord?.is_credit_blocked ?? false),
+      is_credit_blocked: !prevRecord
+        ? false
+        : is_credit_blocked !== undefined
+        ? Boolean(is_credit_blocked && (body.credit_block_reason || credit_status !== 'no_credit'))
+        : (prevRecord?.is_credit_blocked ?? false),
       notes: notes !== undefined ? (notes ? notes.trim() : null) : (prevRecord?.notes ?? null),
       transportation_charges: transportation_charges !== undefined ? transportation_charges : prevRecord?.transportation_charges ?? null,
       selection_charges: selection_charges !== undefined ? selection_charges : prevRecord?.selection_charges ?? null,

@@ -52,7 +52,7 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
       if (customer) {
         const isArch = Boolean(customer.is_architect || customer.customer_type === 'architect');
         setIsPartyArchitect(isArch);
-        setCreditStatus(customer.credit_status === 'no_credit' || customer.is_credit_blocked ? 'no_credit' : 'credit');
+        setCreditStatus(customer.credit_status === 'no_credit' ? 'no_credit' : 'credit');
         reset({
           business_name: customer.business_name,
           contact_person: customer.contact_person || '',
@@ -150,7 +150,10 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
       gstin: data.gstin ? data.gstin.toUpperCase() : null,
       notes: data.notes || null,
       credit_status: creditStatus,
-      is_credit_blocked: creditStatus === 'no_credit',
+      is_credit_blocked:
+        creditStatus === 'credit'
+          ? false
+          : Boolean(editId && existingCust?.is_credit_blocked && existingCust?.credit_block_reason),
       // Retain existing material rates if editing so they are never lost
       material_rates: existingCust?.material_rates || [],
       // Retain original creator identity so Admin edits never drop an employee's customer

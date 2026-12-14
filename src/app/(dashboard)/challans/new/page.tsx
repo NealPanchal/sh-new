@@ -1737,8 +1737,10 @@ function CreateChallanContent() {
                 </span>
                 <p className="mt-0.5">
                   {creditStatus.isOverdue
-                    ? `Payment overdue for more than 45 days (${creditStatus.daysOverdue} days past due).`
-                    : 'Customer outstanding balance exceeds credit limit.'}{' '}
+                    ? `Payment overdue for more than ${creditStatus.creditDays || 45} days (${creditStatus.daysOverdue} days past due).`
+                    : creditStatus.isOverLimit
+                    ? 'Customer outstanding balance exceeds credit limit.'
+                    : creditStatus.blockReason || 'Customer billing is currently restricted by Credit Control.'}{' '}
                   Total Outstanding: <strong>₹{creditStatus.totalOutstanding.toLocaleString('en-IN')}</strong>.
                   {isEmployee
                     ? ' Staff cannot create challans for this customer.'
