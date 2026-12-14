@@ -520,7 +520,7 @@ export function OfficialChallanDocument({
             <img
               src="/logo-official.png"
               alt="SHOWHOUSE Decor Studio"
-              className="h-14 sm:h-[72px] w-auto object-contain shrink-0"
+              className="h-12 sm:h-[68px] max-w-[185px] sm:max-w-[260px] w-auto object-contain shrink-0"
               onError={(e) => {
                 (e.currentTarget as HTMLImageElement).src = SHOWHOUSE_OFFICIAL_LOGO_BASE64;
               }}
@@ -649,7 +649,7 @@ export function OfficialChallanDocument({
                 <img
                   src="/logo-official.png"
                   alt="SHOWHOUSE Decor Studio"
-                  className="h-11 sm:h-14 w-auto object-contain shrink-0"
+                  className="h-10 sm:h-12 max-w-[170px] sm:max-w-[220px] w-auto object-contain shrink-0"
                   onError={(e) => {
                     (e.currentTarget as HTMLImageElement).src = SHOWHOUSE_OFFICIAL_LOGO_BASE64;
                   }}

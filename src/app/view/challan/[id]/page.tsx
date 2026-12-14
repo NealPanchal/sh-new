@@ -146,8 +146,8 @@ export default function PublicChallanViewPage() {
         {/* Top Floating Action Bar */}
         <div className="bg-white/95 backdrop-blur-md rounded-2xl p-3 sm:p-4 border border-surface-200 shadow-md flex items-center justify-between gap-3 sticky top-3 z-30 print:hidden">
           <div className="flex items-center gap-2.5">
-            <div className="w-12 h-10 rounded-xl bg-white border border-[#b8860b]/40 p-1 flex items-center justify-center shrink-0 shadow-2xs">
-              <img src="/logo-official.png" alt="Showhouse" className="w-full h-full object-contain" />
+            <div className="h-10 px-2 rounded-xl bg-white border border-[#b8860b]/40 flex items-center justify-center shrink-0 shadow-2xs">
+              <img src="/logo-official.png" alt="Showhouse" className="h-7 w-auto object-contain" />
             </div>
             <div>
               <div className="flex items-center gap-2">

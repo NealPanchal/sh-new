@@ -132,7 +132,7 @@ export function DeliveryMemoBill({
             <img
               src="/logo-official.png"
               alt="SHOWHOUSE Decor Studio"
-              className="h-12 sm:h-14 w-auto object-contain shrink-0"
+              className="h-11 sm:h-14 max-w-[190px] sm:max-w-[240px] w-auto object-contain shrink-0"
               onError={(e) => {
                 (e.currentTarget as HTMLImageElement).src = SHOWHOUSE_OFFICIAL_LOGO_BASE64;
               }}
