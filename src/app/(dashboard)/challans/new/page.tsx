@@ -43,6 +43,9 @@ import {
   setDescriptionRoomPrefix,
   sortItemsRoomWise,
   STANDARD_ROOM_OPTIONS,
+  NO_ROOM_VALUE,
+  resolveRoomSelectValue,
+  applyRoomSelectionToItem,
 } from '@/lib/utils';
 import { UNIT_OPTIONS } from '@/lib/validations';
 import { ChallanItemFormData, UnitType, Customer, Product, CustomerSite, CustomerCreditStatus, Challan, Quotation, CustomerMaterialRate } from '@/types';
@@ -58,6 +61,7 @@ const emptyItem = (): ChallanItemFormData => ({
   item_description: '',
   brand: '',
   colour_finish: '',
+  room: '',
   size: '',
   unit: 'sheets',
   quantity: '',
@@ -251,6 +255,7 @@ function CreateChallanContent() {
       item_description: it.item_description,
       brand: it.brand || '',
       colour_finish: it.colour_finish || '',
+      room: it.room || '',
       size: it.size || '',
       unit: it.unit || 'sheets',
       quantity: String(it.quantity || '1'),
@@ -420,6 +425,7 @@ function CreateChallanContent() {
           item_description: desc,
           brand: m.company_name ? m.company_name.trim() : '',
           colour_finish: validRoom,
+          room: validRoom,
           size: '',
           unit: 'sheets',
           quantity: '', // blank for user to add quantity
@@ -456,6 +462,7 @@ function CreateChallanContent() {
       item_description: desc,
       brand: m.company_name ? m.company_name.trim() : '',
       colour_finish: validRoom,
+      room: validRoom,
       size: '',
       unit: 'sheets',
       quantity: '1',
@@ -969,6 +976,13 @@ function CreateChallanContent() {
         [field]: value,
       };
 
+      if (field === 'room') {
+        const applied = applyRoomSelectionToItem(current, value);
+        it.item_description = applied.item_description;
+        it.room = applied.room;
+        it.colour_finish = applied.colour_finish;
+      }
+
       if (field === 'code' || field === 'item_code' || field === 'product_id') {
         it.code = value;
         it.item_code = value;
@@ -986,7 +1000,7 @@ function CreateChallanContent() {
       if (field === 'item_description') {
         const matchedEntry = findCustomerMaterialRateEntry(value);
         if (matchedEntry) {
-          if (matchedEntry.room && !/^(?:genral|challan\s+selection)$/i.test(matchedEntry.room.trim()) && !extractRoomTagFromDescription(it.item_description)) {
+          if (matchedEntry.room && !/^(?:genral|challan\s+selection)$/i.test(matchedEntry.room.trim()) && it.room !== NO_ROOM_VALUE && !extractRoomTagFromDescription(it.item_description)) {
             it.item_description = setDescriptionRoomPrefix(it.item_description, matchedEntry.room);
             if (!it.colour_finish) it.colour_finish = matchedEntry.room.trim();
           }
@@ -1323,6 +1337,7 @@ function CreateChallanContent() {
             item_description: it.item_description.trim(),
             brand: it.brand || null,
             colour_finish: it.colour_finish || null,
+            room: it.room || null,
             size: derivedSize,
             unit: it.unit as UnitType,
             quantity: Number(it.quantity),
@@ -2095,21 +2110,17 @@ function CreateChallanContent() {
                 {/* Room & Item description */}
                 <div className="flex-1 flex flex-col sm:flex-row gap-1.5 relative">
                   <select
-                    value={(() => {
-                      const r = extractRoomTagFromDescription(item.item_description);
-                      if (!r) return '';
-                      const stdMatch = STANDARD_ROOM_OPTIONS.find((opt) => opt.toLowerCase() === r.toLowerCase());
-                      return stdMatch || '__current_custom__';
-                    })()}
+                    value={resolveRoomSelectValue(item)}
                     onChange={(e) => {
                       const val = e.target.value;
                       if (val === '__current_custom__') return;
-                      updateItem(idx, 'item_description', setDescriptionRoomPrefix(item.item_description, val));
+                      updateItem(idx, 'room', val);
                     }}
                     className="input text-[11px] py-2 px-1.5 font-bold text-orange-800 bg-orange-50/70 border-orange-200 sm:w-36 shrink-0"
                     title="Room / Area"
                   >
                     <option value="">Room...</option>
+                    <option value={NO_ROOM_VALUE}>No Room (Plain)</option>
                     {extractRoomTagFromDescription(item.item_description) &&
                       !STANDARD_ROOM_OPTIONS.some(
                         (opt) => opt.toLowerCase() === extractRoomTagFromDescription(item.item_description).toLowerCase()

@@ -31,6 +31,9 @@ import {
   setDescriptionRoomPrefix,
   sortItemsRoomWise,
   STANDARD_ROOM_OPTIONS,
+  NO_ROOM_VALUE,
+  resolveRoomSelectValue,
+  applyRoomSelectionToItem,
 } from '@/lib/utils';
 import { getCurrentUser, isEmployee, isAdmin } from '@/lib/auth';
 import { UNIT_OPTIONS } from '@/lib/validations';
@@ -45,6 +48,7 @@ const emptyItem = (): ChallanItemFormData => ({
   item_description: '',
   brand: '',
   colour_finish: '',
+  room: '',
   size: '',
   unit: 'sheets',
   quantity: '',
@@ -240,6 +244,7 @@ export default function EditChallanPage() {
           item_description: it.item_description,
           brand: it.brand || '',
           colour_finish: it.colour_finish || '',
+          room: it.room || '',
           size: it.size || '',
           unit: it.unit,
           quantity: it.quantity,
@@ -443,6 +448,13 @@ export default function EditChallanPage() {
         [field]: value,
       };
 
+      if (field === 'room') {
+        const applied = applyRoomSelectionToItem(current, value);
+        it.item_description = applied.item_description;
+        it.room = applied.room;
+        it.colour_finish = applied.colour_finish;
+      }
+
       if (field === 'code' || field === 'item_code' || field === 'product_id') {
         it.code = value;
         it.item_code = value;
@@ -630,6 +642,7 @@ export default function EditChallanPage() {
             item_description: it.item_description.trim(),
             brand: it.brand || undefined,
             colour_finish: it.colour_finish || undefined,
+            room: it.room || undefined,
             size: derivedSize,
             unit: it.unit,
             quantity: Number(it.quantity) || 0,
@@ -1100,21 +1113,17 @@ export default function EditChallanPage() {
 
                 <div className="flex-1 flex flex-col sm:flex-row gap-1.5 relative">
                   <select
-                    value={(() => {
-                      const r = extractRoomTagFromDescription(item.item_description);
-                      if (!r) return '';
-                      const stdMatch = STANDARD_ROOM_OPTIONS.find((opt) => opt.toLowerCase() === r.toLowerCase());
-                      return stdMatch || '__current_custom__';
-                    })()}
+                    value={resolveRoomSelectValue(item)}
                     onChange={(e) => {
                       const val = e.target.value;
                       if (val === '__current_custom__') return;
-                      updateItem(idx, 'item_description', setDescriptionRoomPrefix(item.item_description, val));
+                      updateItem(idx, 'room', val);
                     }}
                     className="input text-[11px] py-2 px-1.5 font-bold text-orange-800 bg-orange-50/70 border-orange-200 sm:w-36 shrink-0"
                     title="Room / Area"
                   >
                     <option value="">Room...</option>
+                    <option value={NO_ROOM_VALUE}>No Room (Plain)</option>
                     {extractRoomTagFromDescription(item.item_description) &&
                       !STANDARD_ROOM_OPTIONS.some(
                         (opt) => opt.toLowerCase() === extractRoomTagFromDescription(item.item_description).toLowerCase()

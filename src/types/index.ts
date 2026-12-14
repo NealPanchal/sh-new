@@ -29,6 +29,7 @@ export interface QuotationItem {
   item_code?: string | null;
   brand?: string | null;
   colour_finish?: string | null;
+  room?: string | null;
   size?: string | null;
   unit: UnitType;
   quantity: number;
@@ -401,6 +402,7 @@ export interface ChallanItem {
   description?: string;
   brand: string | null;
   colour_finish: string | null;
+  room?: string | null;
   size: string | null;
   unit: UnitType;
   quantity: number;
@@ -704,6 +706,7 @@ export interface ChallanItemFormData {
   item_description: string;
   brand: string;
   colour_finish: string;
+  room?: string;
   size: string;
   unit: UnitType;
   quantity: number | string;

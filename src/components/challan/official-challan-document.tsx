@@ -39,7 +39,10 @@ export function OfficialChallanDocument({
     }
     if (typeof window !== 'undefined') {
       try {
-        const raw = localStorage.getItem('showhouse_customers_cache') || localStorage.getItem('showhouse_state');
+        const raw =
+          localStorage.getItem('showhouse_challan_app_state') ||
+          localStorage.getItem('showhouse_customers_cache') ||
+          localStorage.getItem('showhouse_state');
         if (raw) {
           const parsed = JSON.parse(raw);
           const custList = Array.isArray(parsed) ? parsed : (parsed.customers || []);

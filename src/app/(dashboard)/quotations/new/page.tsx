@@ -34,6 +34,9 @@ import {
   extractRoomTagFromDescription,
   sortItemsRoomWise,
   STANDARD_ROOM_OPTIONS,
+  NO_ROOM_VALUE,
+  resolveRoomSelectValue,
+  applyRoomSelectionToItem,
 } from '@/lib/utils';
 import { UNIT_OPTIONS } from '@/lib/validations';
 import { Customer, CustomerSite, Quotation, QuotationItem, UnitType } from '@/types';
@@ -46,6 +49,8 @@ interface FormItem {
   id: string;
   item_description: string;
   brand?: string;
+  colour_finish?: string;
+  room?: string;
   code?: string;
   product_id?: string;
   unit: UnitType;
@@ -398,6 +403,12 @@ function CreateQuotationContent() {
     setItems((prev) => {
       const next = [...prev];
       const cur = { ...next[index], [field]: cleanValue };
+      if (field === 'room') {
+        const applied = applyRoomSelectionToItem(next[index], String(value || ''));
+        cur.item_description = applied.item_description;
+        cur.room = applied.room;
+        cur.colour_finish = applied.colour_finish;
+      }
       const q = parseFloat(cur.quantity) || 0;
       const r = parseFloat(cur.rate) || 0;
       cur.amount = Math.round(q * r * 100) / 100;
@@ -578,6 +589,8 @@ function CreateQuotationContent() {
         serial_number: idx + 1,
         item_description: it.item_description.trim(),
         brand: it.brand?.trim() || null,
+        colour_finish: it.colour_finish || null,
+        room: it.room || null,
         code: it.code?.trim() || it.product_id?.trim() || null,
         product_id: it.product_id?.trim() || it.code?.trim() || null,
         unit: it.unit,
@@ -1011,21 +1024,17 @@ function CreateQuotationContent() {
                     <td className="p-2">
                       <div className="flex flex-col sm:flex-row gap-1.5">
                         <select
-                          value={(() => {
-                            const r = extractRoomTagFromDescription(it.item_description);
-                            if (!r) return '';
-                            const stdMatch = STANDARD_ROOM_OPTIONS.find((opt) => opt.toLowerCase() === r.toLowerCase());
-                            return stdMatch || '__current_custom__';
-                          })()}
+                          value={resolveRoomSelectValue(it)}
                           onChange={(e) => {
                             const val = e.target.value;
                             if (val === '__current_custom__') return;
-                            handleItemChange(idx, 'item_description', setDescriptionRoomPrefix(it.item_description, val));
+                            handleItemChange(idx, 'room', val);
                           }}
                           className="input text-[11px] py-1.5 px-1.5 font-bold text-orange-800 bg-orange-50/70 border-orange-200 sm:w-32 shrink-0"
                           title="Room / Area"
                         >
                           <option value="">Room...</option>
+                          <option value={NO_ROOM_VALUE}>No Room (Plain)</option>
                           {extractRoomTagFromDescription(it.item_description) &&
                             !STANDARD_ROOM_OPTIONS.some(
                               (opt) => opt.toLowerCase() === extractRoomTagFromDescription(it.item_description).toLowerCase()

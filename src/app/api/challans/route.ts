@@ -53,6 +53,7 @@ const challanItemSchema = z.object({
   item_description: z.string().nullish().transform((v) => v || ''),
   brand: z.string().nullish(),
   colour_finish: z.string().nullish(),
+  room: z.string().nullish(),
   size: z.string().nullish(),
   unit: z.string().nullish().default('sheets'),
   length: z.union([z.number(), z.string()]).nullish(),

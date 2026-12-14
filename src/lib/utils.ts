@@ -309,6 +309,66 @@ export function extractRoomTagFromDescription(rawDesc?: string | null): string {
   return '';
 }
 
+export const NO_ROOM_VALUE = '__NONE__';
+
+function isRoomNameString(val?: string | null): boolean {
+  const s = (val || '').trim();
+  if (!s) return false;
+  if (ROOM_REGEX.test(s)) return true;
+  if (/^(?:general|genral|challan\s+selection)$/i.test(s)) return true;
+  return STANDARD_ROOM_OPTIONS.some((opt) => opt.toLowerCase() === s.toLowerCase());
+}
+
+/**
+ * Resolves the UI <select> value for an item's room/area selector.
+ */
+export function resolveRoomSelectValue(item: {
+  item_description?: string | null;
+  room?: string | null;
+}): string {
+  if (item.room === NO_ROOM_VALUE || item.room === 'NONE') return NO_ROOM_VALUE;
+  const r = extractRoomTagFromDescription(item.item_description) || (item.room || '').trim();
+  if (!r) return '';
+  const stdMatch = STANDARD_ROOM_OPTIONS.find((opt) => opt.toLowerCase() === r.toLowerCase());
+  return stdMatch || '__current_custom__';
+}
+
+/**
+ * Computes updated description, room, and sanitized colour_finish when the user changes
+ * the room dropdown to a specific room, General, or No Room (Plain).
+ */
+export function applyRoomSelectionToItem(
+  item: {
+    item_description?: string | null;
+    colour_finish?: string | null;
+    room?: string | null;
+  },
+  selectedValue: string
+): { item_description: string; room: string; colour_finish: string } {
+  const prevDesc = item.item_description || '';
+  const prevTag = extractRoomTagFromDescription(prevDesc);
+  const nextDesc =
+    selectedValue === NO_ROOM_VALUE
+      ? setDescriptionRoomPrefix(prevDesc, '')
+      : setDescriptionRoomPrefix(prevDesc, selectedValue);
+
+  let nextFinish = (item.colour_finish || '').trim();
+  if (
+    nextFinish &&
+    (isRoomNameString(nextFinish) ||
+      (prevTag && nextFinish.toLowerCase() === prevTag.toLowerCase()) ||
+      (item.room && nextFinish.toLowerCase() === String(item.room).trim().toLowerCase()))
+  ) {
+    nextFinish = '';
+  }
+
+  return {
+    item_description: nextDesc,
+    room: selectedValue,
+    colour_finish: nextFinish,
+  };
+}
+
 /**
  * Sets or replaces the leading [ ROOM ] prefix on an item description.
  */
@@ -320,7 +380,7 @@ export function setDescriptionRoomPrefix(rawDesc: string, room?: string | null):
     clean = clean.slice(m[0].length).trim();
   }
   const r = (room || '').trim();
-  if (!r || /^(?:genral|challan\s+selection)$/i.test(r)) {
+  if (!r || r === NO_ROOM_VALUE || r === 'NONE' || /^(?:genral|challan\s+selection)$/i.test(r)) {
     return clean;
   }
   return clean ? `[ ${r.toUpperCase()} ] ${clean}` : `[ ${r.toUpperCase()} ] `;
@@ -385,14 +445,18 @@ export function resolveItemRoomName(
     code?: string | null;
   }> | null
 ): string {
+  if (item.room === NO_ROOM_VALUE || item.room === 'NONE') {
+    return '';
+  }
+
   const explicitRoom = (item.room || '').trim();
-  if (explicitRoom && !/^(?:general|genral|challan\s+selection)$/i.test(explicitRoom)) {
+  if (explicitRoom && !/^(?:genral|challan\s+selection)$/i.test(explicitRoom)) {
     return explicitRoom;
   }
 
   const fromDesc = extractRoomTagFromDescription(item.item_description);
-  if (fromDesc && !/^(?:general|genral|challan\s+selection)$/i.test(fromDesc)) {
-    return fromDesc;
+  if (fromDesc && !/^(?:genral|challan\s+selection)$/i.test(fromDesc)) {
+    return /^general$/i.test(fromDesc) ? 'General' : fromDesc;
   }
 
   const cf = (item.colour_finish || '').trim();
@@ -468,14 +532,18 @@ export function formatChallanClientDescription(
   const uppercase = options?.uppercase !== false;
   const includeSize = options?.includeSize !== false;
 
+  const isExplicitNoRoom = item.room === NO_ROOM_VALUE || item.room === 'NONE';
   let desc = cleanChallanItemDescription(item.item_description, item.brand);
-  const existingRoomTag = extractRoomTagFromDescription(desc);
-  const resolvedRoom = resolveItemRoomName(item, customerMaterialRates);
-  if (
-    resolvedRoom &&
-    (!existingRoomTag || (/^general$/i.test(existingRoomTag) && !/^general$/i.test(resolvedRoom)))
-  ) {
-    desc = setDescriptionRoomPrefix(desc, resolvedRoom);
+  if (isExplicitNoRoom) {
+    desc = setDescriptionRoomPrefix(desc, '');
+  } else {
+    const existingRoomTag = extractRoomTagFromDescription(desc);
+    if (!existingRoomTag) {
+      const resolvedRoom = resolveItemRoomName(item, customerMaterialRates);
+      if (resolvedRoom) {
+        desc = setDescriptionRoomPrefix(desc, resolvedRoom);
+      }
+    }
   }
 
   if (uppercase) desc = desc.toUpperCase();
@@ -485,7 +553,8 @@ export function formatChallanClientDescription(
     const cleanFinish = cleanChallanItemDescription(item.colour_finish, item.brand).trim();
     if (
       cleanFinish &&
-      !/^(general|challan selection)$/i.test(cleanFinish) &&
+      !(isExplicitNoRoom && isRoomNameString(cleanFinish)) &&
+      !/^(general|genral|challan selection)$/i.test(cleanFinish) &&
       !upperCheck.includes(cleanFinish.toUpperCase())
     ) {
       desc += ` - ${uppercase ? cleanFinish.toUpperCase() : cleanFinish}`;
