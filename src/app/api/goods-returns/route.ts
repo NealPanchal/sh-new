@@ -67,9 +67,41 @@ export async function GET(req: NextRequest) {
     list = list.filter((r) => r.customer_id === customerId);
   }
 
+  list = list.map((r) => {
+    const normalizedItems = (r.items || []).map((it: any) => {
+      const desc = it.item_description || it.description || 'Returned Item';
+      const amt = Number(it.return_amount ?? it.amount) || (Number(it.return_quantity) || 0) * (Number(it.rate) || 0);
+      return {
+        ...it,
+        item_description: desc,
+        description: desc,
+        return_amount: amt,
+        amount: amt,
+      };
+    });
+    const totQty = Number(
+      r.total_return_quantity ??
+        r.total_quantity ??
+        normalizedItems.reduce((s: number, it: any) => s + (Number(it.return_quantity) || 0), 0)
+    );
+    const totAmt = Number(
+      r.total_return_amount ??
+        r.total_amount ??
+        normalizedItems.reduce((s: number, it: any) => s + (Number(it.return_amount ?? it.amount) || 0), 0)
+    );
+    return {
+      ...r,
+      items: normalizedItems,
+      total_return_quantity: totQty,
+      total_quantity: totQty,
+      total_return_amount: totAmt,
+      total_amount: totAmt,
+    };
+  });
+
   list.sort((a, b) => new Date(b.return_date || b.created_at).getTime() - new Date(a.return_date || a.created_at).getTime());
 
-  return NextResponse.json({ success: true, returns: list });
+  return NextResponse.json({ success: true, returns: list }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(req: NextRequest) {

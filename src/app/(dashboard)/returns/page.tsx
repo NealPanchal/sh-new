@@ -67,8 +67,8 @@ export default function GoodsReturnsPage() {
       const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
       const [resReturns, resChallans] = await Promise.all([
-        fetch('/api/goods-returns', { headers }),
-        fetch('/api/challans', { headers }),
+        fetch(`/api/goods-returns?_t=${Date.now()}`, { headers, cache: 'no-store' }),
+        fetch(`/api/challans?_t=${Date.now()}`, { headers, cache: 'no-store' }),
       ]);
 
       if (resReturns.ok) {
@@ -509,14 +509,29 @@ export default function GoodsReturnsPage() {
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 max-w-[200px] truncate text-surface-700">
-                      {ret.items.map((i) => `${i.description} (${i.return_quantity} ${i.unit || ''})`).join(', ')}
+                    <td className="px-4 py-3 max-w-[200px] truncate text-surface-700" title={(ret.items || []).map((i) => `${i.item_description || i.description || 'Item'} (${i.return_quantity} ${i.unit || ''})`).join(', ')}>
+                      {(ret.items || []).length > 0
+                        ? (ret.items || []).map((i) => `${i.item_description || i.description || 'Item'} (${i.return_quantity} ${i.unit || ''})`).join(', ')
+                        : '—'}
                     </td>
                     <td className="px-4 py-3 text-right font-bold text-zinc-800">
-                      {ret.total_quantity}
+                      {Number(
+                        ret.total_return_quantity ??
+                          ret.total_quantity ??
+                          (ret.items || []).reduce((sum, i) => sum + (Number(i.return_quantity) || 0), 0)
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right font-black text-amber-600">
-                      {formatCurrency(ret.total_amount)}
+                      {formatCurrency(
+                        Number(
+                          ret.total_return_amount ??
+                            ret.total_amount ??
+                            (ret.items || []).reduce(
+                              (sum, i) => sum + (Number(i.return_amount ?? i.amount) || (Number(i.return_quantity) || 0) * (Number(i.rate) || 0)),
+                              0
+                            )
+                        )
+                      )}
                     </td>
                     <td className="px-4 py-3 max-w-[160px] truncate text-surface-500 font-medium">
                       {ret.reason}
@@ -904,12 +919,16 @@ export default function GoodsReturnsPage() {
                   {viewReturn.items.map((item, idx) => (
                     <div key={idx} className="p-2.5 flex items-center justify-between bg-white text-xs">
                       <div>
-                        <p className="font-bold text-zinc-900">{item.description}</p>
+                        <p className="font-bold text-zinc-900">{item.item_description || item.description || 'Returned Item'}</p>
                         <p className="text-[11px] text-zinc-500">
                           {item.return_quantity} {item.unit} @ ₹{item.rate}
                         </p>
                       </div>
-                      <span className="font-bold text-amber-600">{formatCurrency(item.amount)}</span>
+                      <span className="font-bold text-amber-600">
+                        {formatCurrency(
+                          Number(item.return_amount ?? item.amount) || (Number(item.return_quantity) || 0) * (Number(item.rate) || 0)
+                        )}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -917,7 +936,18 @@ export default function GoodsReturnsPage() {
 
               <div className="bg-amber-50 p-3 rounded-xl border border-amber-200 flex justify-between items-center">
                 <span className="font-bold text-amber-900">Total Credit Credited</span>
-                <span className="text-base font-black text-amber-700">{formatCurrency(viewReturn.total_amount)}</span>
+                <span className="text-base font-black text-amber-700">
+                  {formatCurrency(
+                    Number(
+                      viewReturn.total_return_amount ??
+                        viewReturn.total_amount ??
+                        (viewReturn.items || []).reduce(
+                          (sum, i) => sum + (Number(i.return_amount ?? i.amount) || (Number(i.return_quantity) || 0) * (Number(i.rate) || 0)),
+                          0
+                        )
+                    )
+                  )}
+                </span>
               </div>
 
               <div className="text-zinc-500 text-[11px]">
