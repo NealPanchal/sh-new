@@ -6,7 +6,7 @@
 
 import ExcelJS from 'exceljs';
 import { Challan, BusinessProfile } from '@/types';
-import { formatDateIndian, sortChallansByNumber, formatChallanQtyUnit } from '@/lib/utils';
+import { formatDateIndian, sortChallansByNumber, formatChallanQtyUnit, resolveCompanyGstin } from '@/lib/utils';
 
 export interface ExportSalesExcelOptions {
   challans: Challan[];
@@ -410,7 +410,7 @@ export function buildMonthSalesWorkbook({
       `Period: ${monthLabel}`,
       `Active Challans: ${sortedChallans.length}`,
       `Generated: ${formatDateIndian(new Date().toISOString())}`,
-      `GSTIN: ${profile?.gstin || '27ACMFS3838C1ZY'}`,
+      `GSTIN: ${resolveCompanyGstin(profile)}`,
       profile?.address || 'Near Makhmali Talao, LBS Marg, Thane (W)',
     ],
     s1Headers,

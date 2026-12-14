@@ -2,9 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { BusinessProfile } from '@/types';
 import {
-  safeWriteDataFile,
   safeWriteDataFileAsync,
-  safeReadDataFile,
   syncFromFirestoreIfCold,
   invalidateDataCache,
 } from '@/lib/server-storage';
@@ -44,10 +42,6 @@ const DEFAULT_PROFILE: BusinessProfile = {
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
 };
-
-function readSettings(): BusinessProfile {
-  return safeReadDataFile<BusinessProfile>('settings.json', DEFAULT_PROFILE);
-}
 
 async function writeSettingsAsync(profile: BusinessProfile): Promise<void> {
   await safeWriteDataFileAsync('settings.json', profile);
@@ -92,10 +86,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const current = readSettings();
+    const current = await syncFromFirestoreIfCold<BusinessProfile>('settings.json', DEFAULT_PROFILE, true);
     const updated: BusinessProfile = {
       ...current,
       ...profilePayload,
+      gstin:
+        typeof profilePayload.gstin === 'string'
+          ? profilePayload.gstin.trim().toUpperCase()
+          : current.gstin,
       updated_at: new Date().toISOString(),
     };
 

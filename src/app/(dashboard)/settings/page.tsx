@@ -212,7 +212,7 @@ export default function SettingsPage() {
             if (p.address) setAddress(p.address);
             if (p.phone) setPhone(p.phone);
             if (p.email) setEmail(p.email);
-            if (p.gstin) setGstin(p.gstin);
+            if (p.gstin !== undefined) setGstin(p.gstin || '');
             if (p.state) setStateName(p.state);
             if (p.state_code) setStateCode(p.state_code);
             if (p.challan_prefix) setChallanPrefix(p.challan_prefix);
@@ -1290,7 +1290,7 @@ export default function SettingsPage() {
         address,
         phone,
         email,
-        gstin,
+        gstin: gstin.trim().toUpperCase(),
         state: stateName,
         state_code: stateCode,
         challan_prefix: challanPrefix,

@@ -344,6 +344,12 @@ export function getProfile(): BusinessProfile | null {
 
 export function syncProfile(remoteProfile: BusinessProfile): void {
   if (!remoteProfile) return;
+  const localTime = state.profile?.updated_at ? new Date(state.profile.updated_at).getTime() : 0;
+  const remoteTime = remoteProfile.updated_at ? new Date(remoteProfile.updated_at).getTime() : 0;
+  // Never let an older Firestore snapshot overwrite a newer profile fetched from /api/settings or saved locally
+  if (state.profile && localTime > 0 && remoteTime > 0 && remoteTime < localTime) {
+    return;
+  }
   state.profile = {
     ...state.profile,
     ...remoteProfile,

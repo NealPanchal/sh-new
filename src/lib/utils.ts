@@ -1255,6 +1255,28 @@ export function formatChallanDisplayUnit(unit?: string | null): string {
   return normalized.toLowerCase() === 'running ft' ? 'RFT' : normalized.toUpperCase();
 }
 
+/**
+ * Resolves the active company GSTIN from the provided BusinessProfile or browser
+ * cached app state (`showhouse_challan_app_state`), falling back only if unavailable.
+ */
+export function resolveCompanyGstin(profile?: { gstin?: string | null } | null): string {
+  const direct = typeof profile?.gstin === 'string' ? profile.gstin.trim() : '';
+  if (direct) return direct.toUpperCase();
+
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem('showhouse_challan_app_state');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const stored = typeof parsed?.profile?.gstin === 'string' ? parsed.profile.gstin.trim() : '';
+        if (stored) return stored.toUpperCase();
+      }
+    } catch {}
+  }
+
+  return '27ACMFS3838C1ZY';
+}
+
 
 
 

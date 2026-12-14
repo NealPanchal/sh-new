@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Challan, BusinessProfile, Customer } from '@/types';
-import { formatPhone, cleanChallanItemDescription, formatChallanClientDescription, sortItemsRoomWise, extractItemOfficeDetails, resolveSiteInchargeDetails, formatChallanDisplayUnit, cn } from '@/lib/utils';
+import { formatPhone, cleanChallanItemDescription, formatChallanClientDescription, sortItemsRoomWise, extractItemOfficeDetails, resolveSiteInchargeDetails, formatChallanDisplayUnit, resolveCompanyGstin, cn } from '@/lib/utils';
 import {
   SHOWHOUSE_EMBLEM_BASE64,
   SHOWHOUSE_OFFICIAL_LOGO_BASE64,
@@ -598,7 +598,7 @@ export function OfficialChallanDocument({
             <div>Phone : 022 2538 7683</div>
             <div>Mobile : +91 93248 69306</div>
             <div>Email : {profile?.email || 'forshowhouse@gmail.com'}</div>
-            <div>GST : {profile?.gstin || '27ACMFS3838C1ZY'}</div>
+            <div>GST : {resolveCompanyGstin(profile)}</div>
           </div>
         </div>
 

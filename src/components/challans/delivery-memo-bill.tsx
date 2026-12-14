@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Challan, BusinessProfile } from '@/types';
-import { formatPhone, formatChallanClientDescription, sortItemsRoomWise, resolveSiteInchargeDetails, formatChallanQtyUnit } from '@/lib/utils';
+import { formatPhone, formatChallanClientDescription, sortItemsRoomWise, resolveSiteInchargeDetails, formatChallanQtyUnit, resolveCompanyGstin } from '@/lib/utils';
 import { useApp } from '@/lib/context';
 import { MapPin, Phone, Mail } from 'lucide-react';
 import { PaidRubberStamp } from '@/components/accounting/paid-rubber-stamp';
@@ -540,7 +540,7 @@ export function DeliveryMemoBill({
                 </span>
               </div>
               <div className="font-mono font-semibold text-surface-700">
-                GSTIN: {profile?.gstin || '27ACMFS3838C1ZY'}
+                GSTIN: {resolveCompanyGstin(profile)}
               </div>
             </div>
 

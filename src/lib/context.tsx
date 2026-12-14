@@ -557,8 +557,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const saveProfileFn = useCallback((data: Partial<BusinessProfile>) => {
     const p = store.saveProfile(data);
+    fingerprintsRef.current.profile = p ? JSON.stringify(p) : '';
     setProfile(p);
     setIsSetupComplete(true);
+    setDataVersion((v) => v + 1);
     return p;
   }, []);
 

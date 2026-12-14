@@ -6,7 +6,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Quotation, BusinessProfile } from '@/types';
-import { formatDateIndian, formatPhone, formatChallanClientDescription, sortItemsRoomWise, resolveSiteInchargeDetails, formatChallanDisplayUnit } from '@/lib/utils';
+import { formatDateIndian, formatPhone, formatChallanClientDescription, sortItemsRoomWise, resolveSiteInchargeDetails, formatChallanDisplayUnit, resolveCompanyGstin } from '@/lib/utils';
 import {
   SHOWHOUSE_EMBLEM_BASE64,
   SHOWHOUSE_OFFICIAL_LOGO_BASE64,
@@ -185,7 +185,7 @@ export function exportQuotationToPDF(
     'Phone : 022 2538 7683',
     'Mobile : +91 93248 69306',
     `Email : ${profile?.email || 'forshowhouse@gmail.com'}`,
-    `GST : ${profile?.gstin || '27ACMFS3838C1ZY'}`,
+    `GST : ${resolveCompanyGstin(profile)}`,
   ];
 
   let rightDetailY = detailsY + (isA4 ? 3.6 : 3.2);
