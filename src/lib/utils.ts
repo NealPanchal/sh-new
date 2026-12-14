@@ -287,7 +287,7 @@ function isNonRoomBracketTag(tag: string): boolean {
   const clean = (tag || '').trim();
   if (!clean) return true;
   if (/^(?:disc|discount|qty|unit)\b[:\s]/i.test(clean)) return true;
-  if (/^challan\s+selection$/i.test(clean)) return true;
+  if (/^(?:general|genral|challan\s+selection)$/i.test(clean)) return true;
   if (/^[\d\s*xX×./-]+$/.test(clean)) return true;
   return KNOWN_INTERNAL_SUPPLIERS.some((sup) => new RegExp(`^${sup}$`, 'i').test(clean));
 }
@@ -320,7 +320,7 @@ export function setDescriptionRoomPrefix(rawDesc: string, room?: string | null):
     clean = clean.slice(m[0].length).trim();
   }
   const r = (room || '').trim();
-  if (!r || /^challan\s+selection$/i.test(r)) {
+  if (!r || /^(?:general|genral|challan\s+selection)$/i.test(r)) {
     return clean;
   }
   return clean ? `[ ${r.toUpperCase()} ] ${clean}` : `[ ${r.toUpperCase()} ] `;
@@ -343,8 +343,8 @@ export function cleanChallanItemDescription(rawDesc?: string | null, brand?: str
     cleaned = cleaned.replace(new RegExp(`\\s*[-|/]\\s*${escapedBrand}\\s*[-|/]?\\s*`, 'gi'), ' ');
   }
 
-  // Strip synthetic fallback sentinel tag if ever stored inside brackets
-  cleaned = cleaned.replace(/\[\s*challan\s+selection\s*\]/gi, '');
+  // Strip generic placeholder / synthetic fallback sentinel tags so real selected rooms show cleanly
+  cleaned = cleaned.replace(/\[\s*(?:general|genral|challan\s+selection)\s*\]/gi, '');
 
   // Strip known internal suppliers if bracketed or separated by hyphens/pipes (never strip room brackets!)
   for (const sup of KNOWN_INTERNAL_SUPPLIERS) {
@@ -386,7 +386,7 @@ export function resolveItemRoomName(
   }> | null
 ): string {
   const explicitRoom = (item.room || '').trim();
-  if (explicitRoom && !/^challan\s+selection$/i.test(explicitRoom)) {
+  if (explicitRoom && !/^(?:general|genral|challan\s+selection)$/i.test(explicitRoom)) {
     return explicitRoom;
   }
 
@@ -394,8 +394,13 @@ export function resolveItemRoomName(
   if (fromDesc) return fromDesc;
 
   const cf = (item.colour_finish || '').trim();
-  if (cf && !/^challan\s+selection$/i.test(cf)) {
-    if (ROOM_REGEX.test(cf)) return cf;
+  if (cf && !/^(?:general|genral|challan\s+selection)$/i.test(cf)) {
+    if (
+      ROOM_REGEX.test(cf) ||
+      /\b(?:room|cabin|area|door|unit|panel|w[ao]drobe|wardrobe|kitchen|passage|lobby|pooja|foyer|balcony|ceiling|boss|shoerack|store|lounge|dining|pantry|partition|bath)\b/i.test(cf)
+    ) {
+      return cf;
+    }
     if (Array.isArray(customerMaterialRates)) {
       const cfLower = cf.toLowerCase();
       if (customerMaterialRates.some((mr) => (mr.room || '').trim().toLowerCase() === cfLower)) {

@@ -360,14 +360,14 @@ export function isSetupComplete(): boolean {
   return state.isSetupComplete;
 }
 
-export function saveProfile(data: Partial<BusinessProfile>): BusinessProfile {
+export function saveProfile(data: Partial<BusinessProfile>, skipRemoteSync = false): BusinessProfile {
   const now = new Date().toISOString();
   if (state.profile) {
     state.profile = {
       ...state.profile,
       ...data,
       employees: data.employees || state.profile.employees || ['Neal', 'Vrushank'],
-      updated_at: now,
+      updated_at: data.updated_at || now,
     };
   } else {
     state.profile = {
@@ -376,11 +376,11 @@ export function saveProfile(data: Partial<BusinessProfile>): BusinessProfile {
       business_name: 'SHOWHOUSE',
       tagline: 'Decor Studio',
       legal_name: 'Showhouse Concept & Design LLP',
-      logo_url: '/logo.png',
+      logo_url: '/logo-official.png',
       address: 'Vishram Baug, Near Makhmali Talao, LBS Marg, Thane (W) - 400602',
       phone: '+91 93248 69306 / 022 - 2538 7683',
-      email: 'foxshowhouse@gmail.com',
-      gstin: '27ACMF53838C1ZY',
+      email: 'forshowhouse@gmail.com',
+      gstin: '27ACMFS3838C1ZY',
       challan_prefix: 'SH',
       financial_year_start_month: 4,
       default_unit: 'sheets',
@@ -391,13 +391,13 @@ export function saveProfile(data: Partial<BusinessProfile>): BusinessProfile {
       show_prepared_by: true,
       employees: data.employees || ['Neal', 'Vrushank'],
       created_at: now,
-      updated_at: now,
+      updated_at: data.updated_at || now,
       ...data,
     } as BusinessProfile;
   }
   state.isSetupComplete = true;
   saveState(state);
-  if (state.profile) {
+  if (!skipRemoteSync && state.profile) {
     saveProfileToFirebase(state.profile).catch((err) =>
       console.warn('Firebase profile sync:', err)
     );
@@ -1615,11 +1615,11 @@ export function seedDemoData(): void {
     business_name: 'SHOWHOUSE',
     tagline: 'Decor Studio',
     legal_name: 'Showhouse Concept & Design LLP',
-    logo_url: '/logo.png',
+    logo_url: '/logo-official.png',
     address: 'Vishram Baug, Near Makhmali Talao, LBS Marg, Thane (W) - 400602',
     phone: '+91 93248 69306 / 022 - 2538 7683',
-    email: 'foxshowhouse@gmail.com',
-    gstin: '27ACMF53838C1ZY',
+    email: 'forshowhouse@gmail.com',
+    gstin: '27ACMFS3838C1ZY',
     challan_prefix: 'SH',
     financial_year_start_month: 4,
     default_unit: 'sheets',

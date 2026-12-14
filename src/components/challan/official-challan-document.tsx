@@ -3,7 +3,10 @@
 import React from 'react';
 import { Challan, BusinessProfile, Customer } from '@/types';
 import { formatPhone, cleanChallanItemDescription, formatChallanClientDescription, sortItemsRoomWise, extractItemOfficeDetails, resolveSiteInchargeDetails, formatChallanDisplayUnit, cn } from '@/lib/utils';
-import { SHOWHOUSE_EMBLEM_BASE64 } from '@/lib/logo-data';
+import {
+  SHOWHOUSE_EMBLEM_BASE64,
+  SHOWHOUSE_OFFICIAL_LOGO_BASE64,
+} from '@/lib/logo-data';
 import { SHOWHOUSE_PAYMENT_QR_BASE64 } from '@/lib/payment-qr';
 import { PaidRubberStamp } from '@/components/accounting/paid-rubber-stamp';
 import { lookupStaffPhone } from '@/lib/pdf';
@@ -512,24 +515,16 @@ export function OfficialChallanDocument({
 
         {/* 1. TOP HEADER SECTION */}
         <div className="flex flex-row justify-between items-start gap-4">
-          {/* Left: Brand Logo & Title */}
-          <div className="flex items-center gap-3 sm:gap-4">
+          {/* Left: Official Showhouse Brand Logo */}
+          <div className="flex items-center">
             <img
-              src="/logo-emblem-transparent.png"
-              alt="Showhouse Emblem"
-              className="w-12 h-12 sm:w-16 sm:h-16 object-contain shrink-0"
+              src="/logo-official.png"
+              alt="SHOWHOUSE Decor Studio"
+              className="h-14 sm:h-[72px] w-auto object-contain shrink-0"
               onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src = SHOWHOUSE_EMBLEM_BASE64;
+                (e.currentTarget as HTMLImageElement).src = SHOWHOUSE_OFFICIAL_LOGO_BASE64;
               }}
             />
-            <div>
-              <h1 className="font-serif font-black text-xl sm:text-2xl text-[#BE8E2A] tracking-wider leading-none">
-                SHOWHOUSE
-              </h1>
-              <p className="font-serif text-xs sm:text-sm text-[#BE8E2A] tracking-normal mt-0.5 sm:mt-1">
-                Decor Studio
-              </p>
-            </div>
           </div>
 
           {/* Right: Pill Box & Document Metadata */}
@@ -602,8 +597,8 @@ export function OfficialChallanDocument({
             <div>LBS marg Nr. Makhmali Talao Thane</div>
             <div>Phone : 022 2538 7683</div>
             <div>Mobile : +91 93248 69306</div>
-            <div>Email : forshowhouse@gmail.com</div>
-            <div>GST : {profile?.gstin || '27ACMF53838C1ZY'}</div>
+            <div>Email : {profile?.email || 'forshowhouse@gmail.com'}</div>
+            <div>GST : {profile?.gstin || '27ACMFS3838C1ZY'}</div>
           </div>
         </div>
 
@@ -650,23 +645,15 @@ export function OfficialChallanDocument({
 
             {/* Top Header on Page 2 */}
             <div className="flex flex-row justify-between items-start gap-4">
-              <div className="flex items-center gap-3 sm:gap-4">
+              <div className="flex items-center">
                 <img
-                  src="/logo-emblem-transparent.png"
-                  alt="Showhouse Emblem"
-                  className="w-10 h-10 sm:w-14 sm:h-14 object-contain shrink-0"
+                  src="/logo-official.png"
+                  alt="SHOWHOUSE Decor Studio"
+                  className="h-11 sm:h-14 w-auto object-contain shrink-0"
                   onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).src = SHOWHOUSE_EMBLEM_BASE64;
+                    (e.currentTarget as HTMLImageElement).src = SHOWHOUSE_OFFICIAL_LOGO_BASE64;
                   }}
                 />
-                <div>
-                  <h1 className="font-serif font-black text-lg sm:text-xl text-[#BE8E2A] tracking-wider leading-none">
-                    SHOWHOUSE
-                  </h1>
-                  <p className="font-serif text-[11px] sm:text-xs text-[#BE8E2A] tracking-normal mt-0.5">
-                    Decor Studio
-                  </p>
-                </div>
               </div>
 
               <div className="text-right flex flex-col items-end">

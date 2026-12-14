@@ -6,6 +6,7 @@ import { formatPhone, formatChallanClientDescription, sortItemsRoomWise, resolve
 import { useApp } from '@/lib/context';
 import { MapPin, Phone, Mail } from 'lucide-react';
 import { PaidRubberStamp } from '@/components/accounting/paid-rubber-stamp';
+import { SHOWHOUSE_OFFICIAL_LOGO_BASE64 } from '@/lib/logo-data';
 
 interface DeliveryMemoBillProps {
   challan: Challan;
@@ -127,24 +128,15 @@ export function DeliveryMemoBill({
         {/* Top Header */}
         <div className="flex items-start justify-between border-b-2 border-[#b8860b] pb-3 mb-2">
           {/* Left Brand */}
-          <div className="flex items-start gap-2.5">
-            {/* Logo Emblem Icon */}
-            <div className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 flex items-center justify-center">
-              <img
-                src="/logo-emblem.png"
-                alt="Showhouse Logo"
-                className="w-full h-full object-contain"
-              />
-            </div>
-
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-[0.18em] text-surface-900 font-serif leading-none">
-                SHOWHOUSE
-              </h1>
-              <p className="text-xs sm:text-sm font-semibold tracking-widest text-[#b8860b] uppercase mt-0.5">
-                — Decor Studio —
-              </p>
-            </div>
+          <div className="flex items-center">
+            <img
+              src="/logo-official.png"
+              alt="SHOWHOUSE Decor Studio"
+              className="h-12 sm:h-14 w-auto object-contain shrink-0"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = SHOWHOUSE_OFFICIAL_LOGO_BASE64;
+              }}
+            />
           </div>
 
           {/* Right QR Code & Legal Name */}
@@ -548,7 +540,7 @@ export function DeliveryMemoBill({
                 </span>
               </div>
               <div className="font-mono font-semibold text-surface-700">
-                GSTIN: {profile?.gstin || '27ACMF53838C1ZY'}
+                GSTIN: {profile?.gstin || '27ACMFS3838C1ZY'}
               </div>
             </div>
 

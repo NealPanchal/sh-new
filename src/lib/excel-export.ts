@@ -410,7 +410,7 @@ export function buildMonthSalesWorkbook({
       `Period: ${monthLabel}`,
       `Active Challans: ${sortedChallans.length}`,
       `Generated: ${formatDateIndian(new Date().toISOString())}`,
-      `GSTIN: ${profile?.gstin || '27ACMF53838C1ZY'}`,
+      `GSTIN: ${profile?.gstin || '27ACMFS3838C1ZY'}`,
       profile?.address || 'Near Makhmali Talao, LBS Marg, Thane (W)',
     ],
     s1Headers,

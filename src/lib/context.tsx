@@ -208,7 +208,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           } catch {}
         }
 
-        const [serverResult, remoteCustServer, quotesRes, empRes] = await Promise.all([
+        const [serverResult, remoteCustServer, quotesRes, empRes, settingsRes] = await Promise.all([
           fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false })),
           fetchCustomersFromServer().catch(() => []),
           fetch('/api/quotations', { headers, cache: 'no-store' })
@@ -219,6 +219,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 .then((r) => (r.ok ? r.json() : null))
                 .catch(() => null)
             : Promise.resolve(null),
+          fetch(`/api/settings?_t=${Date.now()}`, { headers, cache: 'no-store' })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
         ]);
 
         if (!isMounted) return;
@@ -295,6 +298,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           lastEmployeesFetchRef.current = Date.now();
           localStorage.setItem('showhouse_employee_cache', JSON.stringify(empRes.employees));
           localStorage.setItem('showhouse_employee_cache_at', String(Date.now()));
+        }
+
+        if (settingsRes && settingsRes.success && settingsRes.profile) {
+          const syncedProf = store.saveProfile(settingsRes.profile, true);
+          const nextFp = syncedProf ? JSON.stringify(syncedProf) : '';
+          if (nextFp !== fingerprintsRef.current.profile) {
+            fingerprintsRef.current.profile = nextFp;
+            setProfile(syncedProf);
+            anyChanged = true;
+          }
         }
 
         lastReloadAtRef.current = Date.now();
@@ -405,10 +418,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         onQuotationsPage ||
         now - lastQuotesFetchRef.current >= 600000;
 
-      const [serverResult, serverCust, serverQuotes] = await Promise.all([
+      const { getClientAuthToken } = await import('@/lib/auth');
+      const authTok = getClientAuthToken();
+      const authHeaders: Record<string, string> = authTok ? { Authorization: `Bearer ${authTok}` } : {};
+
+      const [serverResult, serverCust, serverQuotes, settingsRes] = await Promise.all([
         fetchChallansFromServerSynced().catch(() => ({ challans: [], cloudSynced: false })),
         fetchCustomersFromServer().catch(() => []),
         shouldFetchQuotes ? fetchQuotationsFromServer().catch(() => []) : Promise.resolve([]),
+        fetch(`/api/settings?_t=${Date.now()}`, { headers: authHeaders, cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
       ]);
       if (shouldFetchQuotes) {
         lastQuotesFetchRef.current = Date.now();
@@ -445,6 +465,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (nextFp !== fingerprintsRef.current.quotations) {
           fingerprintsRef.current.quotations = nextFp;
           setQuotations(nextQ);
+          anyChanged = true;
+        }
+      }
+
+      if (settingsRes && settingsRes.success && settingsRes.profile) {
+        const syncedProf = store.saveProfile(settingsRes.profile, true);
+        const nextFp = syncedProf ? JSON.stringify(syncedProf) : '';
+        if (nextFp !== fingerprintsRef.current.profile) {
+          fingerprintsRef.current.profile = nextFp;
+          setProfile(syncedProf);
           anyChanged = true;
         }
       }

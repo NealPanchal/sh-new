@@ -6,7 +6,12 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { CustomerMaterialRate, BusinessProfile } from '@/types';
 import { formatDateIndian, formatPhone, resolveSiteInchargeDetails, sortItemsRoomWise } from '@/lib/utils';
-import { SHOWHOUSE_EMBLEM_BASE64 } from '@/lib/logo-data';
+import {
+  SHOWHOUSE_EMBLEM_BASE64,
+  SHOWHOUSE_OFFICIAL_LOGO_BASE64,
+  SHOWHOUSE_OFFICIAL_LOGO_WIDTH,
+  SHOWHOUSE_OFFICIAL_LOGO_HEIGHT,
+} from '@/lib/logo-data';
 import { SHOWHOUSE_PAYMENT_QR_BASE64 } from '@/lib/payment-qr';
 import { lookupStaffPhone } from '@/lib/pdf';
 
@@ -63,26 +68,17 @@ export function exportCustomerRatesToPDF(options: ExportRatesPDFOptions) {
   // 1. TOP HEADER SECTION (Exact match to Challan PDF)
   // ----------------------------------------------------
 
-  // Left Brand: Gold Logo + SHOWHOUSE Decor Studio
-  const logoSize = isA4 ? 16 : 13;
+  // Left Brand: Official Showhouse Stacked Lockup Logo
+  const logoH = isA4 ? 21 : 17;
+  const logoW = logoH * (SHOWHOUSE_OFFICIAL_LOGO_WIDTH / SHOWHOUSE_OFFICIAL_LOGO_HEIGHT);
   try {
-    doc.addImage(SHOWHOUSE_EMBLEM_BASE64, 'PNG', margin, y - 1, logoSize, logoSize);
+    doc.addImage(SHOWHOUSE_OFFICIAL_LOGO_BASE64, 'PNG', margin, y - 1, logoW, logoH);
   } catch {
-    doc.setDrawColor(...goldColor);
-    doc.setLineWidth(1.0);
-    doc.ellipse(margin + logoSize / 2, y + logoSize / 2 - 1, logoSize / 2.5, logoSize / 3.5);
+    doc.setFont('times', 'bold');
+    doc.setFontSize(isA4 ? 17.5 : 14.5);
+    doc.setTextColor(...goldColor);
+    doc.text('SHOWHOUSE', margin, y + 6);
   }
-
-  // Logo text
-  doc.setFont('times', 'bold');
-  doc.setFontSize(isA4 ? 17.5 : 14.5);
-  doc.setTextColor(...goldColor);
-  doc.text('SHOWHOUSE', margin + (isA4 ? 18 : 15), y + (isA4 ? 5.8 : 5.0));
-
-  doc.setFont('times', 'normal');
-  doc.setFontSize(isA4 ? 9.5 : 8.0);
-  doc.setTextColor(...goldColor);
-  doc.text('Decor Studio', margin + (isA4 ? 18 : 15), y + (isA4 ? 10.8 : 8.8));
 
   // Right Header: Rounded Pill Box ("MATERIAL SELECTION")
   const titleText = 'MATERIAL SELECTION';
@@ -198,8 +194,8 @@ export function exportCustomerRatesToPDF(options: ExportRatesPDFOptions) {
     'LBS marg Nr. Makhmali Talao Thane',
     'Phone : 022 2538 7683',
     'Mobile : +91 93248 69306',
-    'Email : forshowhouse@gmail.com',
-    `GST : ${profile?.gstin || '27ACMF53838C1ZY'}`,
+    `Email : ${profile?.email || 'forshowhouse@gmail.com'}`,
+    `GST : ${profile?.gstin || '27ACMFS3838C1ZY'}`,
   ];
 
   let rightDetailY = detailsY + (isA4 ? 3.6 : 3.2);
@@ -339,18 +335,24 @@ export function exportCustomerRatesToPDF(options: ExportRatesPDFOptions) {
     doc.addPage(isA4 ? 'a4' : 'a5', 'p');
     let page2Y = margin + 2;
 
-    // Page 2 Mini Header
-    doc.setFont('times', 'bold');
-    doc.setFontSize(isA4 ? 13 : 11);
-    doc.setTextColor(...goldColor);
-    doc.text('SHOWHOUSE DECOR STUDIO', margin, page2Y + (isA4 ? 5 : 4));
+    // Page 2 Mini Header with Official Logo
+    const p2LogoH = isA4 ? 12 : 9.5;
+    const p2LogoW = p2LogoH * (SHOWHOUSE_OFFICIAL_LOGO_WIDTH / SHOWHOUSE_OFFICIAL_LOGO_HEIGHT);
+    try {
+      doc.addImage(SHOWHOUSE_OFFICIAL_LOGO_BASE64, 'PNG', margin, page2Y - 1, p2LogoW, p2LogoH);
+    } catch {
+      doc.setFont('times', 'bold');
+      doc.setFontSize(isA4 ? 13 : 11);
+      doc.setTextColor(...goldColor);
+      doc.text('SHOWHOUSE DECOR STUDIO', margin, page2Y + 4);
+    }
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(isA4 ? 8.5 : 7.5);
     doc.setTextColor(...blackColor);
-    doc.text(`MATERIAL SELECTION (Page 2 of 2 - Continued)`, pageWidth - margin, page2Y + (isA4 ? 5 : 4), { align: 'right' });
+    doc.text(`MATERIAL SELECTION (Page 2 of 2 - Continued)`, pageWidth - margin, page2Y + 5, { align: 'right' });
 
-    page2Y += isA4 ? 9.0 : 7.5;
+    page2Y += isA4 ? 13.5 : 11.0;
     drawWatermark(page2Y + 15);
 
     // Page 2 Table (remaining items)

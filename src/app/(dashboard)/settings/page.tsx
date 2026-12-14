@@ -1386,7 +1386,10 @@ export default function SettingsPage() {
         }
       }
 
-      saveProfile(profilePayload);
+      saveProfile(settingsData.profile || profilePayload);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('app-reload-data'));
+      }
       showToast('All settings, company details, admin phone & staff logins saved successfully!', 'success');
     } catch (err: any) {
       showToast(err?.message || 'Failed to save settings', 'error');

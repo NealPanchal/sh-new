@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { fetchSingleChallanFromFirestore } from '@/lib/server-firestore';
+import { syncFromFirestoreIfCold } from '@/lib/server-storage';
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'challans.json');
@@ -82,9 +83,17 @@ export async function GET(req: NextRequest) {
     }
 
     let profile: any = null;
-    if (fs.existsSync(SETTINGS_FILE)) {
-      const raw = fs.readFileSync(SETTINGS_FILE, 'utf-8');
-      if (raw.trim()) profile = JSON.parse(raw);
+    try {
+      profile = await syncFromFirestoreIfCold('settings.json', null, true);
+    } catch {}
+
+    if (!profile) {
+      try {
+        if (fs.existsSync(SETTINGS_FILE)) {
+          const raw = fs.readFileSync(SETTINGS_FILE, 'utf-8');
+          if (raw.trim()) profile = JSON.parse(raw);
+        }
+      } catch {}
     }
 
     return NextResponse.json({
