@@ -409,7 +409,7 @@ function CreateChallanContent() {
     const newItems: ChallanItemFormData[] = sortItemsRoomWise(
       targetRates.map((m) => {
         const partStr = m.particulars?.trim() || m.material?.trim() || 'Laminate Finish';
-        const validRoom = m.room && !/^(?:general|genral|challan\s+selection)$/i.test(m.room.trim()) ? m.room.trim() : '';
+        const validRoom = m.room && !/^(?:genral|challan\s+selection)$/i.test(m.room.trim()) ? m.room.trim() : '';
         const desc = validRoom ? setDescriptionRoomPrefix(partStr, validRoom) : partStr;
         const codeVal = m.code ? m.code.trim() : '';
 
@@ -445,7 +445,7 @@ function CreateChallanContent() {
 
   const handleAddSingleAgreedMaterial = (m: CustomerMaterialRate) => {
     const partStr = m.particulars?.trim() || m.material?.trim() || 'Laminate Finish';
-    const validRoom = m.room && !/^(?:general|genral|challan\s+selection)$/i.test(m.room.trim()) ? m.room.trim() : '';
+    const validRoom = m.room && !/^(?:genral|challan\s+selection)$/i.test(m.room.trim()) ? m.room.trim() : '';
     const desc = validRoom ? setDescriptionRoomPrefix(partStr, validRoom) : partStr;
     const codeVal = m.code ? m.code.trim() : '';
 
@@ -986,7 +986,7 @@ function CreateChallanContent() {
       if (field === 'item_description') {
         const matchedEntry = findCustomerMaterialRateEntry(value);
         if (matchedEntry) {
-          if (matchedEntry.room && !/^(?:general|genral|challan\s+selection)$/i.test(matchedEntry.room.trim()) && !extractRoomTagFromDescription(it.item_description)) {
+          if (matchedEntry.room && !/^(?:genral|challan\s+selection)$/i.test(matchedEntry.room.trim()) && !extractRoomTagFromDescription(it.item_description)) {
             it.item_description = setDescriptionRoomPrefix(it.item_description, matchedEntry.room);
             if (!it.colour_finish) it.colour_finish = matchedEntry.room.trim();
           }

@@ -287,7 +287,7 @@ function isNonRoomBracketTag(tag: string): boolean {
   const clean = (tag || '').trim();
   if (!clean) return true;
   if (/^(?:disc|discount|qty|unit)\b[:\s]/i.test(clean)) return true;
-  if (/^(?:general|genral|challan\s+selection)$/i.test(clean)) return true;
+  if (/^(?:genral|challan\s+selection)$/i.test(clean)) return true;
   if (/^[\d\s*xX×./-]+$/.test(clean)) return true;
   return KNOWN_INTERNAL_SUPPLIERS.some((sup) => new RegExp(`^${sup}$`, 'i').test(clean));
 }
@@ -320,7 +320,7 @@ export function setDescriptionRoomPrefix(rawDesc: string, room?: string | null):
     clean = clean.slice(m[0].length).trim();
   }
   const r = (room || '').trim();
-  if (!r || /^(?:general|genral|challan\s+selection)$/i.test(r)) {
+  if (!r || /^(?:genral|challan\s+selection)$/i.test(r)) {
     return clean;
   }
   return clean ? `[ ${r.toUpperCase()} ] ${clean}` : `[ ${r.toUpperCase()} ] `;
@@ -343,8 +343,8 @@ export function cleanChallanItemDescription(rawDesc?: string | null, brand?: str
     cleaned = cleaned.replace(new RegExp(`\\s*[-|/]\\s*${escapedBrand}\\s*[-|/]?\\s*`, 'gi'), ' ');
   }
 
-  // Strip generic placeholder / synthetic fallback sentinel tags so real selected rooms show cleanly
-  cleaned = cleaned.replace(/\[\s*(?:general|genral|challan\s+selection)\s*\]/gi, '');
+  // Strip typo/synthetic sentinel tags while preserving explicit [ GENERAL ] room tags
+  cleaned = cleaned.replace(/\[\s*(?:genral|challan\s+selection)\s*\]/gi, '');
 
   // Strip known internal suppliers if bracketed or separated by hyphens/pipes (never strip room brackets!)
   for (const sup of KNOWN_INTERNAL_SUPPLIERS) {
@@ -391,7 +391,9 @@ export function resolveItemRoomName(
   }
 
   const fromDesc = extractRoomTagFromDescription(item.item_description);
-  if (fromDesc) return fromDesc;
+  if (fromDesc && !/^(?:general|genral|challan\s+selection)$/i.test(fromDesc)) {
+    return fromDesc;
+  }
 
   const cf = (item.colour_finish || '').trim();
   if (cf && !/^(?:general|genral|challan\s+selection)$/i.test(cf)) {
@@ -421,7 +423,7 @@ export function resolveItemRoomName(
     const meaningfulRooms = new Set<string>();
     for (const mr of customerMaterialRates) {
       const mrRoom = (mr.room || '').trim();
-      if (!mrRoom || /^(general|challan selection)$/i.test(mrRoom)) continue;
+      if (!mrRoom || /^(general|genral|challan selection)$/i.test(mrRoom)) continue;
       const mrCode = (mr.code || '').toLowerCase().replace(/[^a-z0-9]/g, '');
       const mrPart = (mr.particulars || mr.material || '').trim().toLowerCase();
       const matchedByCode = Boolean(cleanCode && mrCode && cleanCode === mrCode);
@@ -435,6 +437,8 @@ export function resolveItemRoomName(
     }
   }
 
+  if (/^general$/i.test(fromDesc)) return 'General';
+  if (/^general$/i.test(explicitRoom)) return 'General';
   return '';
 }
 
@@ -465,11 +469,13 @@ export function formatChallanClientDescription(
   const includeSize = options?.includeSize !== false;
 
   let desc = cleanChallanItemDescription(item.item_description, item.brand);
-  if (!extractRoomTagFromDescription(desc)) {
-    const resolvedRoom = resolveItemRoomName(item, customerMaterialRates);
-    if (resolvedRoom && !/^(general|challan selection)$/i.test(resolvedRoom)) {
-      desc = setDescriptionRoomPrefix(desc, resolvedRoom);
-    }
+  const existingRoomTag = extractRoomTagFromDescription(desc);
+  const resolvedRoom = resolveItemRoomName(item, customerMaterialRates);
+  if (
+    resolvedRoom &&
+    (!existingRoomTag || (/^general$/i.test(existingRoomTag) && !/^general$/i.test(resolvedRoom)))
+  ) {
+    desc = setDescriptionRoomPrefix(desc, resolvedRoom);
   }
 
   if (uppercase) desc = desc.toUpperCase();
