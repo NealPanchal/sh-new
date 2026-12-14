@@ -518,7 +518,7 @@ export function OfficialChallanDocument({
           {/* Left: Official Showhouse Brand Logo */}
           <div className="flex items-center">
             <img
-              src="/logo-official.png"
+              src="/logo-official.png?v=2"
               alt="SHOWHOUSE Decor Studio"
               className="h-12 sm:h-[68px] max-w-[185px] sm:max-w-[260px] w-auto object-contain shrink-0"
               onError={(e) => {
@@ -647,7 +647,7 @@ export function OfficialChallanDocument({
             <div className="flex flex-row justify-between items-start gap-4">
               <div className="flex items-center">
                 <img
-                  src="/logo-official.png"
+                  src="/logo-official.png?v=2"
                   alt="SHOWHOUSE Decor Studio"
                   className="h-10 sm:h-12 max-w-[170px] sm:max-w-[220px] w-auto object-contain shrink-0"
                   onError={(e) => {

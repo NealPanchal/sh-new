@@ -130,7 +130,7 @@ export function DeliveryMemoBill({
           {/* Left Brand */}
           <div className="flex items-center">
             <img
-              src="/logo-official.png"
+              src="/logo-official.png?v=2"
               alt="SHOWHOUSE Decor Studio"
               className="h-11 sm:h-14 max-w-[190px] sm:max-w-[240px] w-auto object-contain shrink-0"
               onError={(e) => {
