@@ -5,7 +5,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { CustomerMaterialRate, BusinessProfile } from '@/types';
-import { formatDateIndian, formatPhone, resolveSiteInchargeDetails } from '@/lib/utils';
+import { formatDateIndian, formatPhone, resolveSiteInchargeDetails, sortItemsRoomWise } from '@/lib/utils';
 import { SHOWHOUSE_EMBLEM_BASE64 } from '@/lib/logo-data';
 import { SHOWHOUSE_PAYMENT_QR_BASE64 } from '@/lib/payment-qr';
 import { lookupStaffPhone } from '@/lib/pdf';
@@ -220,7 +220,10 @@ export function exportCustomerRatesToPDF(options: ExportRatesPDFOptions) {
     ? [12, 48, 90, 40] // Total = 190mm on A4
     : [8, 34, 62, 30]; // Total = 134mm on A5
 
-  const allTableRows: (string | number)[][] = selectedRates.map((mr, idx) => {
+  const sortedSelectedRates = sortItemsRoomWise(
+    (selectedRates || []).map((mr) => ({ ...mr, item_description: mr.particulars || mr.material || '' }))
+  );
+  const allTableRows: (string | number)[][] = sortedSelectedRates.map((mr, idx) => {
     const room = (mr.room || 'General Area').toUpperCase();
     const desc = (mr.particulars?.trim() || 'Material Finish / Specification').toUpperCase();
     // Format without unicode ₹ symbol to avoid Helvetica font corruption ('¹')

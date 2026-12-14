@@ -6,7 +6,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Quotation, BusinessProfile } from '@/types';
-import { formatDateIndian, formatPhone, cleanChallanItemDescription, resolveSiteInchargeDetails, formatChallanDisplayUnit } from '@/lib/utils';
+import { formatDateIndian, formatPhone, formatChallanClientDescription, sortItemsRoomWise, resolveSiteInchargeDetails, formatChallanDisplayUnit } from '@/lib/utils';
 import { SHOWHOUSE_EMBLEM_BASE64 } from '@/lib/logo-data';
 import { SHOWHOUSE_PAYMENT_QR_BASE64 } from '@/lib/payment-qr';
 
@@ -206,16 +206,28 @@ export function exportQuotationToPDF(
   const headers = ['S/N', 'DESCRIPTION', 'QTY', 'UNIT PRICE\nIN INR', 'TOTAL\nIN INR'];
   const colWidths = isA4 ? [12, 102, 26, 25, 25] : [8, 63, 20, 21, 22];
 
-  const items = quotation.items || [];
-  const allTableRows: (string | number)[][] = items.map((it, idx) => {
-    let desc = cleanChallanItemDescription(it.item_description, it.brand).toUpperCase();
-    if (it.colour_finish) {
-      const cleanFinish = cleanChallanItemDescription(it.colour_finish, it.brand).toUpperCase();
-      if (cleanFinish && !desc.includes(cleanFinish)) {
-        desc += ` - ${cleanFinish}`;
+  let resolvedRates: any[] = [];
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem('showhouse_customers_cache') || localStorage.getItem('showhouse_state');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const custList = Array.isArray(parsed) ? parsed : (parsed.customers || []);
+        const found = custList.find((c: any) =>
+          (c.id && c.id === quotation.customer_id) ||
+          (c.business_name && c.business_name.toLowerCase() === (quotation.customer_name || '').toLowerCase()) ||
+          (c.name && c.name.toLowerCase() === (quotation.customer_name || '').toLowerCase())
+        );
+        if (found && Array.isArray(found.material_rates)) {
+          resolvedRates = found.material_rates;
+        }
       }
-    }
-    if (it.size) desc += ` ( ${it.size} )`;
+    } catch {}
+  }
+
+  const items = sortItemsRoomWise(quotation.items || [], resolvedRates);
+  const allTableRows: (string | number)[][] = items.map((it, idx) => {
+    const desc = formatChallanClientDescription(it, resolvedRates);
 
     const unitStr = formatChallanDisplayUnit(it.unit);
     const qtyStr = `${it.quantity} ${unitStr}`;

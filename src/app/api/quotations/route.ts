@@ -265,7 +265,9 @@ export async function POST(req: NextRequest) {
 
           const desc = rawDesc;
           const brand = (it.brand || '').trim();
-          const itemCode = ((it as any).code || (it as any).item_code || it.product_id || it.colour_finish || '').trim();
+          const rawPid = (it.product_id || '').trim();
+          const cleanPid = rawPid && !/^(prod_|p_|it_)/.test(rawPid) ? rawPid : '';
+          const itemCode = ((it as any).code || (it as any).item_code || cleanPid || '').trim();
           const sId = q.site_id || null;
           const sName = q.site_name || null;
           const sKey = normalizeSiteKey(sName || sId);

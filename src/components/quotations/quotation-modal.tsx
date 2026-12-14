@@ -7,7 +7,14 @@ import { getCurrentUser } from '@/lib/auth';
 import { X, Plus, Trash2, Layers, Send, Save, Download, Building2, Calendar, FileText, Tag } from 'lucide-react';
 import { shareQuotationViaWhatsApp } from '@/lib/whatsapp';
 import { exportQuotationToPDF } from '@/lib/pdf-quotation';
-import { deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
+import {
+  deduplicateMaterialRates,
+  normalizeSiteKey,
+  setDescriptionRoomPrefix,
+  extractRoomTagFromDescription,
+  sortItemsRoomWise,
+  STANDARD_ROOM_OPTIONS,
+} from '@/lib/utils';
 
 interface QuotationModalProps {
   customer: Customer;
@@ -169,22 +176,27 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
       return;
     }
 
-    const fetched: FormItem[] = matchedRates.map((mr, idx) => {
-      const roomPrefix = mr.room && mr.room !== 'General' ? `[ ${mr.room.toUpperCase()} ] ` : '';
-      const desc = mr.particulars || mr.material || 'LAMINATE / FINISH';
-      const r = Number(mr.rate) || 0;
-      return {
-        id: `it_af_${Date.now()}_${idx}`,
-        item_description: `${roomPrefix}${desc}`.trim(),
-        brand: mr.company_name || (mr as any).brand || '',
-        code: mr.code || '',
-        product_id: mr.code || '',
-        unit: ((mr as any).unit as UnitType) || 'sheets',
-        quantity: '1',
-        rate: String(r),
-        amount: r,
-      };
-    });
+    const fetched: FormItem[] = sortItemsRoomWise(
+      matchedRates.map((mr, idx) => {
+        const rawDesc = mr.particulars || mr.material || 'LAMINATE / FINISH';
+        const desc = mr.room && !/^challan\s+selection$/i.test(mr.room.trim())
+          ? setDescriptionRoomPrefix(rawDesc, mr.room)
+          : rawDesc.trim();
+        const r = Number(mr.rate) || 0;
+        return {
+          id: `it_af_${Date.now()}_${idx}`,
+          item_description: desc,
+          brand: mr.company_name || (mr as any).brand || '',
+          code: mr.code || '',
+          product_id: mr.code || '',
+          unit: ((mr as any).unit as UnitType) || 'sheets',
+          quantity: '1',
+          rate: String(r),
+          amount: r,
+        };
+      }),
+      customerRates
+    );
 
     setItems(fetched);
     if (notify) {
@@ -352,7 +364,10 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
   const balanceDue = Math.max(0, Math.round((totalAmount - parsedAdvance) * 100) / 100);
 
   const handleSave = async (andShareWhatsApp = false, andDownloadPDF = false) => {
-    const validItems = items.filter((it) => it.item_description.trim() && parseFloat(it.quantity) > 0);
+    const validItems = sortItemsRoomWise(
+      items.filter((it) => it.item_description.trim() && parseFloat(it.quantity) > 0),
+      customerRates
+    );
     if (validItems.length === 0) {
       showToast('Please add at least one item with description and quantity', 'error');
       return;
@@ -585,13 +600,45 @@ export function QuotationModal({ customer, editQuotation, initialSiteName, onClo
                   <tr key={it.id || idx} className="hover:bg-surface-50/70">
                     <td className="p-2 text-center font-mono text-surface-400 text-[11px]">{idx + 1}</td>
                     <td className="p-1.5">
-                      <input
-                        type="text"
-                        value={it.item_description}
-                        onChange={(e) => handleItemChange(idx, 'item_description', e.target.value)}
-                        placeholder="e.g. MATT LAM [ SHADES ] - SAFETY DOOR"
-                        className="input text-xs py-1 px-2 w-full font-medium"
-                      />
+                      <div className="flex flex-col sm:flex-row gap-1">
+                        <select
+                          value={(() => {
+                            const r = extractRoomTagFromDescription(it.item_description);
+                            if (!r) return '';
+                            const stdMatch = STANDARD_ROOM_OPTIONS.find((opt) => opt.toLowerCase() === r.toLowerCase());
+                            return stdMatch || '__current_custom__';
+                          })()}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === '__current_custom__') return;
+                            handleItemChange(idx, 'item_description', setDescriptionRoomPrefix(it.item_description, val));
+                          }}
+                          className="input text-[11px] py-1 px-1.5 font-bold text-orange-800 bg-orange-50/70 border-orange-200 sm:w-28 shrink-0"
+                          title="Room / Area"
+                        >
+                          <option value="">Room...</option>
+                          {extractRoomTagFromDescription(it.item_description) &&
+                            !STANDARD_ROOM_OPTIONS.some(
+                              (opt) => opt.toLowerCase() === extractRoomTagFromDescription(it.item_description).toLowerCase()
+                            ) && (
+                              <option value="__current_custom__">
+                                {extractRoomTagFromDescription(it.item_description)}
+                              </option>
+                            )}
+                          {STANDARD_ROOM_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={it.item_description}
+                          onChange={(e) => handleItemChange(idx, 'item_description', e.target.value)}
+                          placeholder="e.g. [ LIVING ROOM ] MATT LAM [ SHADES ]"
+                          className="input text-xs py-1 px-2 w-full font-medium"
+                        />
+                      </div>
                     </td>
                     <td className="p-1.5">
                       <select

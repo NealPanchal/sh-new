@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Challan, BusinessProfile } from '@/types';
-import { formatPhone, cleanChallanItemDescription, resolveSiteInchargeDetails, formatChallanQtyUnit } from '@/lib/utils';
+import { formatPhone, formatChallanClientDescription, sortItemsRoomWise, resolveSiteInchargeDetails, formatChallanQtyUnit } from '@/lib/utils';
 import { useApp } from '@/lib/context';
 import { MapPin, Phone, Mail } from 'lucide-react';
 import { PaidRubberStamp } from '@/components/accounting/paid-rubber-stamp';
@@ -30,7 +30,14 @@ export function DeliveryMemoBill({
     challan.challan_number.split('/').pop() ||
     '0120';
 
-  const items = challan.items || [];
+  const matchedCustomer = customers.find(
+    (c) =>
+      (challan.customer_id && c.id === challan.customer_id) ||
+      (c.business_name && c.business_name.toLowerCase() === (challan.customer_name || '').toLowerCase()) ||
+      (c.name && c.name.toLowerCase() === (challan.customer_name || '').toLowerCase())
+  );
+  const customerRates = matchedCustomer?.material_rates || [];
+  const items = sortItemsRoomWise(challan.items || [], customerRates);
   const itemsSubtotal = items.reduce(
     (sum, item) =>
       sum +
@@ -307,12 +314,7 @@ export function DeliveryMemoBill({
               return (
                 <div key={idx} className="grid grid-cols-12 min-h-[30px] items-center text-xs">
                   <div className="col-span-6 px-2 py-1 border-r border-surface-300 font-medium text-surface-900 truncate">
-                    {cleanChallanItemDescription(item.item_description, item.brand)}
-                    {item.colour_finish && (
-                      <span className="text-[10px] text-surface-500 ml-1">
-                        ({cleanChallanItemDescription(item.colour_finish, item.brand)})
-                      </span>
-                    )}
+                    {formatChallanClientDescription(item, customerRates, { uppercase: false, includeSize: false })}
                   </div>
                   <div className="col-span-2 px-1 py-1 text-center border-r border-surface-300 font-semibold text-surface-800">
                     {item.quantity} {item.unit === 'running ft' ? 'ft.' : formatChallanQtyUnit(item.unit)}

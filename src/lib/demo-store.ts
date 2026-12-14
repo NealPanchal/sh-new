@@ -547,11 +547,11 @@ export function syncCustomersFromFirebase(remoteCustomers: Customer[]): void {
       const tLocal = new Date(existing.updated_at || existing.created_at || 0).getTime();
       const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
       const mergedSites = deduplicateCustomerSites(
-        Array.isArray(rc.sites) && rc.sites.length > 0
-          ? rc.sites
-          : Array.isArray(existing.sites) && existing.sites.length > 0
-          ? existing.sites
-          : []
+        Math.abs(tRemote - tLocal) > 1000
+          ? (tRemote >= tLocal
+              ? (Array.isArray(rc.sites) ? rc.sites : (existing.sites || []))
+              : (Array.isArray(existing.sites) ? existing.sites : (rc.sites || [])))
+          : [...(Array.isArray(rc.sites) ? rc.sites : []), ...(Array.isArray(existing.sites) ? existing.sites : [])]
       );
 
       // Respect newest record's material_rates so deletions/edits aren't overwritten,
@@ -2051,12 +2051,16 @@ function autoSyncCustomerMaterialRates(
     }
     const desc = rawDesc;
     const brand = (it.brand || '').trim();
-    const itemCode = (it.code || it.item_code || it.product_id || it.colour_finish || '').trim();
+    const rawPid = (it.product_id || '').trim();
+    const cleanPid = rawPid && !/^(prod_|p_|it_)/.test(rawPid) ? rawPid : '';
+    const itemCode = (it.code || it.item_code || cleanPid || '').trim();
     const sId = siteId || null;
     const sName = siteName || null;
     const sKey = normalizeSiteKey(sName || sId);
+    const resolvedRoom = extractedRoom || ((it.colour_finish && /^(?:living|bed|master|kitchen|bath|balcony|dining|foyer|lobby|passage|common|parents|guest|kids|study|pooja|dress|safety|ceiling|tv)/i.test(it.colour_finish.trim())) ? it.colour_finish.trim() : '') || 'General';
+    const rKey = resolvedRoom.toLowerCase();
     const mKey = desc.toLowerCase();
-    const key = `${sKey}::${mKey}`;
+    const key = `${sKey}::${rKey}::${mKey}`;
 
     const prev = rateMap.get(key);
     if (prev) {
@@ -2066,7 +2070,7 @@ function autoSyncCustomerMaterialRates(
         material: desc,
         company_name: brand || prev.company_name || 'Showhouse',
         rate: rate,
-        room: (prev.room && prev.room !== 'General') ? prev.room : (extractedRoom || prev.room || 'General'),
+        room: (prev.room && prev.room !== 'General') ? prev.room : resolvedRoom,
         code: itemCode || prev.code || '',
         site_id: sId || prev.site_id,
         site_name: sName || prev.site_name,
@@ -2078,7 +2082,7 @@ function autoSyncCustomerMaterialRates(
         site_name: sName,
         material: desc,
         particulars: desc,
-        room: extractedRoom || 'General',
+        room: resolvedRoom,
         code: itemCode,
         company_name: brand || 'Showhouse',
         rate: rate,

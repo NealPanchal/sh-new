@@ -6,7 +6,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Challan, ChallanItem, BusinessProfile, Customer } from '@/types';
-import { formatDateIndian, formatPhone, cleanChallanItemDescription, extractItemOfficeDetails, resolveSiteInchargeDetails, formatChallanDisplayUnit } from '@/lib/utils';
+import { formatDateIndian, formatPhone, formatChallanClientDescription, sortItemsRoomWise, extractItemOfficeDetails, resolveSiteInchargeDetails, formatChallanDisplayUnit } from '@/lib/utils';
 import { SHOWHOUSE_EMBLEM_BASE64 } from '@/lib/logo-data';
 import { SHOWHOUSE_PAYMENT_QR_BASE64 } from '@/lib/payment-qr';
 
@@ -457,7 +457,8 @@ export function generateChallanPDF({
     return [];
   })();
 
-  const allTableRows: (string | number)[][] = itemList.map((item, idx) => {
+  const sortedItemList = sortItemsRoomWise(itemList, resolvedCustomerMaterialRates);
+  const allTableRows: (string | number)[][] = sortedItemList.map((item, idx) => {
     let desc = '';
     if (isOfficeCopy) {
       // Internal Office Copy: Dedicated BRAND & CODE columns, room name stripped from description
@@ -491,16 +492,8 @@ export function generateChallanPDF({
         amount > 0 ? formatAmountNum(amount) : '—',
       ];
     } else {
-      // Clean description without supplier company name for client
-      desc = cleanChallanItemDescription(item.item_description, item.brand).toUpperCase();
-      if (item.colour_finish) {
-        const cleanFinish = cleanChallanItemDescription(item.colour_finish, item.brand).toUpperCase();
-        if (cleanFinish && !desc.includes(cleanFinish)) {
-          desc += ` - ${cleanFinish}`;
-        }
-      }
+      desc = formatChallanClientDescription(item, resolvedCustomerMaterialRates);
     }
-    if (item.size) desc += ` ( ${item.size} )`;
 
     const unitStr = formatChallanDisplayUnit(item.unit);
     const qtyStr = `${item.quantity} ${unitStr}`;

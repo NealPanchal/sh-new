@@ -27,6 +27,10 @@ import {
   DIMENSION_UNIT_OPTIONS,
   getEditableChallanItemCode,
   computeDimensionBasedLineTotals,
+  extractRoomTagFromDescription,
+  setDescriptionRoomPrefix,
+  sortItemsRoomWise,
+  STANDARD_ROOM_OPTIONS,
 } from '@/lib/utils';
 import { getCurrentUser, isEmployee, isAdmin } from '@/lib/auth';
 import { UNIT_OPTIONS } from '@/lib/validations';
@@ -580,6 +584,7 @@ export default function EditChallanPage() {
         );
       }
 
+      const sortedValidItems = sortItemsRoomWise(validItems, matchedCustomer?.material_rates);
       const updated = await updateChallan(
         challanId,
         {
@@ -610,7 +615,7 @@ export default function EditChallanPage() {
           subtotal_amount: taxableSubtotal > 0 ? taxableSubtotal : null,
           total_amount: totalAmount > 0 ? totalAmount : null,
         },
-        validItems.map((it) => {
+        sortedValidItems.map((it) => {
           let derivedSize = it.size || undefined;
           if (!derivedSize && it.length) {
             derivedSize = it.width
@@ -1093,7 +1098,37 @@ export default function EditChallanPage() {
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-surface-400 w-5">#{idx + 1}</span>
 
-                <div className="flex-1 relative">
+                <div className="flex-1 flex flex-col sm:flex-row gap-1.5 relative">
+                  <select
+                    value={(() => {
+                      const r = extractRoomTagFromDescription(item.item_description);
+                      if (!r) return '';
+                      const stdMatch = STANDARD_ROOM_OPTIONS.find((opt) => opt.toLowerCase() === r.toLowerCase());
+                      return stdMatch || '__current_custom__';
+                    })()}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__current_custom__') return;
+                      updateItem(idx, 'item_description', setDescriptionRoomPrefix(item.item_description, val));
+                    }}
+                    className="input text-[11px] py-2 px-1.5 font-bold text-orange-800 bg-orange-50/70 border-orange-200 sm:w-36 shrink-0"
+                    title="Room / Area"
+                  >
+                    <option value="">Room...</option>
+                    {extractRoomTagFromDescription(item.item_description) &&
+                      !STANDARD_ROOM_OPTIONS.some(
+                        (opt) => opt.toLowerCase() === extractRoomTagFromDescription(item.item_description).toLowerCase()
+                      ) && (
+                        <option value="__current_custom__">
+                          {extractRoomTagFromDescription(item.item_description)}
+                        </option>
+                      )}
+                    {STANDARD_ROOM_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
                   <input
                     type="text"
                     value={item.item_description}

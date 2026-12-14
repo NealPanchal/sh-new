@@ -156,6 +156,8 @@ export async function POST(req: NextRequest) {
       opening_balance,
       credit_limit,
       credit_days,
+      credit_status,
+      is_credit_blocked,
       notes,
       material_rates,
       sites,
@@ -197,22 +199,33 @@ export async function POST(req: NextRequest) {
     ).trim();
     const isArch = Boolean(is_architect || customer_type === 'architect');
 
-    const resolvedSites = Array.isArray(sites) && sites.length > 0
+    const incomingBilling = billing_address !== undefined ? (billing_address || '').trim() : (prevRecord?.billing_address || '').trim();
+    const incomingDelivery = delivery_address !== undefined ? (delivery_address || '').trim() : (prevRecord?.delivery_address || '').trim();
+
+    const resolvedSites = Array.isArray(sites)
       ? deduplicateCustomerSites(
           sites.map((s: any, idx: number) => ({
             ...s,
             id: s.id || `site_${custId}_${idx + 1}`,
             customer_id: custId,
             site_name: s.site_name || s.name || `Site ${idx + 1}`,
-            site_address: s.site_address || s.location || billing_address || 'Thane (W)',
+            site_address: s.site_address || s.location || incomingDelivery || incomingBilling || 'Thane (W)',
             contact_person: s.contact_person || s.site_incharge || undefined,
             phone: s.phone || s.incharge_phone || undefined,
             is_active: s.is_active !== false,
           }))
         )
-      : existingIdx >= 0 && Array.isArray(customers[existingIdx].sites) && customers[existingIdx].sites!.length > 0
-      ? deduplicateCustomerSites(customers[existingIdx].sites)
+      : prevRecord && Array.isArray(prevRecord.sites) && prevRecord.sites.length > 0
+      ? deduplicateCustomerSites(prevRecord.sites)
       : undefined;
+
+    const primarySiteAddress = resolvedSites?.[0]?.site_address?.trim() || '';
+    const finalDeliveryAddress = incomingDelivery || primarySiteAddress || incomingBilling;
+    const finalBillingAddress =
+      (incomingBilling && incomingBilling !== 'Showhouse Site' ? incomingBilling : '') ||
+      primarySiteAddress ||
+      incomingDelivery ||
+      incomingBilling;
 
     const record: Customer = {
       id: custId,
@@ -221,20 +234,22 @@ export async function POST(req: NextRequest) {
       creator_name: assignedCreatorName,
       name: custName,
       business_name: custName,
-      company_name: company_name ? company_name.trim() : custName,
-      contact_person: contact_person ? contact_person.trim() : custName,
-      phone: (phone || '').trim(),
-      email: email ? email.trim() : prevRecord?.email || null,
+      company_name: company_name !== undefined ? (company_name ? company_name.trim() : custName) : (prevRecord?.company_name || custName),
+      contact_person: contact_person !== undefined ? (contact_person ? contact_person.trim() : custName) : (prevRecord?.contact_person || custName),
+      phone: phone !== undefined ? (phone || '').trim() : (prevRecord?.phone || ''),
+      email: email !== undefined ? (email ? email.trim() : null) : (prevRecord?.email ?? null),
       customer_type: isArch ? 'architect' : 'client',
       is_architect: isArch,
-      architect_firm: isArch ? (architect_firm?.trim() || custName) : null,
-      billing_address: (billing_address || '').trim(),
-      delivery_address: (delivery_address || billing_address || '').trim(),
-      gstin: gstin ? gstin.trim().toUpperCase() : null,
-      opening_balance: Number(opening_balance) || 0,
-      credit_limit: Number(credit_limit) || 200000,
-      credit_days: Number(credit_days) || 45,
-      notes: notes ? notes.trim() : null,
+      architect_firm: isArch ? (architect_firm?.trim() || prevRecord?.architect_firm || custName) : null,
+      billing_address: finalBillingAddress,
+      delivery_address: finalDeliveryAddress,
+      gstin: gstin !== undefined ? (gstin ? gstin.trim().toUpperCase() : null) : (prevRecord?.gstin ?? null),
+      opening_balance: opening_balance !== undefined ? (Number(opening_balance) || 0) : (prevRecord?.opening_balance ?? 0),
+      credit_limit: credit_limit !== undefined ? (Number(credit_limit) || 200000) : (prevRecord?.credit_limit ?? 200000),
+      credit_days: credit_days !== undefined ? (Number(credit_days) || 45) : (prevRecord?.credit_days ?? 45),
+      credit_status: credit_status !== undefined ? credit_status : (prevRecord?.credit_status ?? 'credit'),
+      is_credit_blocked: is_credit_blocked !== undefined ? Boolean(is_credit_blocked) : (prevRecord?.is_credit_blocked ?? false),
+      notes: notes !== undefined ? (notes ? notes.trim() : null) : (prevRecord?.notes ?? null),
       transportation_charges: transportation_charges !== undefined ? transportation_charges : prevRecord?.transportation_charges ?? null,
       selection_charges: selection_charges !== undefined ? selection_charges : prevRecord?.selection_charges ?? null,
       sites: resolvedSites,

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Quotation } from '@/types';
 import { useApp } from '@/lib/context';
 import { X, Send, Download, ArrowRight, Building2, Calendar, User, Phone, MapPin, Layers, Edit } from 'lucide-react';
-import { formatDateIndian, cn, resolveSiteInchargeDetails } from '@/lib/utils';
+import { formatDateIndian, cn, resolveSiteInchargeDetails, formatChallanClientDescription, sortItemsRoomWise } from '@/lib/utils';
 import { shareQuotationViaWhatsApp } from '@/lib/whatsapp';
 import { exportQuotationToPDF } from '@/lib/pdf-quotation';
 
@@ -19,6 +19,15 @@ export function QuotationViewModal({ quotation, onClose, onEdit }: QuotationView
   const { profile, showToast, customers } = useApp();
 
   if (!quotation) return null;
+
+  const matchedCustomer = customers.find(
+    (c) =>
+      (quotation.customer_id && c.id === quotation.customer_id) ||
+      (c.business_name && c.business_name.toLowerCase() === (quotation.customer_name || '').toLowerCase()) ||
+      (c.name && c.name.toLowerCase() === (quotation.customer_name || '').toLowerCase())
+  );
+  const customerRates = matchedCustomer?.material_rates || [];
+  const sortedItems = sortItemsRoomWise(quotation.items || [], customerRates);
 
   const { inchargeName, inchargePhone } = resolveSiteInchargeDetails(quotation, customers);
 
@@ -153,9 +162,9 @@ export function QuotationViewModal({ quotation, onClose, onEdit }: QuotationView
           {/* 1. Mobile Cards Layout */}
           <div className="sm:hidden space-y-2">
             <div className="text-[10px] font-bold text-surface-500 uppercase tracking-wider px-0.5">
-              Quotation Items ({quotation.items?.length || 0})
+              Quotation Items ({sortedItems.length})
             </div>
-            {quotation.items?.map((it, idx) => (
+            {sortedItems.map((it, idx) => (
               <div
                 key={it.id || idx}
                 className="p-3 bg-white border border-surface-200 rounded-xl shadow-2xs space-y-2"
@@ -167,7 +176,7 @@ export function QuotationViewModal({ quotation, onClose, onEdit }: QuotationView
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="font-bold text-surface-900 text-xs leading-snug break-words">
-                        {it.item_description}
+                        {formatChallanClientDescription(it, customerRates, { uppercase: false, includeSize: false })}
                       </div>
                       {(it.brand || it.colour_finish || it.size) && (
                         <div className="text-[10px] text-surface-500 flex flex-wrap items-center gap-1.5 mt-1">
@@ -227,11 +236,13 @@ export function QuotationViewModal({ quotation, onClose, onEdit }: QuotationView
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-surface-100 bg-white">
-                  {quotation.items?.map((it, idx) => (
+                  {sortedItems.map((it, idx) => (
                     <tr key={it.id || idx} className="hover:bg-surface-50/60">
                       <td className="py-2.5 px-3 text-center text-surface-400 font-medium">{idx + 1}</td>
                       <td className="py-2.5 px-3">
-                        <div className="font-bold text-surface-900">{it.item_description}</div>
+                        <div className="font-bold text-surface-900">
+                          {formatChallanClientDescription(it, customerRates, { uppercase: false, includeSize: false })}
+                        </div>
                         {(it.brand || it.colour_finish || it.size) && (
                           <div className="text-[10px] text-surface-500 flex items-center gap-2 mt-0.5">
                             {it.brand && <span>Brand: {it.brand}</span>}

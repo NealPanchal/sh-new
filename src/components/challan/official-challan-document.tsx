@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Challan, BusinessProfile, Customer } from '@/types';
-import { formatPhone, cleanChallanItemDescription, extractItemOfficeDetails, resolveSiteInchargeDetails, formatChallanDisplayUnit, cn } from '@/lib/utils';
+import { formatPhone, cleanChallanItemDescription, formatChallanClientDescription, sortItemsRoomWise, extractItemOfficeDetails, resolveSiteInchargeDetails, formatChallanDisplayUnit, cn } from '@/lib/utils';
 import { SHOWHOUSE_EMBLEM_BASE64 } from '@/lib/logo-data';
 import { SHOWHOUSE_PAYMENT_QR_BASE64 } from '@/lib/payment-qr';
 import { PaidRubberStamp } from '@/components/accounting/paid-rubber-stamp';
@@ -72,7 +72,7 @@ export function OfficialChallanDocument({
   const applyGst = Boolean(challan.apply_gst);
   const applyAdditional9 = Boolean(challan.apply_additional_9);
 
-  const items = challan.items || [];
+  const items = sortItemsRoomWise(challan.items || [], customerMaterialRates);
   const itemsSubtotal = items.reduce(
     (sum, it) =>
       sum + (Number(it.amount) || (Number(it.rate) || 0) * (Number(it.quantity) || 0)),
@@ -187,14 +187,7 @@ export function OfficialChallanDocument({
               brandStr = details.brand;
               codeStr = details.code;
             } else {
-              desc = cleanChallanItemDescription(item.item_description, item.brand).toUpperCase();
-              if (item.colour_finish) {
-                const cleanFinish = cleanChallanItemDescription(item.colour_finish, item.brand).toUpperCase();
-                if (cleanFinish && !desc.includes(cleanFinish)) {
-                  desc += ` - ${cleanFinish}`;
-                }
-              }
-              if (item.size) desc += ` ( ${item.size} )`;
+              desc = formatChallanClientDescription(item, customerMaterialRates);
             }
 
             if (item.discount_amount && Number(item.discount_amount) > 0) {

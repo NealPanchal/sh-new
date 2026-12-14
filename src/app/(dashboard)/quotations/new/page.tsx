@@ -24,7 +24,17 @@ import {
   ChevronDown,
   ArrowRight,
 } from 'lucide-react';
-import { cn, deduplicateMaterialRates, deduplicateCustomerSites, normalizeSiteKey, resolveSmartBackPath } from '@/lib/utils';
+import {
+  cn,
+  deduplicateMaterialRates,
+  deduplicateCustomerSites,
+  normalizeSiteKey,
+  resolveSmartBackPath,
+  setDescriptionRoomPrefix,
+  extractRoomTagFromDescription,
+  sortItemsRoomWise,
+  STANDARD_ROOM_OPTIONS,
+} from '@/lib/utils';
 import { UNIT_OPTIONS } from '@/lib/validations';
 import { Customer, CustomerSite, Quotation, QuotationItem, UnitType } from '@/types';
 import { getCurrentUser } from '@/lib/auth';
@@ -184,20 +194,27 @@ function CreateQuotationContent() {
               !mr.site_name
           );
           const source = siteFiltered.length > 0 ? siteFiltered : dedupedCustRates;
-          const fetched: FormItem[] = source.map((mr, idx) => {
-            const roomPrefix = mr.room && mr.room !== 'General' ? `[ ${mr.room.toUpperCase()} ] ` : '';
-            const desc = mr.particulars || mr.material || 'LAMINATE / FINISH';
-            const r = Number(mr.rate) || 0;
-            return {
-              id: `it_af_${Date.now()}_${idx}`,
-              item_description: `${roomPrefix}${desc}`.trim(),
-              brand: mr.company_name || '',
-              unit: 'sheets',
-              quantity: '1',
-              rate: String(r),
-              amount: r,
-            };
-          });
+          const fetched: FormItem[] = sortItemsRoomWise(
+            source.map((mr, idx) => {
+              const rawDesc = mr.particulars || mr.material || 'LAMINATE / FINISH';
+              const cleanDesc = mr.room && !/^challan\s+selection$/i.test(mr.room.trim())
+                ? setDescriptionRoomPrefix(rawDesc, mr.room)
+                : rawDesc.trim();
+              const r = Number(mr.rate) || 0;
+              return {
+                id: `it_af_${Date.now()}_${idx}`,
+                item_description: cleanDesc,
+                brand: mr.company_name || '',
+                code: mr.code || '',
+                product_id: mr.code || '',
+                unit: ((mr as any).unit as UnitType) || 'sheets',
+                quantity: '1',
+                rate: String(r),
+                amount: r,
+              };
+            }),
+            dedupedCustRates
+          );
           if (fetched.length > 0) {
             setItems(fetched);
           }
@@ -290,8 +307,8 @@ function CreateQuotationContent() {
       setSiteInchargePhone('');
     }
 
-    // Auto-load material rates for selected site
-    populateItemsForSite(sName, sId, false);
+    // Auto-load material rates for selected site immediately using the clicked customer record
+    populateItemsForSite(sName, sId, false, customer);
     showToast(`Loaded ${displayName} (${sName})`, 'info');
   };
 
@@ -300,14 +317,17 @@ function CreateQuotationContent() {
     return deduplicateMaterialRates(matchedCustomer?.material_rates, customerSites);
   }, [matchedCustomer?.material_rates, customerSites]);
 
-  const getMaterialsForSite = (siteName?: string | null, siteId?: string | null) => {
-    if (!dedupedCustomerRates || dedupedCustomerRates.length === 0) return [];
+  const getMaterialsForSite = (siteName?: string | null, siteId?: string | null, customerOverride?: Customer | null) => {
+    const baseRates = customerOverride
+      ? deduplicateMaterialRates(customerOverride.material_rates, customerOverride.sites)
+      : dedupedCustomerRates;
+    if (!baseRates || baseRates.length === 0) return [];
 
     const targetKey = normalizeSiteKey(siteName);
     const targetId = (siteId || '').trim();
 
     if (targetKey && targetKey !== 'all sites') {
-      return dedupedCustomerRates.filter((mr) => {
+      return baseRates.filter((mr) => {
         const mrSiteKey = normalizeSiteKey(mr.site_name);
         const mrSiteId = (mr.site_id || '').trim();
         if (mrSiteKey && mrSiteKey === targetKey) return true;
@@ -317,11 +337,11 @@ function CreateQuotationContent() {
       });
     }
 
-    return dedupedCustomerRates;
+    return baseRates;
   };
 
-  const populateItemsForSite = (siteName?: string | null, siteId?: string | null, notify = false) => {
-    const matchedRates = getMaterialsForSite(siteName, siteId);
+  const populateItemsForSite = (siteName?: string | null, siteId?: string | null, notify = false, customerOverride?: Customer | null) => {
+    const matchedRates = getMaterialsForSite(siteName, siteId, customerOverride);
     if (matchedRates.length === 0) {
       if (notify) {
         showToast(`No agreed rates found for ${siteName || 'selected site'}`, 'info');
@@ -329,22 +349,28 @@ function CreateQuotationContent() {
       return;
     }
 
-    const fetched: FormItem[] = matchedRates.map((mr, idx) => {
-      const roomPrefix = mr.room && mr.room !== 'General' ? `[ ${mr.room.toUpperCase()} ] ` : '';
-      const desc = mr.particulars || mr.material || 'LAMINATE / FINISH';
-      const r = Number(mr.rate) || 0;
-      return {
-        id: `it_af_${Date.now()}_${idx}`,
-        item_description: `${roomPrefix}${desc}`.trim(),
-        brand: mr.company_name || (mr as any).brand || '',
-        code: mr.code || '',
-        product_id: mr.code || '',
-        unit: ((mr as any).unit as UnitType) || 'sheets',
-        quantity: '1',
-        rate: String(r),
-        amount: r,
-      };
-    });
+    const rateSource = customerOverride?.material_rates || dedupedCustomerRates;
+    const fetched: FormItem[] = sortItemsRoomWise(
+      matchedRates.map((mr, idx) => {
+        const rawDesc = mr.particulars || mr.material || 'LAMINATE / FINISH';
+        const cleanDesc = mr.room && !/^challan\s+selection$/i.test(mr.room.trim())
+          ? setDescriptionRoomPrefix(rawDesc, mr.room)
+          : rawDesc.trim();
+        const r = Number(mr.rate) || 0;
+        return {
+          id: `it_af_${Date.now()}_${idx}`,
+          item_description: cleanDesc,
+          brand: mr.company_name || (mr as any).brand || '',
+          code: mr.code || '',
+          product_id: mr.code || '',
+          unit: ((mr as any).unit as UnitType) || 'sheets',
+          quantity: '1',
+          rate: String(r),
+          amount: r,
+        };
+      }),
+      rateSource
+    );
 
     setItems(fetched);
     if (notify) {
@@ -466,12 +492,12 @@ function CreateQuotationContent() {
         const existingSites = Array.isArray(targetCust.sites) ? [...targetCust.sites] : [];
         let updatedSites = existingSites;
         if (selectedSiteName && selectedSiteName !== 'All Sites') {
-          const siteExists = existingSites.some(
+          const siteIdx = existingSites.findIndex(
             (s) =>
               (selectedSiteId && s.id === selectedSiteId) ||
-              (s.site_name && s.site_name.toLowerCase() === selectedSiteName.toLowerCase())
+              (s.site_name && normalizeSiteKey(s.site_name) === normalizeSiteKey(selectedSiteName))
           );
-          if (!siteExists) {
+          if (siteIdx === -1) {
             updatedSites = [
               ...existingSites,
               {
@@ -479,17 +505,31 @@ function CreateQuotationContent() {
                 customer_id: targetCust.id,
                 site_name: selectedSiteName,
                 site_address: deliveryAddress.trim() || targetCust.delivery_address || 'Thane (W)',
+                contact_person: siteIncharge.trim() || undefined,
+                site_incharge: siteIncharge.trim() || undefined,
+                phone: siteInchargePhone.trim() || undefined,
                 is_active: true,
                 created_at: new Date().toISOString(),
               },
             ];
+          } else {
+            updatedSites = existingSites.map((s, idx) =>
+              idx !== siteIdx
+                ? s
+                : {
+                    ...s,
+                    ...(deliveryAddress.trim() ? { site_address: deliveryAddress.trim(), location: deliveryAddress.trim() } : {}),
+                    ...(siteIncharge.trim() ? { contact_person: siteIncharge.trim(), site_incharge: siteIncharge.trim() } : {}),
+                    ...(siteInchargePhone.trim() ? { phone: siteInchargePhone.trim() } : {}),
+                  }
+            );
           }
         }
         const updatedCust = updateCustomer(targetCust.id, {
           skipServerSync: true,
           phone: customerPhone.trim() || targetCust.phone,
           delivery_address: deliveryAddress.trim() || targetCust.delivery_address,
-          sites: updatedSites,
+          sites: deduplicateCustomerSites(updatedSites),
         });
         if (updatedCust) {
           const { persistCustomerToServer } = await import('@/lib/demo-store');
@@ -498,7 +538,10 @@ function CreateQuotationContent() {
       }
 
       // 2. Build Quotation Payload
-      const validItems = items.filter((it) => it.item_description.trim());
+      const validItems = sortItemsRoomWise(
+        items.filter((it) => it.item_description.trim()),
+        matchedCustomer?.material_rates
+      );
       const quotationData: Partial<Quotation> = {
         quotation_number: quotationNumber.trim() || `QT/${Date.now().toString().slice(-4)}`,
         quotation_date: quotationDate,
@@ -966,13 +1009,45 @@ function CreateQuotationContent() {
                       {idx + 1}
                     </td>
                     <td className="p-2">
-                      <input
-                        type="text"
-                        className="input text-xs py-1.5 px-2 font-semibold text-surface-900 border-surface-300 w-full"
-                        placeholder="e.g. Living Room - High Gloss Acrylic Laminate 1mm"
-                        value={it.item_description}
-                        onChange={(e) => handleItemChange(idx, 'item_description', e.target.value)}
-                      />
+                      <div className="flex flex-col sm:flex-row gap-1.5">
+                        <select
+                          value={(() => {
+                            const r = extractRoomTagFromDescription(it.item_description);
+                            if (!r) return '';
+                            const stdMatch = STANDARD_ROOM_OPTIONS.find((opt) => opt.toLowerCase() === r.toLowerCase());
+                            return stdMatch || '__current_custom__';
+                          })()}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === '__current_custom__') return;
+                            handleItemChange(idx, 'item_description', setDescriptionRoomPrefix(it.item_description, val));
+                          }}
+                          className="input text-[11px] py-1.5 px-1.5 font-bold text-orange-800 bg-orange-50/70 border-orange-200 sm:w-32 shrink-0"
+                          title="Room / Area"
+                        >
+                          <option value="">Room...</option>
+                          {extractRoomTagFromDescription(it.item_description) &&
+                            !STANDARD_ROOM_OPTIONS.some(
+                              (opt) => opt.toLowerCase() === extractRoomTagFromDescription(it.item_description).toLowerCase()
+                            ) && (
+                              <option value="__current_custom__">
+                                {extractRoomTagFromDescription(it.item_description)}
+                              </option>
+                            )}
+                          {STANDARD_ROOM_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          className="input text-xs py-1.5 px-2 font-semibold text-surface-900 border-surface-300 w-full"
+                          placeholder="e.g. [ LIVING ROOM ] High Gloss Acrylic Laminate 1mm"
+                          value={it.item_description}
+                          onChange={(e) => handleItemChange(idx, 'item_description', e.target.value)}
+                        />
+                      </div>
                     </td>
                     <td className="p-2">
                       <input

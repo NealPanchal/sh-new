@@ -248,6 +248,84 @@ export function cleanTallyParticulars(text: string | null | undefined, isDebit: 
   return isDebit ? `To ${clean}` : `By ${clean}`;
 }
 
+export const STANDARD_ROOM_OPTIONS = [
+  'Living Room',
+  'Master Bedroom',
+  'Bed Room 1',
+  'Bed Room 2',
+  'Kids Room',
+  'Parents Room',
+  'Guest Bedroom',
+  'Kitchen',
+  'Dining Area',
+  'Office / Study',
+  'Balcony',
+  'Common / Inner',
+  'Safety Door',
+  'Ceiling',
+  'Passage / Lobby',
+  'Pooja Room',
+  'Bathroom',
+  'General',
+] as const;
+
+const KNOWN_INTERNAL_SUPPLIERS = [
+  'SHIV\\s*SHAKTI',
+  'SHARNAM',
+  'ZURICH',
+  'ROYAL\\s*OAK',
+  'CENTURY',
+  'GREENLAM',
+  'MERINO',
+  'ROYALE\\s*TOUCHE',
+  'SUNDEK',
+];
+
+const ROOM_REGEX = /\b(?:LIVING(?:\s*ROOM)?|BED(?:ROOM)?|MASTER(?:\s*BEDROOM)?|KITCHEN|BATH(?:ROOM)?|BALCONY|DINING|FOYER|LOBBY|PASSAGE|COMMON(?:\s*INNER)?|PARENTS?(?:\s*ROOM)?|GUEST(?:\s*ROOM)?|KIDS?(?:\s*ROOM)?|STUDY|POOJA|DRESS(?:ING)?|SAFETY\s*DOOR|CEILING|TV\s*UNIT)\b/i;
+
+function isNonRoomBracketTag(tag: string): boolean {
+  const clean = (tag || '').trim();
+  if (!clean) return true;
+  if (/^(?:disc|discount|qty|unit)\b[:\s]/i.test(clean)) return true;
+  if (/^challan\s+selection$/i.test(clean)) return true;
+  if (/^[\d\s*xX×./-]+$/.test(clean)) return true;
+  return KNOWN_INTERNAL_SUPPLIERS.some((sup) => new RegExp(`^${sup}$`, 'i').test(clean));
+}
+
+/**
+ * Extracts a room/area tag from a line item description (e.g. "[ LIVING ROOM ] ...").
+ */
+export function extractRoomTagFromDescription(rawDesc?: string | null): string {
+  const text = (rawDesc || '').trim();
+  if (!text) return '';
+  const lead = text.match(/^\s*\[\s*([^\]]+?)\s*\]/);
+  if (lead && !isNonRoomBracketTag(lead[1])) {
+    return lead[1].trim();
+  }
+  const trail = text.match(/\[\s*([^\]]+?)\s*\]\s*$/);
+  if (trail && !isNonRoomBracketTag(trail[1]) && ROOM_REGEX.test(trail[1])) {
+    return trail[1].trim();
+  }
+  return '';
+}
+
+/**
+ * Sets or replaces the leading [ ROOM ] prefix on an item description.
+ */
+export function setDescriptionRoomPrefix(rawDesc: string, room?: string | null): string {
+  let clean = (rawDesc || '').trim();
+  while (/^\s*\[\s*([^\]]+?)\s*\]\s*/.test(clean)) {
+    const m = clean.match(/^\s*\[\s*([^\]]+?)\s*\]\s*/);
+    if (!m || isNonRoomBracketTag(m[1])) break;
+    clean = clean.slice(m[0].length).trim();
+  }
+  const r = (room || '').trim();
+  if (!r || /^challan\s+selection$/i.test(r)) {
+    return clean;
+  }
+  return clean ? `[ ${r.toUpperCase()} ] ${clean}` : `[ ${r.toUpperCase()} ] `;
+}
+
 /**
  * Strips internal supplier / vendor / company names from challan line item descriptions
  * (e.g. "[ SHIV SHAKTI ]", "[ SHARNAM ]", "[ ZURICH ]", "(SHIV SHAKTI)")
@@ -265,23 +343,11 @@ export function cleanChallanItemDescription(rawDesc?: string | null, brand?: str
     cleaned = cleaned.replace(new RegExp(`\\s*[-|/]\\s*${escapedBrand}\\s*[-|/]?\\s*`, 'gi'), ' ');
   }
 
-  // Strip generic bracketed company/vendor names: e.g. [ SHIV SHAKTI ], [ SHARNAM ], [ ZURICH ]
-  // Negative lookahead (?!\s*(?:disc|discount|qty|unit)[:\s]) ensures discount brackets like [ Disc: -10% ] are kept
-  cleaned = cleaned.replace(/\[(?!\s*(?:disc|discount|qty|unit)[:\s])[^\]]{2,50}\]/gi, '');
+  // Strip synthetic fallback sentinel tag if ever stored inside brackets
+  cleaned = cleaned.replace(/\[\s*challan\s+selection\s*\]/gi, '');
 
-  // Strip known internal suppliers if bracketed or separated by hyphens/pipes
-  const knownSuppliers = [
-    'SHIV\\s*SHAKTI',
-    'SHARNAM',
-    'ZURICH',
-    'ROYAL\\s*OAK',
-    'CENTURY',
-    'GREENLAM',
-    'MERINO',
-    'ROYALE\\s*TOUCHE',
-    'SUNDEK',
-  ];
-  for (const sup of knownSuppliers) {
+  // Strip known internal suppliers if bracketed or separated by hyphens/pipes (never strip room brackets!)
+  for (const sup of KNOWN_INTERNAL_SUPPLIERS) {
     cleaned = cleaned.replace(new RegExp(`\\[\\s*${sup}\\s*\\]`, 'gi'), '');
     cleaned = cleaned.replace(new RegExp(`\\(\\s*${sup}\\s*\\)`, 'gi'), '');
     cleaned = cleaned.replace(new RegExp(`\\s*[-|]\\s*${sup}\\s*[-|]\\s*`, 'gi'), ' - ');
@@ -298,7 +364,178 @@ export function cleanChallanItemDescription(rawDesc?: string | null, brand?: str
   return cleaned;
 }
 
-const ROOM_REGEX = /\b(?:LIVING(?:\s*ROOM)?|BED(?:ROOM)?|MASTER(?:\s*BEDROOM)?|KITCHEN|BATH(?:ROOM)?|BALCONY|DINING|FOYER|LOBBY|PASSAGE|COMMON(?:\s*INNER)?|PARENTS?(?:\s*ROOM)?|GUEST(?:\s*ROOM)?|KIDS?(?:\s*ROOM)?|STUDY|POOJA|DRESS(?:ING)?)\b/i;
+/**
+ * Resolves the canonical room name for a challan/quotation line item from its description,
+ * finish metadata, or customer's saved material selection.
+ */
+export function resolveItemRoomName(
+  item: {
+    item_description?: string | null;
+    brand?: string | null;
+    code?: string | null;
+    item_code?: string | null;
+    product_id?: string | null;
+    colour_finish?: string | null;
+    room?: string | null;
+  },
+  customerMaterialRates?: Array<{
+    particulars?: string | null;
+    material?: string | null;
+    room?: string | null;
+    code?: string | null;
+  }> | null
+): string {
+  const explicitRoom = (item.room || '').trim();
+  if (explicitRoom && !/^challan\s+selection$/i.test(explicitRoom)) {
+    return explicitRoom;
+  }
+
+  const fromDesc = extractRoomTagFromDescription(item.item_description);
+  if (fromDesc) return fromDesc;
+
+  const cf = (item.colour_finish || '').trim();
+  if (cf && !/^challan\s+selection$/i.test(cf)) {
+    if (ROOM_REGEX.test(cf)) return cf;
+    if (Array.isArray(customerMaterialRates)) {
+      const cfLower = cf.toLowerCase();
+      if (customerMaterialRates.some((mr) => (mr.room || '').trim().toLowerCase() === cfLower)) {
+        return cf;
+      }
+    }
+  }
+
+  if (Array.isArray(customerMaterialRates) && customerMaterialRates.length > 0) {
+    const cleanCode = (item.code || item.item_code || (!/^(prod_|p_|it_)/.test(item.product_id || '') ? item.product_id : '') || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+    const cleanPart = cleanChallanItemDescription(item.item_description, item.brand)
+      .replace(/^\s*\[\s*[^\]]+\s*\]\s*/, '')
+      .trim()
+      .toLowerCase();
+
+    const meaningfulRooms = new Set<string>();
+    for (const mr of customerMaterialRates) {
+      const mrRoom = (mr.room || '').trim();
+      if (!mrRoom || /^(general|challan selection)$/i.test(mrRoom)) continue;
+      const mrCode = (mr.code || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const mrPart = (mr.particulars || mr.material || '').trim().toLowerCase();
+      const matchedByCode = Boolean(cleanCode && mrCode && cleanCode === mrCode);
+      const matchedByDesc = Boolean(cleanPart && mrPart && mrPart === cleanPart);
+      if (matchedByCode || matchedByDesc) {
+        meaningfulRooms.add(mrRoom);
+      }
+    }
+    if (meaningfulRooms.size === 1) {
+      return Array.from(meaningfulRooms)[0];
+    }
+  }
+
+  return '';
+}
+
+/**
+ * Formats a challan/quotation line item description for client-facing views, PDFs, and WhatsApp:
+ * strips supplier brand names while preserving/attaching the room name and finish.
+ */
+export function formatChallanClientDescription(
+  item: {
+    item_description?: string | null;
+    brand?: string | null;
+    code?: string | null;
+    item_code?: string | null;
+    product_id?: string | null;
+    colour_finish?: string | null;
+    size?: string | null;
+    room?: string | null;
+  },
+  customerMaterialRates?: Array<{
+    particulars?: string | null;
+    material?: string | null;
+    room?: string | null;
+    code?: string | null;
+  }> | null,
+  options?: { uppercase?: boolean; includeSize?: boolean }
+): string {
+  const uppercase = options?.uppercase !== false;
+  const includeSize = options?.includeSize !== false;
+
+  let desc = cleanChallanItemDescription(item.item_description, item.brand);
+  if (!extractRoomTagFromDescription(desc)) {
+    const resolvedRoom = resolveItemRoomName(item, customerMaterialRates);
+    if (resolvedRoom && !/^(general|challan selection)$/i.test(resolvedRoom)) {
+      desc = setDescriptionRoomPrefix(desc, resolvedRoom);
+    }
+  }
+
+  if (uppercase) desc = desc.toUpperCase();
+  const upperCheck = desc.toUpperCase();
+
+  if (item.colour_finish) {
+    const cleanFinish = cleanChallanItemDescription(item.colour_finish, item.brand).trim();
+    if (
+      cleanFinish &&
+      !/^(general|challan selection)$/i.test(cleanFinish) &&
+      !upperCheck.includes(cleanFinish.toUpperCase())
+    ) {
+      desc += ` - ${uppercase ? cleanFinish.toUpperCase() : cleanFinish}`;
+    }
+  }
+
+  if (includeSize && item.size && !upperCheck.includes(item.size.trim().toUpperCase())) {
+    desc += ` ( ${item.size} )`;
+  }
+
+  return desc;
+}
+
+/**
+ * Groups items room-wise while preserving the order in which each named room
+ * first appears and keeping unassigned / General items at the end.
+ */
+export function sortItemsRoomWise<T extends {
+  item_description?: string | null;
+  brand?: string | null;
+  code?: string | null;
+  item_code?: string | null;
+  product_id?: string | null;
+  colour_finish?: string | null;
+  room?: string | null;
+}>(
+  items: T[],
+  customerMaterialRates?: Array<{
+    particulars?: string | null;
+    material?: string | null;
+    room?: string | null;
+    code?: string | null;
+  }> | null
+): T[] {
+  if (!Array.isArray(items) || items.length <= 1) return items || [];
+
+  const roomOrder: string[] = [];
+  const buckets = new Map<string, T[]>();
+  const trailing: T[] = [];
+
+  for (const it of items) {
+    const room = resolveItemRoomName(it, customerMaterialRates);
+    const key = room.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (!key || key === 'general' || key === 'challan selection') {
+      trailing.push(it);
+      continue;
+    }
+    if (!buckets.has(key)) {
+      buckets.set(key, []);
+      roomOrder.push(key);
+    }
+    buckets.get(key)!.push(it);
+  }
+
+  const sorted: T[] = [];
+  for (const key of roomOrder) {
+    sorted.push(...(buckets.get(key) || []));
+  }
+  sorted.push(...trailing);
+  return sorted;
+}
 
 export interface ItemOfficeDetails {
   description: string;

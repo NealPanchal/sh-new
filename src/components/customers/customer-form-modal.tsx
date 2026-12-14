@@ -71,7 +71,7 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
             deduplicateCustomerSites(customer.sites).map((s, idx) => ({
               id: s.id || `site_${idx + 1}`,
               site_name: s.site_name || `Site ${idx + 1}`,
-              site_address: s.site_address || '',
+              site_address: s.site_address || customer.delivery_address || customer.billing_address || '',
               contact_person: s.contact_person || (s as any).site_incharge || '',
               phone: s.phone || (s as any).incharge_phone || '',
             }))
@@ -130,11 +130,10 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
     const user = getCurrentUser();
     const cleanContact = data.contact_person.trim();
     const cleanBusiness = data.business_name?.trim() || cleanContact;
-    const cleanDelivery = validSites[0]?.site_address || data.delivery_address?.trim() || '';
-    const cleanBilling = cleanDelivery || 'Showhouse Site';
-    const isArch = isPartyArchitect;
-
     const existingCust = editId ? getCustomer(editId) : null;
+    const cleanDelivery = validSites[0]?.site_address || data.delivery_address?.trim() || existingCust?.delivery_address || '';
+    const cleanBilling = cleanDelivery || existingCust?.billing_address || 'Showhouse Site';
+    const isArch = isPartyArchitect;
 
     const payload = {
       name: cleanBusiness,
@@ -173,6 +172,9 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
       if (!syncRes.success) {
         showToast(syncRes.error || 'Saved locally, but server sync failed. Please check connection.', 'error');
         return;
+      }
+      if (syncRes.customer) {
+        updateCustomer(savedCust.id, { ...syncRes.customer, skipServerSync: true });
       }
     }
 
@@ -352,7 +354,7 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-surface-900 flex items-center gap-1.5">
                 <Building2 size={14} className="text-[#ea580c]" />
-                <span>Delivery Sites (Multiple Projects)</span>
+                <span>Selection / Delivery Sites (Multiple Projects)</span>
               </label>
               <button
                 type="button"
@@ -406,7 +408,7 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
                       }}
                       placeholder={
                         sIdx === 0
-                          ? (isPartyArchitect ? 'Studio / Office / Site Address (Primary)' : 'Primary Delivery Site Address (e.g. 2902, Runwal Sanctuary, Mulund)')
+                          ? (isPartyArchitect ? 'Studio / Office / Site Address (Primary)' : 'Selection / Delivery Site Address (e.g. 2902, Runwal Sanctuary, Mulund)')
                           : `Site ${sIdx + 1} Address`
                       }
                       className="input text-xs flex-1 bg-surface-50"

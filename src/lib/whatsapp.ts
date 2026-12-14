@@ -4,8 +4,26 @@
  */
 
 import { Challan, BusinessProfile, ChallanItem, CustomerMaterialRate, Quotation } from '@/types';
-import { getWhatsAppNumber, formatDateIndian, cleanChallanItemDescription, resolveSiteInchargeDetails } from '@/lib/utils';
+import { getWhatsAppNumber, formatDateIndian, formatChallanClientDescription, sortItemsRoomWise, resolveSiteInchargeDetails } from '@/lib/utils';
 import { downloadChallanPDF, getChallanPDFBlob } from '@/lib/pdf';
+
+function getCachedCustomerRates(customerId?: string | null, customerName?: string | null): CustomerMaterialRate[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem('showhouse_customers_cache') || localStorage.getItem('showhouse_state');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const custList = Array.isArray(parsed) ? parsed : (parsed.customers || []);
+      const found = custList.find((c: any) =>
+        (customerId && c.id === customerId) ||
+        (customerName && c.business_name && c.business_name.toLowerCase() === customerName.toLowerCase()) ||
+        (customerName && c.name && c.name.toLowerCase() === customerName.toLowerCase())
+      );
+      if (found && Array.isArray(found.material_rates)) return found.material_rates;
+    }
+  } catch {}
+  return [];
+}
 
 interface ShareOptions {
   challan: Challan;
@@ -59,13 +77,15 @@ export function generateShareMessage(
   }
 
   if (challan.items && challan.items.length > 0) {
+    const cRates = getCachedCustomerRates(challan.customer_id, challan.customer_name);
+    const sortedItems = sortItemsRoomWise(challan.items, cRates);
     message += `\n*Particulars:*\n`;
-    challan.items.forEach((item, idx) => {
+    sortedItems.forEach((item, idx) => {
       const lineRate = item.rate ? Number(item.rate) : null;
       const lineAmt = item.amount ? Number(item.amount) : (lineRate ? lineRate * item.quantity : null);
       const rateInfo = lineRate ? ` @ ₹${lineRate.toLocaleString('en-IN')}` : '';
       const amtInfo = lineAmt ? ` = ₹${lineAmt.toLocaleString('en-IN')}` : '';
-      const cleanDesc = cleanChallanItemDescription(item.item_description, item.brand);
+      const cleanDesc = formatChallanClientDescription(item, cRates, { uppercase: false });
       message += `${idx + 1}. ${cleanDesc} (${item.quantity} ${item.unit})${rateInfo}${amtInfo}\n`;
     });
   }
@@ -162,13 +182,15 @@ export function generatePIShareMessage(
   }
 
   if (challan.items && challan.items.length > 0) {
+    const cRates = getCachedCustomerRates(challan.customer_id, challan.customer_name);
+    const sortedItems = sortItemsRoomWise(challan.items, cRates);
     message += `\n*Particulars:*\n`;
-    challan.items.forEach((item, idx) => {
+    sortedItems.forEach((item, idx) => {
       const lineRate = item.rate ? Number(item.rate) : null;
       const lineAmt = item.amount ? Number(item.amount) : (lineRate ? lineRate * item.quantity : null);
       const rateInfo = lineRate ? ` @ ₹${lineRate.toLocaleString('en-IN')}` : '';
       const amtInfo = lineAmt ? ` = ₹${lineAmt.toLocaleString('en-IN')}` : '';
-      const cleanDesc = cleanChallanItemDescription(item.item_description, item.brand);
+      const cleanDesc = formatChallanClientDescription(item, cRates, { uppercase: false });
       message += `${idx + 1}. ${cleanDesc} (${item.quantity} ${item.unit})${rateInfo}${amtInfo}\n`;
     });
   }
@@ -286,11 +308,13 @@ export function generateBillShareMessage(
   }
 
   if (challan.items && challan.items.length > 0) {
+    const cRates = getCachedCustomerRates(challan.customer_id, challan.customer_name);
+    const sortedItems = sortItemsRoomWise(challan.items, cRates);
     msg += `\n*Particulars:*\n`;
-    challan.items.forEach((it, idx) => {
+    sortedItems.forEach((it, idx) => {
       const lineRate = it.rate ? Number(it.rate) : null;
       const rateInfo = lineRate ? ` @ ₹${lineRate.toLocaleString('en-IN')}` : '';
-      const cleanDesc = cleanChallanItemDescription(it.item_description, it.brand);
+      const cleanDesc = formatChallanClientDescription(it, cRates, { uppercase: false });
       msg += `${idx + 1}. ${cleanDesc} (${it.quantity} ${it.unit})${rateInfo}\n`;
     });
   }
@@ -337,9 +361,11 @@ export function generateDeliveryConfirmationMessage(
   }
 
   if (challan.items && challan.items.length > 0) {
+    const cRates = getCachedCustomerRates(challan.customer_id, challan.customer_name);
+    const sortedItems = sortItemsRoomWise(challan.items, cRates);
     msg += `\n*Items Delivered:*\n`;
-    challan.items.forEach((item, idx) => {
-      const cleanDesc = cleanChallanItemDescription(item.item_description, item.brand);
+    sortedItems.forEach((item, idx) => {
+      const cleanDesc = formatChallanClientDescription(item, cRates, { uppercase: false });
       msg += `${idx + 1}. ${cleanDesc} (${item.quantity} ${item.unit})\n`;
     });
   }
@@ -766,7 +792,10 @@ export function generateCustomerRatesWhatsAppMessage(
   msg += `Date: ${formattedDate}\n\n`;
   msg += `Selected Materials & Rates:\n`;
 
-  selectedRates.forEach((mr, idx) => {
+  const sortedRates = sortItemsRoomWise(
+    (selectedRates || []).map((mr) => ({ ...mr, item_description: mr.particulars || '' }))
+  );
+  sortedRates.forEach((mr, idx) => {
     const roomStr = (mr.room || 'General Area').trim();
     const desc = (mr.particulars || 'Material Specification').trim();
     const rateStr = `₹${Number(mr.rate || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -853,11 +882,13 @@ export function generateQuotationWhatsAppMessage(
   msg += `────────────────────────────\n\n`;
 
   msg += `*ESTIMATED ITEMS & RATES:*\n`;
-  quotation.items.forEach((item, idx) => {
+  const qRates = getCachedCustomerRates(quotation.customer_id, quotation.customer_name);
+  const sortedQItems = sortItemsRoomWise(quotation.items, qRates);
+  sortedQItems.forEach((item, idx) => {
     const qtyStr = `${item.quantity} ${item.unit || 'sheets'}`;
     const rateStr = `₹${Number(item.rate || 0).toLocaleString('en-IN')}`;
     const amtStr = `₹${Number(item.amount || (item.quantity * item.rate) || 0).toLocaleString('en-IN')}`;
-    const cleanDesc = cleanChallanItemDescription(item.item_description, item.brand);
+    const cleanDesc = formatChallanClientDescription(item, qRates, { uppercase: false });
     msg += `${idx + 1}. *${cleanDesc}*\n`;
     msg += `   • Qty: ${qtyStr}  |  Rate: ${rateStr}\n`;
     msg += `   • Amount: *${amtStr}*\n\n`;

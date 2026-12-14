@@ -19,33 +19,13 @@ import {
 } from 'lucide-react';
 import { exportCustomerRatesToPDF } from '@/lib/pdf-rates';
 import { shareCustomerRatesViaWhatsApp } from '@/lib/whatsapp';
-import { deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
+import { deduplicateMaterialRates, normalizeSiteKey, STANDARD_ROOM_OPTIONS } from '@/lib/utils';
 
 interface MaterialRateModalProps {
   customer: Customer;
   onClose: () => void;
   onSaved?: (rates: CustomerMaterialRate[]) => void;
 }
-
-const STANDARD_ROOM_OPTIONS = [
-  'Living Room',
-  'Master Bedroom',
-  'Bed Room 1',
-  'Bed Room 2',
-  'Kids Room',
-  'Parents Room',
-  'Guest Bedroom',
-  'Kitchen',
-  'Dining Area',
-  'Office / Study',
-  'Balcony',
-  'Common / Inner',
-  'Safety Door',
-  'Ceiling',
-  'Passage / Lobby',
-  'Pooja Room',
-  'Bathroom',
-];
 
 export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateModalProps) {
   const { updateCustomer, profile, showToast } = useApp();
@@ -103,7 +83,7 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
     const newRow: CustomerMaterialRate = {
       id: newId,
       site_id: defaultSite?.id || null,
-      site_name: defaultSite?.site_name || 'Site 1',
+      site_name: defaultSite?.site_name || sites[0]?.site_name || 'Site 1',
       room: 'Living Room',
       material: 'Laminate',
       particulars: '',
@@ -215,47 +195,33 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
       const tc = transportCharges && !isNaN(parseFloat(transportCharges)) ? parseFloat(transportCharges) : null;
       const sc = selectionCharges && !isNaN(parseFloat(selectionCharges)) ? parseFloat(selectionCharges) : null;
 
-      const updated = updateCustomer(customer.id, {
+      const payloadToSave: Customer = {
+        ...customer,
         material_rates: deduped,
         transportation_charges: tc,
         selection_charges: sc,
+        updated_at: new Date().toISOString(),
+      };
+
+      const { persistCustomerToServer } = await import('@/lib/demo-store');
+      const syncRes = await persistCustomerToServer(payloadToSave, true);
+      if (!syncRes.success) {
+        throw new Error(syncRes.error || 'Failed to save customer selections to server');
+      }
+
+      const savedCust = syncRes.customer || payloadToSave;
+      updateCustomer(customer.id, {
+        ...savedCust,
+        material_rates: savedCust.material_rates ?? deduped,
+        transportation_charges: savedCust.transportation_charges ?? tc,
+        selection_charges: savedCust.selection_charges ?? sc,
         replace_material_rates: true,
         skipServerSync: true,
       });
 
-      const payloadToSave = {
-        ...(updated || customer),
-        material_rates: deduped,
-        transportation_charges: tc,
-        selection_charges: sc,
-        replace_material_rates: true,
-      };
-
-      const { getClientAuthToken } = await import('@/lib/auth');
-      const { saveCustomerToFirebase } = await import('@/lib/firebase-service');
-      const token = getClientAuthToken();
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-
-      // Mirror to Firestore non-blocking so WebChannel stalls never freeze Save
-      saveCustomerToFirebase(payloadToSave).catch(() => {});
-
-      const apiRes = await fetch('/api/customers', {
-        method: 'POST',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        signal: AbortSignal.timeout(20000),
-        headers,
-        body: JSON.stringify(payloadToSave),
-      });
-
-      if (!apiRes.ok) {
-        const errJson = await apiRes.json().catch(() => ({}));
-        throw new Error(errJson.error || 'Failed to save customer selections to server');
-      }
-
-      showToast(`Saved ${deduped.length} agreed material rate(s) successfully!`, 'success');
-      if (onSaved) onSaved(deduped);
+      const savedCount = Array.isArray(savedCust.material_rates) ? savedCust.material_rates.length : deduped.length;
+      showToast(`Saved ${savedCount} agreed material rate(s) successfully!`, 'success');
+      if (onSaved) onSaved(savedCust.material_rates || deduped);
       onClose();
     } catch (err: any) {
       showToast(err?.message || 'Error saving selections. Please try again.', 'error');
@@ -431,7 +397,7 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
                         </td>
                         <td className="p-1.5">
                           <select
-                            value={r.site_name || 'Site 1'}
+                            value={r.site_name || sites[0]?.site_name || 'Site 1'}
                             onChange={(e) => {
                               const sName = e.target.value;
                               const matched = sites.find((s) => s.site_name === sName);
@@ -452,11 +418,11 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
                         <td className="p-1.5 min-w-[140px]">
                           <div className="space-y-1">
                             <select
-                              value={STANDARD_ROOM_OPTIONS.includes(r.room) ? r.room : (r.room ? 'custom' : '')}
+                              value={(STANDARD_ROOM_OPTIONS as readonly string[]).includes(r.room) ? r.room : (r.room ? 'custom' : '')}
                               onChange={(e) => {
                                 if (e.target.value === 'custom') {
                                   // Switch to custom room input
-                                  if (STANDARD_ROOM_OPTIONS.includes(r.room)) {
+                                  if ((STANDARD_ROOM_OPTIONS as readonly string[]).includes(r.room)) {
                                     handleUpdateRow(r.id, 'room', '');
                                   }
                                 } else {
@@ -473,7 +439,7 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
                               ))}
                               <option value="custom">✏️ Custom / Other Room...</option>
                             </select>
-                            {(!STANDARD_ROOM_OPTIONS.includes(r.room) || r.room === '') && (
+                            {(!(STANDARD_ROOM_OPTIONS as readonly string[]).includes(r.room) || r.room === '') && (
                               <input
                                 type="text"
                                 list="room-options"

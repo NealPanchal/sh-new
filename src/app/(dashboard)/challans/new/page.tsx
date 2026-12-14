@@ -39,6 +39,10 @@ import {
   getEditableChallanItemCode,
   computeDimensionBasedLineTotals,
   resolveSmartBackPath,
+  extractRoomTagFromDescription,
+  setDescriptionRoomPrefix,
+  sortItemsRoomWise,
+  STANDARD_ROOM_OPTIONS,
 } from '@/lib/utils';
 import { UNIT_OPTIONS } from '@/lib/validations';
 import { ChallanItemFormData, UnitType, Customer, Product, CustomerSite, CustomerCreditStatus, Challan, Quotation, CustomerMaterialRate } from '@/types';
@@ -365,33 +369,37 @@ function CreateChallanContent() {
       return;
     }
 
-    const newItems: ChallanItemFormData[] = targetRates.map((m) => {
-      const roomPrefix = m.room ? `[ ${m.room.toUpperCase()} ] ` : '';
-      const partStr = m.particulars?.trim() || m.material?.trim() || 'Laminate Finish';
-      const desc = `${roomPrefix}${partStr}`.trim();
-      const codeVal = m.code ? m.code.trim() : '';
+    const newItems: ChallanItemFormData[] = sortItemsRoomWise(
+      targetRates.map((m) => {
+        const partStr = m.particulars?.trim() || m.material?.trim() || 'Laminate Finish';
+        const desc = m.room && !/^challan\s+selection$/i.test(m.room.trim())
+          ? setDescriptionRoomPrefix(partStr, m.room)
+          : partStr;
+        const codeVal = m.code ? m.code.trim() : '';
 
-      return {
-        product_id: codeVal,
-        code: codeVal,
-        item_code: codeVal,
-        item_description: desc,
-        brand: m.company_name ? m.company_name.trim() : '',
-        colour_finish: m.room || '',
-        size: '',
-        unit: 'sheets',
-        quantity: '', // blank for user to add quantity
-        rate: m.rate ? String(m.rate) : '',
-        discount_type: 'percent',
-        discount_value: '',
-        discount_amount: '',
-        amount: '',
-        length: '',
-        width: '',
-        dimension_unit: 'ft',
-        calculated_sqft: '',
-      };
-    });
+        return {
+          product_id: codeVal,
+          code: codeVal,
+          item_code: codeVal,
+          item_description: desc,
+          brand: m.company_name ? m.company_name.trim() : '',
+          colour_finish: m.room && !/^challan\s+selection$/i.test(m.room.trim()) ? m.room.trim() : '',
+          size: '',
+          unit: 'sheets',
+          quantity: '', // blank for user to add quantity
+          rate: m.rate ? String(m.rate) : '',
+          discount_type: 'percent',
+          discount_value: '',
+          discount_amount: '',
+          amount: '',
+          length: '',
+          width: '',
+          dimension_unit: 'ft',
+          calculated_sqft: '',
+        };
+      }),
+      customerAgreedRates
+    );
     setItems(newItems);
     showToast(
       `Loaded ${newItems.length} agreed material(s) for ${selectedSiteName ? `${matchedCustomer?.business_name || customerName} (${selectedSiteName})` : (matchedCustomer?.business_name || customerName)} with pre-agreed rates. Enter quantities to proceed!`,
@@ -400,9 +408,10 @@ function CreateChallanContent() {
   };
 
   const handleAddSingleAgreedMaterial = (m: CustomerMaterialRate) => {
-    const roomPrefix = m.room ? `[ ${m.room.toUpperCase()} ] ` : '';
     const partStr = m.particulars?.trim() || m.material?.trim() || 'Laminate Finish';
-    const desc = `${roomPrefix}${partStr}`.trim();
+    const desc = m.room && !/^challan\s+selection$/i.test(m.room.trim())
+      ? setDescriptionRoomPrefix(partStr, m.room)
+      : partStr;
     const codeVal = m.code ? m.code.trim() : '';
 
     const newItem: ChallanItemFormData = {
@@ -411,7 +420,7 @@ function CreateChallanContent() {
       item_code: codeVal,
       item_description: desc,
       brand: m.company_name ? m.company_name.trim() : '',
-      colour_finish: m.room || '',
+      colour_finish: m.room && !/^challan\s+selection$/i.test(m.room.trim()) ? m.room.trim() : '',
       size: '',
       unit: 'sheets',
       quantity: '1',
@@ -717,25 +726,31 @@ function CreateChallanContent() {
 
       // Auto-fetch all items with exact rates, quantities, descriptions, brands, finishes, and amounts
       if (q.items && q.items.length > 0) {
+        const linkedCustomer = q.customer_id ? getCustomer(q.customer_id) : undefined;
         setItems(
-          q.items.map((it) => ({
-            product_id: it.product_id || '',
-            item_description: it.item_description,
-            brand: it.brand || '',
-            colour_finish: it.colour_finish || '',
-            size: it.size || '',
-            unit: it.unit || 'sheets',
-            quantity: String(it.quantity || '1'),
-            rate: it.rate != null ? String(it.rate) : '',
-            discount_type: 'percent',
-            discount_value: '',
-            discount_amount: '',
-            amount: it.amount != null ? String(it.amount) : '',
-            length: '',
-            width: '',
-            dimension_unit: 'ft',
-            calculated_sqft: '',
-          }))
+          sortItemsRoomWise(
+            q.items.map((it) => ({
+              product_id: it.product_id || '',
+              code: (it as any).code || it.product_id || '',
+              item_code: (it as any).item_code || (it as any).code || it.product_id || '',
+              item_description: it.item_description,
+              brand: it.brand || '',
+              colour_finish: it.colour_finish || '',
+              size: it.size || '',
+              unit: it.unit || 'sheets',
+              quantity: String(it.quantity || '1'),
+              rate: it.rate != null ? String(it.rate) : '',
+              discount_type: 'percent',
+              discount_value: '',
+              discount_amount: '',
+              amount: it.amount != null ? String(it.amount) : '',
+              length: '',
+              width: '',
+              dimension_unit: 'ft',
+              calculated_sqft: '',
+            })),
+            linkedCustomer?.material_rates
+          )
         );
       }
       showToast(`⚡ Pre-filled items, rates, transport & loading from Quotation ${q.quotation_number}`, 'info');
@@ -936,6 +951,10 @@ function CreateChallanContent() {
       if (field === 'item_description') {
         const matchedEntry = findCustomerMaterialRateEntry(value);
         if (matchedEntry) {
+          if (matchedEntry.room && !/^challan\s+selection$/i.test(matchedEntry.room.trim()) && !extractRoomTagFromDescription(it.item_description)) {
+            it.item_description = setDescriptionRoomPrefix(it.item_description, matchedEntry.room);
+            if (!it.colour_finish) it.colour_finish = matchedEntry.room.trim();
+          }
           if ((!it.rate || it.rate === '0') && Number(matchedEntry.rate) > 0) {
             it.rate = String(matchedEntry.rate);
             showToast(`⚡ Price Memory: Auto-applied saved party rate ₹${matchedEntry.rate}`, 'info');
@@ -1141,14 +1160,15 @@ function CreateChallanContent() {
         const cust = customers.find((c) => c.id === finalCustomerId);
         if (cust) {
           const existingSites = deduplicateCustomerSites(Array.isArray(cust.sites) ? [...cust.sites] : []);
-          const siteExists = existingSites.some(
+          const siteIdx = existingSites.findIndex(
             (s) =>
               (selectedSiteId && s.id === selectedSiteId) ||
               (s.site_name && normalizeSiteKey(s.site_name) === normalizeSiteKey(selectedSiteName))
           );
-          if (!siteExists) {
+          if (siteIdx === -1) {
             const updatedCust = updateCustomer(cust.id, {
               skipServerSync: true,
+              delivery_address: deliveryAddress.trim() || cust.delivery_address,
               sites: deduplicateCustomerSites([
                 ...existingSites,
                 {
@@ -1168,12 +1188,37 @@ function CreateChallanContent() {
               const { persistCustomerToServer } = await import('@/lib/demo-store');
               await persistCustomerToServer(updatedCust).catch(() => {});
             }
+          } else if (
+            (deliveryAddress.trim() && deliveryAddress.trim() !== (existingSites[siteIdx].site_address || '').trim()) ||
+            (siteIncharge.trim() && siteIncharge.trim() !== (existingSites[siteIdx].contact_person || '').trim()) ||
+            (siteInchargePhone.trim() && siteInchargePhone.trim() !== (existingSites[siteIdx].phone || '').trim())
+          ) {
+            const updatedSites = existingSites.map((s, idx) =>
+              idx !== siteIdx
+                ? s
+                : {
+                    ...s,
+                    ...(deliveryAddress.trim() ? { site_address: deliveryAddress.trim(), location: deliveryAddress.trim() } : {}),
+                    ...(siteIncharge.trim() ? { contact_person: siteIncharge.trim(), site_incharge: siteIncharge.trim() } : {}),
+                    ...(siteInchargePhone.trim() ? { phone: siteInchargePhone.trim() } : {}),
+                  }
+            );
+            const updatedCust = updateCustomer(cust.id, {
+              skipServerSync: true,
+              ...(siteIdx === 0 && deliveryAddress.trim() ? { delivery_address: deliveryAddress.trim() } : {}),
+              sites: updatedSites,
+            });
+            if (updatedCust) {
+              const { persistCustomerToServer } = await import('@/lib/demo-store');
+              await persistCustomerToServer(updatedCust).catch(() => {});
+            }
           }
         }
       }
 
-      const validItems = items.filter(
-        (it) => it.item_description.trim() && Number(it.quantity) > 0
+      const validItems = sortItemsRoomWise(
+        items.filter((it) => it.item_description.trim() && Number(it.quantity) > 0),
+        matchedCustomer?.material_rates
       );
 
       // Auto-resolve customer phone if not typed
@@ -1984,8 +2029,38 @@ function CreateChallanContent() {
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-surface-400 w-5">#{idx + 1}</span>
 
-                {/* Item description */}
-                <div className="flex-1 relative">
+                {/* Room & Item description */}
+                <div className="flex-1 flex flex-col sm:flex-row gap-1.5 relative">
+                  <select
+                    value={(() => {
+                      const r = extractRoomTagFromDescription(item.item_description);
+                      if (!r) return '';
+                      const stdMatch = STANDARD_ROOM_OPTIONS.find((opt) => opt.toLowerCase() === r.toLowerCase());
+                      return stdMatch || '__current_custom__';
+                    })()}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__current_custom__') return;
+                      updateItem(idx, 'item_description', setDescriptionRoomPrefix(item.item_description, val));
+                    }}
+                    className="input text-[11px] py-2 px-1.5 font-bold text-orange-800 bg-orange-50/70 border-orange-200 sm:w-36 shrink-0"
+                    title="Room / Area"
+                  >
+                    <option value="">Room...</option>
+                    {extractRoomTagFromDescription(item.item_description) &&
+                      !STANDARD_ROOM_OPTIONS.some(
+                        (opt) => opt.toLowerCase() === extractRoomTagFromDescription(item.item_description).toLowerCase()
+                      ) && (
+                        <option value="__current_custom__">
+                          {extractRoomTagFromDescription(item.item_description)}
+                        </option>
+                      )}
+                    {STANDARD_ROOM_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
                   <input
                     type="text"
                     value={item.item_description}

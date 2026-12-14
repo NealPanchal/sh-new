@@ -24,7 +24,7 @@ import {
   ExternalLink,
   Eye,
 } from 'lucide-react';
-import { formatPhone, formatDateIndian, cn, deduplicateMaterialRates, normalizeSiteKey, resolveSmartBackPath } from '@/lib/utils';
+import { formatPhone, formatDateIndian, cn, deduplicateMaterialRates, normalizeSiteKey, resolveSmartBackPath, sortItemsRoomWise } from '@/lib/utils';
 import { CustomerFormModal } from '@/components/customers/customer-form-modal';
 import { QuotationModal } from '@/components/quotations/quotation-modal';
 import { QuotationViewModal } from '@/components/quotations/quotation-view-modal';
@@ -185,7 +185,12 @@ export default function CustomerDetailPage() {
         });
       });
     });
-    return deduplicateMaterialRates([...baseRates, ...challanDerivedRates], customer?.sites);
+    return sortItemsRoomWise(
+      deduplicateMaterialRates([...baseRates, ...challanDerivedRates], customer?.sites).map((r) => ({
+        ...r,
+        item_description: r.particulars || r.material || '',
+      }))
+    ).map(({ item_description: _ignored, ...rest }) => rest as CustomerMaterialRate);
   }, [customer?.material_rates, customer?.sites, challans]);
 
   const displayedRates: CustomerMaterialRate[] = useMemo(() => {
@@ -216,14 +221,27 @@ export default function CustomerDetailPage() {
     return [];
   }, [customer?.sites, customer?.delivery_address, customer?.id, customer?.created_at]);
 
-  const handleDeleteSite = (siteId: string, siteName: string) => {
+  const handleDeleteSite = async (siteId: string, siteName: string) => {
     if (!customer) return;
     if (!confirm(`Are you sure you want to delete ${siteName}?`)) return;
 
     const remaining = (customer.sites || []).filter((s) => s.id !== siteId);
-    updateCustomer(customer.id, {
+    const nextDelivery = remaining[0]?.site_address || customer.delivery_address || '';
+    const updatedCust = updateCustomer(customer.id, {
       sites: remaining,
+      delivery_address: nextDelivery,
+      skipServerSync: true,
     });
+    if (updatedCust) {
+      const syncRes = await store.persistCustomerToServer(updatedCust);
+      if (!syncRes.success) {
+        showToast(syncRes.error || 'Failed to update site on server', 'error');
+        return;
+      }
+      if (syncRes.customer) {
+        updateCustomer(customer.id, { ...syncRes.customer, skipServerSync: true });
+      }
+    }
     fetch(`/api/sites?id=${encodeURIComponent(siteId)}`, {
       method: 'DELETE',
     }).catch(() => { });
@@ -247,17 +265,28 @@ export default function CustomerDetailPage() {
     }
   };
 
-  const handleDeleteSelectedRates = () => {
+  const handleDeleteSelectedRates = async () => {
     if (!customer || selectedRateIds.size === 0) return;
     if (!confirm(`Are you sure you want to delete ${selectedRateIds.size} material rate(s)?`)) return;
 
     const remaining = materialRates.filter(
       (mr) => !selectedRateIds.has(mr.id) && !String(mr.id || '').startsWith('chrate_')
     );
-    updateCustomer(customer.id, {
+    const updatedCust = updateCustomer(customer.id, {
       material_rates: remaining,
       replace_material_rates: true,
+      skipServerSync: true,
     });
+    if (updatedCust) {
+      const syncRes = await store.persistCustomerToServer(updatedCust, true);
+      if (!syncRes.success) {
+        showToast(syncRes.error || 'Failed to delete selected rates on server', 'error');
+        return;
+      }
+      if (syncRes.customer) {
+        updateCustomer(customer.id, { ...syncRes.customer, replace_material_rates: true, skipServerSync: true });
+      }
+    }
     setSelectedRateIds(new Set());
     showToast(`Removed selected material rate(s)`, 'info');
   };
@@ -441,10 +470,23 @@ export default function CustomerDetailPage() {
                 </div>
               )}
 
-              {customer.billing_address && (
+              {(customer.delivery_address || customer.billing_address) && (
                 <div className="flex items-start gap-2 text-surface-600">
                   <MapPin size={14} className="text-surface-400 shrink-0 mt-0.5" />
-                  <span>{customer.billing_address}</span>
+                  <div className="space-y-0.5">
+                    {customer.delivery_address && (
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-surface-400 block">Selection / Site Address</span>
+                        <span>{customer.delivery_address}</span>
+                      </div>
+                    )}
+                    {customer.billing_address && customer.billing_address !== customer.delivery_address && (
+                      <div>
+                        <span className="text-[10px] font-bold uppercase text-surface-400 block">Billing Address</span>
+                        <span>{customer.billing_address}</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 

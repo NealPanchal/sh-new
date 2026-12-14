@@ -74,8 +74,20 @@ export function SiteModal({ customer, editSite, onClose, onSaved }: SiteModalPro
         updatedSites = deduplicateCustomerSites([...existingSites, newSite]);
       }
 
+      const isPrimarySite = updatedSites.length > 0 && updatedSites[0].id === newSite.id;
+      const shouldSyncPrimaryAddr =
+        isPrimarySite || !customer.delivery_address || !customer.billing_address || customer.billing_address === 'Showhouse Site';
+
       const updatedCust = updateCustomer(customer.id, {
         sites: updatedSites,
+        ...(shouldSyncPrimaryAddr && updatedSites[0]?.site_address
+          ? {
+              delivery_address: updatedSites[0].site_address,
+              ...(!customer.billing_address || customer.billing_address === 'Showhouse Site' || isPrimarySite
+                ? { billing_address: updatedSites[0].site_address }
+                : {}),
+            }
+          : {}),
         skipServerSync: true,
       });
 
@@ -84,6 +96,9 @@ export function SiteModal({ customer, editSite, onClose, onSaved }: SiteModalPro
         const syncRes = await persistCustomerToServer(updatedCust);
         if (!syncRes.success) {
           throw new Error(syncRes.error || 'Failed to save site to server');
+        }
+        if (syncRes.customer) {
+          updateCustomer(customer.id, { ...syncRes.customer, skipServerSync: true });
         }
       }
 
