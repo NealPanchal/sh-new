@@ -229,20 +229,23 @@ export async function safeWriteDataFileAsync<T = any>(filename: string, data: T)
 
   // 4. Primary cloud persistence: Supabase PostgreSQL FIRST (fast, ~150ms, no rate limit)
   const mapping = FIRESTORE_SYNC_MAP[filename];
-  // Never overwrite challans/all_challans in Supabase with an unexpectedly truncated list
+  // Never overwrite any collection bundle in Supabase with an unexpectedly truncated list
   let safeData: any = data;
-  if (filename === 'challans.json' && Array.isArray(data)) {
+  if (mapping?.wrapAs && Array.isArray(data)) {
     const prevCached = inMemoryCache.get(filename);
     if (Array.isArray(prevCached) && prevCached.length > data.length + 10) {
       console.warn(
         `[server-storage] Prevented partial shrink of ${filename}: incoming=${data.length}, previous=${prevCached.length}. Merging safely.`
       );
+      const idKey = mapping.idField || 'id';
       const mergedMap = new Map<string, any>();
       for (const item of prevCached) {
-        if (item?.id) mergedMap.set(item.id, item);
+        const k = item?.[idKey] || item?.id;
+        if (k) mergedMap.set(String(k), item);
       }
       for (const item of data) {
-        if (item?.id) mergedMap.set(item.id, item);
+        const k = item?.[idKey] || item?.id;
+        if (k) mergedMap.set(String(k), item);
       }
       safeData = Array.from(mergedMap.values());
       inMemoryCache.set(filename, safeData);
