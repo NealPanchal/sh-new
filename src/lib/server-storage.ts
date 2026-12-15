@@ -229,11 +229,30 @@ export async function safeWriteDataFileAsync<T = any>(filename: string, data: T)
 
   // 4. Primary cloud persistence: Supabase PostgreSQL FIRST (fast, ~150ms, no rate limit)
   const mapping = FIRESTORE_SYNC_MAP[filename];
+  // Never overwrite challans/all_challans in Supabase with an unexpectedly truncated list
+  let safeData: any = data;
+  if (filename === 'challans.json' && Array.isArray(data)) {
+    const prevCached = inMemoryCache.get(filename);
+    if (Array.isArray(prevCached) && prevCached.length > data.length + 10) {
+      console.warn(
+        `[server-storage] Prevented partial shrink of ${filename}: incoming=${data.length}, previous=${prevCached.length}. Merging safely.`
+      );
+      const mergedMap = new Map<string, any>();
+      for (const item of prevCached) {
+        if (item?.id) mergedMap.set(item.id, item);
+      }
+      for (const item of data) {
+        if (item?.id) mergedMap.set(item.id, item);
+      }
+      safeData = Array.from(mergedMap.values());
+      inMemoryCache.set(filename, safeData);
+    }
+  }
   const payload = mapping.wrapAs
-    ? { [mapping.wrapAs]: data, count: Array.isArray(data) ? data.length : 1 }
-    : typeof data === 'object' && data !== null
-    ? data
-    : { value: data };
+    ? { [mapping.wrapAs]: safeData, count: Array.isArray(safeData) ? safeData.length : 1 }
+    : typeof safeData === 'object' && safeData !== null
+    ? safeData
+    : { value: safeData };
   const contentSize = Buffer.byteLength(JSON.stringify(payload), 'utf8');
   const isLargeDoc = contentSize > 900_000; // Auto-skip Firestore bundle if > 900KB (1 MiB limit)
   let cloudSaved = false;

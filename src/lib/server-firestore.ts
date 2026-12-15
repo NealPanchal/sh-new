@@ -256,7 +256,7 @@ export async function fetchAllChallansWithMeta(
       let pageToken = '';
       let scanComplete = true;
       for (let page = 0; page < 10; page++) {
-        const url = `${BASE_FIRESTORE_URL}/challans?pageSize=100${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+        const url = `${BASE_FIRESTORE_URL}/challans?pageSize=300${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
         const res = await fetchWithTimeout(url, {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' },

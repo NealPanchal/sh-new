@@ -10,9 +10,9 @@ let supabaseClient: SupabaseClient | null = null;
 let cachedSupabaseUrl = '';
 let cachedSupabaseKey = '';
 
-const SUPABASE_TIMEOUT_MS = 8500;
-const SUPABASE_WRITE_TIMEOUT_MS = 10000;
-const SUPABASE_WRAPPER_TIMEOUT_MS = 11000;
+const SUPABASE_TIMEOUT_MS = 10000;
+const SUPABASE_WRITE_TIMEOUT_MS = 11000;
+const SUPABASE_WRAPPER_TIMEOUT_MS = 13000;
 const SUPABASE_COOLDOWN_MS = 3000;
 let supabaseUnhealthyUntil = 0;
 let consecutiveFailures = 0;
@@ -209,32 +209,44 @@ export async function fetchCollectionDocsFromSupabase(
     try {
       const supabase = getSupabase();
       const cleanColl = String(collection).trim().toLowerCase();
+      const pageSize = 500;
+      const allRows: any[] = [];
 
-      let query = supabase
-        .from('showhouse_store')
-        .select('data')
-        .eq('collection', cleanColl);
+      for (let page = 0; page < 10; page++) {
+        const from = page * pageSize;
+        const to = from + pageSize - 1;
+        let query = supabase
+          .from('showhouse_store')
+          .select('data')
+          .eq('collection', cleanColl)
+          .range(from, to);
 
-      for (const exId of excludeDocIds) {
-        if (exId) {
-          query = query.neq('doc_id', String(exId).trim().toLowerCase());
+        for (const exId of excludeDocIds) {
+          if (exId) {
+            query = query.neq('doc_id', String(exId).trim().toLowerCase());
+          }
         }
-      }
 
-      const { data, error } = await query;
+        const { data, error } = await query;
 
-      if (error) {
-        if (/timeout|aborted|upstream|504|522/i.test(error.message || '')) {
-          tripSupabaseCooldown(error.message);
+        if (error) {
+          if (/timeout|aborted|upstream|504|522/i.test(error.message || '')) {
+            tripSupabaseCooldown(error.message);
+          }
+          return allRows.length > 0 ? allRows : [];
         }
-        return [];
-      }
-      if (!Array.isArray(data)) {
-        recordSupabaseSuccess();
-        return [];
+        if (!Array.isArray(data) || data.length === 0) {
+          break;
+        }
+        for (const row of data) {
+          if (row?.data) allRows.push(row.data);
+        }
+        if (data.length < pageSize) {
+          break;
+        }
       }
       recordSupabaseSuccess();
-      return data.map((row: any) => row.data).filter(Boolean);
+      return allRows;
     } catch (err: any) {
       const msg = err?.message || String(err || '');
       if (/timeout|aborted|upstream/i.test(msg)) {

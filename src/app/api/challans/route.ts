@@ -1312,7 +1312,7 @@ export async function POST(req: NextRequest) {
     let bundleSaved = false;
     let freshRemote: any[] = [];
     const shouldSyncSequences = isNewCreation || finalRecord.challan_number !== previousChallanNumber;
-    const canWriteFullBundle = bundleLoaded || challans.length >= 300;
+    const canWriteFullBundle = bundleLoaded;
 
     if (idx >= 0) {
       // Updating existing challan (e.g. Signed Copy Received / Delivered / Edit): run individual + bundle writes in parallel
@@ -1410,11 +1410,15 @@ export async function POST(req: NextRequest) {
       if (fIdx >= 0) challans[fIdx] = finalRecord;
       else challans.push(finalRecord);
 
-      if (canWriteFullBundle || challans.length >= 300) {
+      if (canWriteFullBundle) {
         if (individualSaved) {
           after(async () => {
             try {
-              const { list: latestMerged } = await mergeLocalAndRemoteChallans(true);
+              const { list: latestMerged, bundleLoaded: bgBundleLoaded } = await mergeLocalAndRemoteChallans(true);
+              if (!bgBundleLoaded) {
+                console.warn('Skipping background challans bundle overwrite: authoritative bundle did not load cleanly.');
+                return;
+              }
               const mergedMap = new Map<string, any>();
               for (const item of latestMerged) {
                 if (item?.id) mergedMap.set(item.id, item);
@@ -1426,9 +1430,18 @@ export async function POST(req: NextRequest) {
                 mergedMap.set(finalRecord.id, finalRecord);
               }
               const nextBundle = Array.from(mergedMap.values());
+              // Guard against unexpected partial shrink dropping existing challans
+              if (nextBundle.length + 5 < challans.length) {
+                for (const c of challans) {
+                  if (c?.id && !mergedMap.has(c.id)) {
+                    mergedMap.set(c.id, c);
+                  }
+                }
+              }
+              const safeBundle = Array.from(mergedMap.values());
               await Promise.all([
-                safeWriteDataFileAsync('challans.json', nextBundle),
-                shouldSyncSequences ? syncSequenceCountersFromChallans(nextBundle) : Promise.resolve(),
+                safeWriteDataFileAsync('challans.json', safeBundle),
+                shouldSyncSequences ? syncSequenceCountersFromChallans(safeBundle) : Promise.resolve(),
               ]);
             } catch (bgErr) {
               console.warn('Background challans bundle refresh note:', bgErr);
@@ -1585,7 +1598,7 @@ export async function DELETE(req: NextRequest) {
         deletedItem = challans[targetIdx];
       }
 
-      if (bundleLoaded || challans.length >= 300) {
+      if (bundleLoaded) {
         try {
           await safeWriteDataFileAsync('challans.json', challans);
         } catch (err) {
