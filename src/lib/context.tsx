@@ -194,6 +194,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ).catch(() => {});
 
         const token = getClientAuthToken();
+        if (!token && !getCurrentUser()) return;
         const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
         let needEmployees = true;
@@ -420,6 +421,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const { getClientAuthToken } = await import('@/lib/auth');
       const authTok = getClientAuthToken();
+      if (!authTok && !getCurrentUser()) return;
       const authHeaders: Record<string, string> = authTok ? { Authorization: `Bearer ${authTok}` } : {};
 
       const [serverResult, serverCust, serverQuotes, settingsRes] = await Promise.all([

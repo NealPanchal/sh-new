@@ -17,6 +17,9 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   const session = getAuthenticatedSession(req);
+  if (!session) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
   if (req.nextUrl.searchParams.get('fresh') === 'true') {
     invalidateDataCache('employees.json');
   }

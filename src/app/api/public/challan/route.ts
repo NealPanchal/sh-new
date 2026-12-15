@@ -4,6 +4,7 @@ import path from 'path';
 
 import { fetchSingleChallanFromFirestore } from '@/lib/server-firestore';
 import { syncFromFirestoreIfCold } from '@/lib/server-storage';
+import { getEmployeeAccountsAsync } from '@/lib/employee-accounts';
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'challans.json');
@@ -100,10 +101,60 @@ export async function GET(req: NextRequest) {
       } catch {}
     }
 
+    // Resolve prepared_by phone cleanly server-side so public view doesn't need /api/employees
+    let preparedByPhone: string | null = null;
+    try {
+      const creatorRaw = String(challan.prepared_by || challan.created_by || '').trim().toLowerCase();
+      if (creatorRaw) {
+        const emps = await getEmployeeAccountsAsync().catch(() => []);
+        const matchedEmp = emps.find((e) => {
+          const n = (e.name || '').trim().toLowerCase();
+          const u = (e.username || '').trim().toLowerCase();
+          return n === creatorRaw || u === creatorRaw || (n && creatorRaw.includes(n)) || (n && n.includes(creatorRaw));
+        });
+        if (matchedEmp?.phone) preparedByPhone = matchedEmp.phone;
+      }
+    } catch {}
+
+    // Sanitize internal-only fields before returning to unauthenticated public customers
+    const {
+      revision_history: _rev,
+      deleted_by: _delBy,
+      user_id: _uid,
+      ...safeChallanBase
+    } = challan;
+
+    const safeCustomer = challan.customer
+      ? {
+          id: challan.customer.id,
+          name: challan.customer.name,
+          business_name: challan.customer.business_name,
+          phone: challan.customer.phone,
+          billing_address: challan.customer.billing_address,
+          delivery_address: challan.customer.delivery_address,
+          gstin: challan.customer.gstin,
+          sites: challan.customer.sites,
+          material_rates: challan.customer.material_rates,
+        }
+      : undefined;
+
+    const safeChallan = {
+      ...safeChallanBase,
+      ...(preparedByPhone ? { prepared_by_phone: preparedByPhone } : {}),
+      ...(safeCustomer ? { customer: safeCustomer } : {}),
+    };
+
+    const safeProfile = profile
+      ? (() => {
+          const { employees: _emps, ...restProf } = profile;
+          return restProf;
+        })()
+      : null;
+
     return NextResponse.json({
       success: true,
-      challan,
-      profile,
+      challan: safeChallan,
+      profile: safeProfile,
     });
   } catch (err: any) {
     console.error('Public challan fetch error:', err);

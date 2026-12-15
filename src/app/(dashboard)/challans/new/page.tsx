@@ -184,8 +184,15 @@ function CreateChallanContent() {
       )?.id;
 
     if (custId) {
-      // 1. Fetch Sites
-      fetch(`/api/sites?customerId=${custId}`)
+      // 1. Fetch Sites (with auth headers)
+      const siteToken =
+        typeof window !== 'undefined'
+          ? localStorage.getItem('showhouse_admin_token') || localStorage.getItem('showhouse_auth_token')
+          : null;
+      fetch(`/api/sites?customerId=${custId}`, {
+        credentials: 'same-origin',
+        headers: siteToken ? { Authorization: `Bearer ${siteToken}` } : {},
+      })
         .then((r) => r.json())
         .then((d) => {
           if (d.success && d.sites) {

@@ -66,6 +66,10 @@ async function syncAuthoritativeChallansForLedger(forceFresh = false): Promise<b
 }
 
 export async function GET(req: NextRequest) {
+  const session = getAuthenticatedSession(req);
+  if (!session) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
   const { searchParams } = new URL(req.url);
   const customerId = searchParams.get('customerId');
   const summary = searchParams.get('summary');
@@ -90,8 +94,7 @@ export async function GET(req: NextRequest) {
       syncFromFirestoreIfCold('customer_sites.json', [], forceFresh),
     ]);
 
-    const session = getAuthenticatedSession(req);
-    const isEmployee = session?.role === 'employee';
+    const isEmployee = session.role === 'employee';
 
     // Strict employee customer segregation: employee only sees their own assigned/created customers
     if (isEmployee) {
@@ -211,8 +214,11 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const session = getAuthenticatedSession(req);
-  const operatorRole = session?.role || 'admin';
-  const operatorName = session?.name || session?.username || 'Admin SH';
+  if (!session) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
+  const operatorRole = session.role;
+  const operatorName = session.name || session.username;
 
   if (operatorRole === 'employee') {
     return NextResponse.json(
@@ -327,9 +333,12 @@ export async function POST(req: NextRequest) {
 
 export async function PUT(req: NextRequest) {
   const session = getAuthenticatedSession(req);
-  const operatorName = session?.name || session?.username || 'Admin SH';
-  const operatorRole = session?.role || 'admin';
-  const operatorUsername = session?.username || 'adminsh';
+  if (!session) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
+  const operatorName = session.name || session.username;
+  const operatorRole = session.role;
+  const operatorUsername = session.username;
 
   if (operatorRole === 'employee') {
     return NextResponse.json(
@@ -556,8 +565,11 @@ export async function PUT(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   const session = getAuthenticatedSession(req);
-  const operatorRole = session?.role || 'admin';
-  const operatorName = session?.name || session?.username || 'Admin SH';
+  if (!session) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
+  const operatorRole = session.role;
+  const operatorName = session.name || session.username;
 
   // Permission check: only admin and accountant can delete ledger records
   if (operatorRole === 'employee') {

@@ -121,7 +121,16 @@ export function OfficialChallanDocument({
 
   React.useEffect(() => {
     let active = true;
-    fetch(`/api/employees?_t=${Date.now()}`, { cache: 'no-store' })
+    const token =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('showhouse_admin_token') || localStorage.getItem('showhouse_auth_token')
+        : null;
+    if (!token) return;
+    fetch(`/api/employees?_t=${Date.now()}`, {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: { Authorization: `Bearer ${token}` },
+    })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data?.success || !Array.isArray(data.employees)) return;
@@ -141,7 +150,10 @@ export function OfficialChallanDocument({
   // Staff and Client details (use live Settings contact number for the creator)
   const creatorRaw = (challan.prepared_by || challan.created_by || 'VRUSHANK').trim();
   const creator = creatorRaw.toUpperCase();
-  const staffPhone = lookupStaffPhone(creatorRaw, staffEmployees) || '+91 93248 69306';
+  const staffPhone =
+    (challan as any).prepared_by_phone ||
+    lookupStaffPhone(creatorRaw, staffEmployees) ||
+    '+91 93248 69306';
 
   const clientName = (challan.customer_name || 'CLIENT').toUpperCase();
   const clientPhone = challan.customer_phone ? formatPhone(challan.customer_phone) : '';

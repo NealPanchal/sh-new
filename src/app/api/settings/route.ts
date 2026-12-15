@@ -75,6 +75,9 @@ export async function POST(req: NextRequest) {
   if (!session) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   }
+  if (session.role !== 'admin') {
+    return NextResponse.json({ success: false, error: 'Forbidden: Only Admins can update settings' }, { status: 403 });
+  }
 
   try {
     const body = await req.json().catch(() => ({}));

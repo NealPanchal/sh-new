@@ -550,6 +550,9 @@ async function deduplicateAndRepairChallanNumbers(challans: any[], persistRepair
  */
 export async function GET(req: NextRequest) {
   const session = getAuthenticatedSession(req);
+  if (!session) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
 
   const { searchParams } = new URL(req.url);
   const id = searchParams.get('id');
@@ -757,9 +760,12 @@ export async function POST(req: NextRequest) {
   return withChallanWriteLock(async () => {
   invalidateChallansCache();
   const session = getAuthenticatedSession(req);
-  const operatorName = session?.name || session?.username || 'Admin SH';
-  const operatorUsername = session?.username || 'adminsh';
-  const operatorRole = session?.role || 'admin';
+  if (!session) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
+  const operatorName = session.name || session.username;
+  const operatorUsername = session.username;
+  const operatorRole = session.role;
 
   try {
     const body = await req.json();
@@ -1524,9 +1530,12 @@ export async function DELETE(req: NextRequest) {
   return withChallanWriteLock(async () => {
   invalidateChallansCache();
   const session = getAuthenticatedSession(req);
-  const operatorRole = session?.role || 'admin';
-  const operatorUsername = session?.username || 'adminsh';
-  const operatorName = session?.name || 'Admin SH';
+  if (!session) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
+  const operatorRole = session.role;
+  const operatorUsername = session.username;
+  const operatorName = session.name || session.username;
 
   try {
     const { searchParams } = new URL(req.url);

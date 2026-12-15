@@ -11,6 +11,9 @@ export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   const session = getAuthenticatedSession(req);
+  if (!session) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
   const { searchParams } = new URL(req.url);
   invalidateDataCache('quotations.json');
   await syncFromFirestoreIfCold<Quotation[]>('quotations.json', [], true);
@@ -104,7 +107,10 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const session = getAuthenticatedSession(req);
-  const operatorUsername = session?.username || 'admin';
+  if (!session) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
+  const operatorUsername = session.username;
 
   try {
     // Hydrate quotations and customers BEFORE reading so cold containers never overwrite recent records

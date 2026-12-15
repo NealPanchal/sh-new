@@ -21,6 +21,9 @@ function withCustomerWriteLock<T>(fn: () => Promise<T>): Promise<T> {
 
 export async function GET(req: NextRequest) {
   const session = getAuthenticatedSession(req);
+  if (!session) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
   await syncFromFirestoreIfCold('customers.json', [], true);
   const { searchParams } = new URL(req.url);
   const search = (searchParams.get('search') || '').toLowerCase().trim();
@@ -88,8 +91,11 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   return withCustomerWriteLock(async () => {
   const session = getAuthenticatedSession(req);
-  const operatorName = session?.name || session?.username || 'Admin SH';
-  const operatorUsername = session?.username || 'admin';
+  if (!session) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
+  const operatorName = session.name || session.username;
+  const operatorUsername = session.username;
 
   try {
     await syncFromFirestoreIfCold('customers.json', [], true);
@@ -97,7 +103,7 @@ export async function POST(req: NextRequest) {
 
     // Fast non-destructive bulk merge from a device/backup into server DB
     if (body && body.action === 'bulk_sync' && Array.isArray(body.customers)) {
-      if (session?.role === 'employee') {
+      if (session.role !== 'admin') {
         return NextResponse.json({ success: false, error: 'Only Admins can bulk-sync customers.' }, { status: 403 });
       }
       const customers = getAllCustomers();

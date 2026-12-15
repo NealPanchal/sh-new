@@ -428,7 +428,13 @@ export function subscribeToProfile(onUpdate: (profile: BusinessProfile) => void)
     pollTimer = setInterval(async () => {
       try {
         if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-        const res = await fetch('/api/settings', { cache: 'no-store', credentials: 'same-origin' });
+        const pollToken = getClientAuthToken();
+        if (!pollToken) return;
+        const res = await fetch('/api/settings', {
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers: { Authorization: `Bearer ${pollToken}` },
+        });
         if (res.ok) {
           const data = await res.json();
           if (data?.success && data?.profile) {

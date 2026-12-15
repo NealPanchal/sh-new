@@ -16,6 +16,10 @@ import { deduplicateCustomerSites } from '@/lib/utils';
 import { CustomerSite } from '@/types';
 
 export async function GET(req: NextRequest) {
+  const session = getAuthenticatedSession(req);
+  if (!session) {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
   await Promise.all([
     syncFromFirestoreIfCold('customer_sites.json', [], true),
     syncFromFirestoreIfCold('customers.json', [], true),
