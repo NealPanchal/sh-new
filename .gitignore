@@ -32,6 +32,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+*.env
 !.env.example
 !.env.local.example
 
@@ -44,3 +45,13 @@ next-env.d.ts
 
 # backups
 data/backups/
+
+# generated build version manifest
+/public/version.json
+
+# OpenNext & Cloudflare Wrangler
+/.open-next/
+/.wrangler/
+.dev.vars*
+!.dev.vars.example
+/cloudflare-env.d.ts
