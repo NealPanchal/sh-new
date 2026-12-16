@@ -27,7 +27,7 @@ interface AppContextType {
   refreshCustomers: (search?: string) => void;
   getCustomer: (id: string) => Customer | undefined;
   createCustomer: (data: Partial<Customer> & { skipServerSync?: boolean }) => Customer;
-  updateCustomer: (id: string, data: Partial<Customer> & { replace_material_rates?: boolean; skipServerSync?: boolean }) => Customer | null;
+  updateCustomer: (id: string, data: Partial<Customer> & { replace_material_rates?: boolean; replace_sites?: boolean; skipServerSync?: boolean }) => Customer | null;
   deleteCustomer: (id: string) => boolean;
   getCustomerChallans: (customerId: string) => Challan[];
 
@@ -587,7 +587,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return c;
   }, []);
 
-  const updateCustomerFn = useCallback((id: string, data: Partial<Customer> & { replace_material_rates?: boolean; skipServerSync?: boolean }) => {
+  const updateCustomerFn = useCallback((id: string, data: Partial<Customer> & { replace_material_rates?: boolean; replace_sites?: boolean; skipServerSync?: boolean }) => {
     const c = store.updateCustomer(id, data);
     setCustomers(store.getCustomers());
     return c;
@@ -642,12 +642,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
 
     const res = store.createChallan(preparedData, items, true);
-    let finalRes: Challan = res;
+    let finalRes: Challan = { ...res };
+    (finalRes as any).__serverSaved = false;
     try {
       const { saveChallanToFirebase } = await import('@/lib/firebase-service');
       const serverResolved = await saveChallanToFirebase(res);
+      const saved = Boolean((serverResolved as any)?.__serverSaved);
       if (serverResolved && serverResolved.id) {
-        finalRes = serverResolved;
+        finalRes = { ...serverResolved };
+        (finalRes as any).__serverSaved = saved;
         if (
           serverResolved.challan_number !== res.challan_number ||
           serverResolved.pi_number !== res.pi_number
@@ -664,8 +667,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           );
         }
       }
-    } catch { }
+    } catch {
+      (finalRes as any).__serverSaved = false;
+    }
     setChallans([...store.getChallans()]);
+    setCustomers([...store.getCustomers()]);
     setDataVersion((v) => v + 1);
     return finalRes;
   }, []);

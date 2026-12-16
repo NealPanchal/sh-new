@@ -239,6 +239,7 @@ export interface CustomerMaterialRate {
   code: string;                 // e.g. "SF-102", "HG-405", "101-GLOSS" (Staff / Internal Only)
   company_name: string;         // e.g. "Royal Oak", "Merino", "Showhouse Premium" (Staff / Internal Only)
   rate: number;                 // e.g. 850
+  updated_at?: string;
 }
 
 export interface Customer {
@@ -260,6 +261,7 @@ export interface Customer {
   gstin: string | null;
   notes: string | null;
   material_rates?: CustomerMaterialRate[]; // 4-column matrix: Room, Code, Company, Rate
+  deleted_rate_ids?: string[];
   transportation_charges?: number | null;
   selection_charges?: number | null;
   loading_unloading_charges?: number | null;

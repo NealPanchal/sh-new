@@ -12,7 +12,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { cleanTallyParticulars, formatChallanQtyUnit } from './utils';
+import { cleanTallyParticulars, formatChallanQtyUnit, deduplicateCustomerSites } from './utils';
 import { safeReadDataFile, safeWriteDataFile, safeWriteDataFileAsync, isDataFileHydrated } from './server-storage';
 import { deleteDocFromFirestoreRest, saveChallanToFirestoreRest } from './server-firestore';
 import { deleteDocFromSupabase } from './server-supabase';
@@ -320,20 +320,16 @@ export function getSitesByCustomerId(
       (targetId && s.customer_id.toLowerCase() === targetId)
   );
 
-  // Merge customer profile's explicit sites
-  if (Array.isArray(cust?.sites)) {
-    cust.sites.forEach((cs) => {
-      const lowerName = (cs.site_name || cs.name || '').trim().toLowerCase();
-      if (!sites.some((s) => s.id === cs.id || s.site_name.trim().toLowerCase() === lowerName)) {
-        sites.push({
-          ...cs,
-          customer_id: cust.id,
-          site_name: cs.site_name || cs.name || 'Site 1',
-          site_address: cs.site_address || cs.location || cust.delivery_address || 'Thane (W)',
-          is_active: cs.is_active !== false,
-        });
-      }
-    });
+  // Merge customer profile's explicit sites (preferring non-generic / newer addresses over stale customer_sites.json)
+  if (Array.isArray(cust?.sites) && cust.sites.length > 0) {
+    const profileSites: CustomerSite[] = cust.sites.map((cs) => ({
+      ...cs,
+      customer_id: cust.id,
+      site_name: cs.site_name || cs.name || 'Site 1',
+      site_address: cs.site_address || cs.location || cust.delivery_address || 'Thane (W)',
+      is_active: cs.is_active !== false,
+    }));
+    sites = deduplicateCustomerSites([...sites, ...profileSites]);
   }
 
   // Auto-fetch and detect all sites from customer's challans
@@ -469,31 +465,6 @@ export function addOrUpdateSite(site: CustomerSite): CustomerSite {
   }
   saveCustomerSites(sites);
 
-  // Sync updated site balance directly to customer profile in customers.json
-  try {
-    const custs = readJsonFile<Customer[]>('customers.json', []);
-    const cIdx = custs.findIndex(
-      (c) =>
-        c.id === site.customer_id ||
-        (c.name && site.customer_id && c.name.toLowerCase() === site.customer_id.toLowerCase())
-    );
-    if (cIdx >= 0) {
-      const c = custs[cIdx];
-      const cSites = Array.isArray(c.sites) ? [...c.sites] : [];
-      const sIdx = cSites.findIndex((s) => s.id === site.id || s.site_name.trim().toLowerCase() === site.site_name.trim().toLowerCase());
-      if (sIdx >= 0) {
-        cSites[sIdx] = site;
-      } else {
-        cSites.push(site);
-      }
-      c.sites = cSites;
-      c.updated_at = now;
-      writeJsonFile('customers.json', custs, true);
-    }
-  } catch (syncErr) {
-    console.warn('Sync site balance to customer profile note:', syncErr);
-  }
-
   // Sync site update directly into customer profile in customers.json
   try {
     const custs = readJsonFile<Customer[]>('customers.json', []);
@@ -504,14 +475,14 @@ export function addOrUpdateSite(site: CustomerSite): CustomerSite {
     );
     if (cIdx >= 0) {
       const c = custs[cIdx];
-      const cSites = Array.isArray(c.sites) ? [...c.sites] : [];
-      const sIdx = cSites.findIndex((s) => s.id === record.id || s.site_name.trim().toLowerCase() === record.site_name.trim().toLowerCase());
-      if (sIdx >= 0) {
-        cSites[sIdx] = record;
-      } else {
-        cSites.push(record);
+      const mergedCSites = deduplicateCustomerSites([...(Array.isArray(c.sites) ? c.sites : []), record]);
+      c.sites = mergedCSites;
+      if (mergedCSites[0]?.id === record.id && record.site_address) {
+        c.delivery_address = record.site_address;
+        if (!c.billing_address || c.billing_address === 'Showhouse Site') {
+          c.billing_address = record.site_address;
+        }
       }
-      c.sites = cSites;
       c.updated_at = now;
       writeJsonFile('customers.json', custs, true);
     }

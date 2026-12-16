@@ -17,7 +17,7 @@ import {
   QuotationItem,
   QuotationStatus,
 } from '@/types';
-import { generateId, getFinancialYear, generateChallanNumber, getTodayISO, deduplicateMaterialRates, deduplicateCustomerSites, normalizeSiteKey, sortChallansByNumber } from '@/lib/utils';
+import { generateId, getFinancialYear, generateChallanNumber, getTodayISO, deduplicateMaterialRates, deduplicateCustomerSites, normalizeSiteKey, sortChallansByNumber, syncItemsIntoCustomerMaterialRates } from '@/lib/utils';
 import { getNextStaffPONumber } from '@/lib/po-sequence';
 import {
   saveChallanToFirebase,
@@ -62,13 +62,19 @@ function serverPost(url: string, body: unknown) {
 
 /** Awaited customer persistence to Server API + non-blocking Firestore mirror */
 export async function persistCustomerToServer(
-  customer: Customer,
-  replaceMaterialRates = false
+  customer: Customer & { replace_sites?: boolean },
+  replaceMaterialRatesOrDeletedIds: boolean | string[] = false
 ): Promise<{ success: boolean; customer?: Customer; error?: string }> {
   if (typeof window === 'undefined') return { success: true, customer };
+  const deletedRateIds = Array.isArray(replaceMaterialRatesOrDeletedIds)
+    ? replaceMaterialRatesOrDeletedIds.filter((x) => typeof x === 'string' && x.trim())
+    : Array.isArray(customer.deleted_rate_ids)
+    ? customer.deleted_rate_ids
+    : undefined;
   const payload = {
     ...customer,
-    ...(replaceMaterialRates ? { replace_material_rates: true } : {}),
+    ...(deletedRateIds && deletedRateIds.length > 0 ? { deleted_rate_ids: deletedRateIds } : {}),
+    ...(replaceMaterialRatesOrDeletedIds === true ? { replace_material_rates: true } : {}),
   };
 
   // Fire Firestore mirror in background (never block Save button on WebChannel hang)
@@ -483,11 +489,11 @@ export function createCustomer(
 
 export function updateCustomer(
   id: string,
-  data: Partial<Customer> & { replace_material_rates?: boolean; skipServerSync?: boolean }
+  data: Partial<Customer> & { replace_material_rates?: boolean; replace_sites?: boolean; skipServerSync?: boolean }
 ): Customer | null {
   const idx = state.customers.findIndex((c) => c.id === id);
   if (idx === -1) return null;
-  const { replace_material_rates, skipServerSync, ...restData } = data;
+  const { replace_material_rates, replace_sites, skipServerSync, ...restData } = data;
   const sites = Array.isArray(restData.sites)
     ? restData.sites.map((s, sIdx) => ({
         ...s,
@@ -521,6 +527,7 @@ export function updateCustomer(
     serverPost('/api/customers', {
       ...state.customers[idx],
       ...(replace_material_rates ? { replace_material_rates: true } : {}),
+      ...(replace_sites ? { replace_sites: true } : {}),
     });
   }
   return state.customers[idx];
@@ -552,22 +559,26 @@ export function syncCustomersFromFirebase(remoteCustomers: Customer[]): void {
     } else {
       const tLocal = new Date(existing.updated_at || existing.created_at || 0).getTime();
       const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
+      const localSites = Array.isArray(existing.sites) ? existing.sites : [];
+      const remoteSites = Array.isArray(rc.sites) ? rc.sites : [];
       const mergedSites = deduplicateCustomerSites(
-        Math.abs(tRemote - tLocal) > 1000
-          ? (tRemote >= tLocal
-              ? (Array.isArray(rc.sites) ? rc.sites : (existing.sites || []))
-              : (Array.isArray(existing.sites) ? existing.sites : (rc.sites || [])))
-          : [...(Array.isArray(rc.sites) ? rc.sites : []), ...(Array.isArray(existing.sites) ? existing.sites : [])]
+        tRemote >= tLocal
+          ? [...localSites, ...remoteSites]
+          : [...remoteSites, ...localSites]
       );
 
-      // Respect newest record's material_rates so deletions/edits aren't overwritten,
-      // and only merge arrays when timestamps are within 1s
+      // Union-merge material_rates across employees/devices while honoring explicit deleted_rate_ids
+      const deletedSet = new Set<string>([
+        ...(Array.isArray(existing.deleted_rate_ids) ? existing.deleted_rate_ids : []),
+        ...(Array.isArray(rc.deleted_rate_ids) ? rc.deleted_rate_ids : []),
+      ].filter((x) => typeof x === 'string' && x.trim()));
+      const mergedDeletedIds = Array.from(deletedSet).slice(-50);
       const existingRates = Array.isArray(existing.material_rates) ? existing.material_rates : [];
       const remoteRates = Array.isArray(rc.material_rates) ? rc.material_rates : [];
-      const mergedRates =
-        Math.abs(tRemote - tLocal) > 1000
-          ? deduplicateMaterialRates(tRemote >= tLocal ? remoteRates : existingRates, mergedSites)
-          : deduplicateMaterialRates([...existingRates, ...remoteRates], mergedSites);
+      const mergedRates = deduplicateMaterialRates(
+        [...existingRates, ...remoteRates].filter((r) => r && (!r.id || !deletedSet.has(String(r.id)))),
+        mergedSites
+      );
 
       if (tRemote >= tLocal) {
         map.set(rc.id, {
@@ -577,6 +588,7 @@ export function syncCustomersFromFirebase(remoteCustomers: Customer[]): void {
           business_name: (rc.business_name || rc.name || existing.business_name || existing.name || '').trim(),
           sites: mergedSites,
           material_rates: mergedRates,
+          ...(mergedDeletedIds.length > 0 ? { deleted_rate_ids: mergedDeletedIds } : {}),
         });
       } else {
         map.set(rc.id, {
@@ -586,6 +598,7 @@ export function syncCustomersFromFirebase(remoteCustomers: Customer[]): void {
           business_name: (existing.business_name || existing.name || rc.business_name || rc.name || '').trim(),
           sites: mergedSites,
           material_rates: mergedRates,
+          ...(mergedDeletedIds.length > 0 ? { deleted_rate_ids: mergedDeletedIds } : {}),
         });
       }
     }
@@ -2005,111 +2018,23 @@ function autoSyncCustomerMaterialRates(
   const custIdx = state.customers.findIndex((c) => c.id === customerId);
   if (custIdx === -1) return;
   const cust = state.customers[custIdx];
-  const existingRates = Array.isArray(cust.material_rates) ? [...cust.material_rates] : [];
-
-  const rateMap = new Map<string, any>();
-  const getRateKey = (mr: any) => {
-    const sKey = normalizeSiteKey(mr.site_name || mr.site_id);
-    const raw = (mr.particulars || mr.material || '').trim();
-    const cleanParticulars = raw.replace(/^\s*\[\s*([^\]]+?)\s*\]\s*/, '').trim().toLowerCase();
-    return `${sKey}::${cleanParticulars}`;
-  };
-
-  existingRates.forEach((mr) => {
-    if (mr && (mr.particulars || mr.material || mr.rate)) {
-      const key = getRateKey(mr);
-      const prev = rateMap.get(key);
-      const raw = (mr.particulars || mr.material || '').trim();
-      const cleanParticulars = raw.replace(/^\s*\[\s*([^\]]+?)\s*\]\s*/, '').trim();
-      let room = mr.room || 'General';
-      const bracketMatch = raw.match(/^\s*\[\s*([^\]]+?)\s*\]\s*/);
-      if (bracketMatch && room === 'General') {
-        room = bracketMatch[1].trim();
-      }
-
-      if (prev) {
-        const preferredRoom = (mr.room && mr.room !== 'General') ? mr.room : (prev.room && prev.room !== 'General') ? prev.room : room;
-        rateMap.set(key, {
-          ...prev,
-          particulars: cleanParticulars || prev.particulars,
-          material: cleanParticulars || prev.material,
-          room: preferredRoom,
-          code: mr.code || prev.code || '',
-          company_name: mr.company_name || prev.company_name || 'Showhouse',
-          rate: Number(mr.rate) || Number(prev.rate) || 0,
-        });
-      } else {
-        rateMap.set(key, {
-          ...mr,
-          particulars: cleanParticulars || mr.particulars,
-          material: cleanParticulars || mr.material,
-          room: room,
-        });
-      }
-    }
+  const now = new Date().toISOString();
+  const updatedRates = syncItemsIntoCustomerMaterialRates(cust.material_rates, items, {
+    site_id: siteId || null,
+    site_name: siteName || null,
+    sites: cust.sites,
+    deleted_rate_ids: cust.deleted_rate_ids,
+    updated_at: now,
   });
 
-  items.forEach((it) => {
-    let rawDesc = (it.item_description || '').trim();
-    if (!rawDesc) return;
-    const rate = Number(it.rate) || 0;
-    if (rate <= 0) return;
-
-    let extractedRoom: string | null = null;
-    const roomMatch = rawDesc.match(/^\s*\[\s*([^\]]+?)\s*\]\s*/);
-    if (roomMatch) {
-      extractedRoom = roomMatch[1].trim();
-      rawDesc = rawDesc.replace(/^\s*\[\s*([^\]]+?)\s*\]\s*/, '').trim();
-    }
-    const desc = rawDesc;
-    const brand = (it.brand || '').trim();
-    const rawPid = (it.product_id || '').trim();
-    const cleanPid = rawPid && !/^(prod_|p_|it_)/.test(rawPid) ? rawPid : '';
-    const itemCode = (it.code || it.item_code || cleanPid || '').trim();
-    const sId = siteId || null;
-    const sName = siteName || null;
-    const sKey = normalizeSiteKey(sName || sId);
-    const resolvedRoom = extractedRoom || ((it.colour_finish && /^(?:living|bed|master|kitchen|bath|balcony|dining|foyer|lobby|passage|common|parents|guest|kids|study|pooja|dress|safety|ceiling|tv)/i.test(it.colour_finish.trim())) ? it.colour_finish.trim() : '') || 'General';
-    const rKey = resolvedRoom.toLowerCase();
-    const mKey = desc.toLowerCase();
-    const key = `${sKey}::${rKey}::${mKey}`;
-
-    const prev = rateMap.get(key);
-    if (prev) {
-      rateMap.set(key, {
-        ...prev,
-        particulars: desc,
-        material: desc,
-        company_name: brand || prev.company_name || 'Showhouse',
-        rate: rate,
-        room: (prev.room && prev.room !== 'General') ? prev.room : resolvedRoom,
-        code: itemCode || prev.code || '',
-        site_id: sId || prev.site_id,
-        site_name: sName || prev.site_name,
-      });
-    } else {
-      rateMap.set(key, {
-        id: `mr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        site_id: sId,
-        site_name: sName,
-        material: desc,
-        particulars: desc,
-        room: resolvedRoom,
-        code: itemCode,
-        company_name: brand || 'Showhouse',
-        rate: rate,
-      });
-    }
-  });
-
-  const updatedRates = deduplicateMaterialRates(Array.from(rateMap.values()), cust.sites);
   state.customers[custIdx] = {
     ...cust,
     material_rates: updatedRates,
-    updated_at: new Date().toISOString(),
+    updated_at: now,
   };
   saveState(state);
-  persistCustomerToServer(state.customers[custIdx], true).catch(() => {});
+  // Non-destructive merge (false) so other employees' or sites' material rates are NEVER wiped
+  persistCustomerToServer(state.customers[custIdx], false).catch(() => {});
 }
 
 export function createQuotation(

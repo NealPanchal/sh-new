@@ -105,6 +105,7 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
           site_incharge: s.contact_person?.trim() || undefined,
           phone: s.phone?.trim() || undefined,
           created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
           is_active: true,
         }))
     );
@@ -122,6 +123,7 @@ export function CustomerFormModal({ editId, onClose }: CustomerFormModalProps) {
           site_incharge: undefined,
           phone: undefined,
           created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
           is_active: true,
         },
       ];

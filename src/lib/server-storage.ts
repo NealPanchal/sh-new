@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { deduplicateMaterialRates } from './utils';
+import { deduplicateMaterialRates, deduplicateCustomerSites } from './utils';
 import {
   saveDocToFirestoreRest,
   fetchDocFromFirestoreRest,
@@ -397,21 +397,24 @@ function normalizeAndMergeWithLocal(filename: string, remoteData: any, fromCloud
       if (!existing) {
         map.set(rc.id, rc);
       } else {
-        const mergedSites =
-          Array.isArray(rc.sites) && rc.sites.length > 0
-            ? rc.sites
-            : Array.isArray(existing.sites) && existing.sites.length > 0
-            ? existing.sites
-            : [];
         const tLocal = new Date(existing.updated_at || existing.created_at || 0).getTime();
         const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
         const base = tRemote >= tLocal ? { ...existing, ...rc } : { ...rc, ...existing };
-        // Respect newest updated_at rates rather than resurrecting deleted items
-        const newerRates =
+        const mergedSites = deduplicateCustomerSites(
           tRemote >= tLocal
-            ? (Array.isArray(rc.material_rates) ? rc.material_rates : existing.material_rates)
-            : (Array.isArray(existing.material_rates) ? existing.material_rates : rc.material_rates);
-        const mergedRates = Array.isArray(newerRates) ? deduplicateMaterialRates(newerRates, mergedSites) : [];
+            ? [...(Array.isArray(existing.sites) ? existing.sites : []), ...(Array.isArray(rc.sites) ? rc.sites : [])]
+            : [...(Array.isArray(rc.sites) ? rc.sites : []), ...(Array.isArray(existing.sites) ? existing.sites : [])]
+        );
+        const deletedIdsSet = new Set<string>([
+          ...(Array.isArray(existing.deleted_rate_ids) ? existing.deleted_rate_ids : []),
+          ...(Array.isArray(rc.deleted_rate_ids) ? rc.deleted_rate_ids : []),
+        ].filter((id) => typeof id === 'string' && id.trim()));
+        const mergedDeletedIds = Array.from(deletedIdsSet).slice(-50);
+        const unionRates = [
+          ...(Array.isArray(existing.material_rates) ? existing.material_rates : []),
+          ...(Array.isArray(rc.material_rates) ? rc.material_rates : []),
+        ].filter((r) => r && (!r.id || !deletedIdsSet.has(String(r.id))));
+        const mergedRates = deduplicateMaterialRates(unionRates, mergedSites);
         map.set(rc.id, {
           ...base,
           name: (base.name || base.business_name || base.contact_person || 'Customer').trim(),
@@ -420,6 +423,7 @@ function normalizeAndMergeWithLocal(filename: string, remoteData: any, fromCloud
           contact_person: (base.contact_person || base.name || 'Customer').trim(),
           sites: mergedSites,
           material_rates: mergedRates,
+          ...(mergedDeletedIds.length > 0 ? { deleted_rate_ids: mergedDeletedIds } : {}),
         });
       }
     }

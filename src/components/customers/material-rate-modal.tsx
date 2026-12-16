@@ -51,6 +51,7 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
     : [];
 
   const [rates, setRates] = useState<CustomerMaterialRate[]>(initialRates);
+  const [deletedRateIds, setDeletedRateIds] = useState<string[]>([]);
   const [selectedRateIds, setSelectedRateIds] = useState<Set<string>>(new Set());
   const [activeSiteFilter, setActiveSiteFilter] = useState<string>('all');
   const [transportCharges, setTransportCharges] = useState(
@@ -90,18 +91,21 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
       code: '',
       company_name: '',
       rate: 0,
+      updated_at: new Date().toISOString(),
     };
 
     setRates((prev) => [...prev, newRow]);
   };
 
   const handleUpdateRow = (id: string, field: keyof CustomerMaterialRate, value: any) => {
+    const now = new Date().toISOString();
     setRates((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, [field]: value } : r))
+      prev.map((r) => (r.id === id ? { ...r, [field]: value, updated_at: now } : r))
     );
   };
 
   const handleRemoveRow = (id: string) => {
+    setDeletedRateIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
     setRates((prev) => prev.filter((r) => r.id !== id));
     setSelectedRateIds((prev) => {
       const next = new Set(prev);
@@ -133,6 +137,8 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
       return;
     }
     const count = selectedRateIds.size;
+    const removedIds = Array.from(selectedRateIds);
+    setDeletedRateIds((prev) => Array.from(new Set([...prev, ...removedIds])));
     setRates((prev) => prev.filter((r) => !selectedRateIds.has(r.id)));
     setSelectedRateIds(new Set());
     showToast(`Removed ${count} selected rate(s)`, 'info');
@@ -204,7 +210,8 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
       };
 
       const { persistCustomerToServer } = await import('@/lib/demo-store');
-      const syncRes = await persistCustomerToServer(payloadToSave, true);
+      // Pass explicit deletedRateIds so other employees' newly added selections are merged, NEVER wiped
+      const syncRes = await persistCustomerToServer(payloadToSave, deletedRateIds);
       if (!syncRes.success) {
         throw new Error(syncRes.error || 'Failed to save customer selections to server');
       }
@@ -215,7 +222,6 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
         material_rates: savedCust.material_rates ?? deduped,
         transportation_charges: savedCust.transportation_charges ?? tc,
         selection_charges: savedCust.selection_charges ?? sc,
-        replace_material_rates: true,
         skipServerSync: true,
       });
 

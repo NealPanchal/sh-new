@@ -17,8 +17,9 @@ import {
   safeWriteDataFileAsync,
   syncFromFirestoreIfCold,
   readRuntimeTmpDataFile,
+  invalidateDataCache,
 } from '@/lib/server-storage';
-import { sortChallansByNumber } from '@/lib/utils';
+import { sortChallansByNumber, deduplicateCustomerSites, syncItemsIntoCustomerMaterialRates } from '@/lib/utils';
 import {
   recordAuditLog,
   hasActiveCreditException,
@@ -661,11 +662,20 @@ export async function GET(req: NextRequest) {
         }
       }
     }
-    return NextResponse.json({
-      success: true,
-      next_challan_number: computeNextUniqueChallanNumber(activeWithLocks, prefix, targetDate),
-      next_pi_number: computeNextUniquePINumber(activeWithLocks, targetDate),
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        next_challan_number: computeNextUniqueChallanNumber(activeWithLocks, prefix, targetDate),
+        next_pi_number: computeNextUniquePINumber(activeWithLocks, targetDate),
+      },
+      {
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          Pragma: 'no-cache',
+          Expires: '0',
+        },
+      }
+    );
   }
 
   list = sortChallansByNumber(
@@ -1519,6 +1529,64 @@ export async function POST(req: NextRequest) {
         }
       } catch (cascadeErr) {
         console.warn('Challan number cascade note:', cascadeErr);
+      }
+    }
+
+    // Non-destructively sync challan materials & site address back into customers.json on the server
+    if (finalRecord.customer_id && !finalRecord.is_deleted && finalRecord.status !== 'void' && finalRecord.status !== 'cancelled') {
+      try {
+        invalidateDataCache('customers.json');
+        await syncFromFirestoreIfCold('customers.json', [], true);
+        const { getAllCustomers, saveCustomersAsync } = await import('@/lib/server-accounting');
+        const allCusts = [...getAllCustomers()];
+        const cIdx = allCusts.findIndex(
+          (c) =>
+            c.id === finalRecord.customer_id ||
+            (finalRecord.customer_name &&
+              (c.name?.trim().toLowerCase() === finalRecord.customer_name.trim().toLowerCase() ||
+                c.business_name?.trim().toLowerCase() === finalRecord.customer_name.trim().toLowerCase()))
+        );
+        if (cIdx >= 0) {
+          const cust = allCusts[cIdx];
+          const chAddr = (finalRecord.delivery_address || finalRecord.customer_address || '').trim();
+          const chSiteName = (finalRecord.site_name || '').trim();
+          const updatedSites =
+            chSiteName && chSiteName !== 'All Sites'
+              ? deduplicateCustomerSites([
+                  ...(Array.isArray(cust.sites) ? cust.sites : []),
+                  {
+                    id: finalRecord.site_id || `site_${cust.id}_${Date.now()}`,
+                    customer_id: cust.id,
+                    site_name: chSiteName,
+                    site_address: chAddr || cust.delivery_address || 'Thane (W)',
+                    ...(finalRecord.site_incharge ? { contact_person: finalRecord.site_incharge, site_incharge: finalRecord.site_incharge } : {}),
+                    ...(finalRecord.site_incharge_phone ? { phone: finalRecord.site_incharge_phone } : {}),
+                    updated_at: now,
+                    created_at: finalRecord.created_at || now,
+                    is_active: true,
+                  },
+                ])
+              : cust.sites;
+
+          const mergedRates = syncItemsIntoCustomerMaterialRates(cust.material_rates, finalRecord.items || [], {
+            site_id: finalRecord.site_id || null,
+            site_name: chSiteName || null,
+            sites: updatedSites || cust.sites,
+            deleted_rate_ids: cust.deleted_rate_ids,
+            updated_at: now,
+          });
+
+          allCusts[cIdx] = {
+            ...cust,
+            ...(updatedSites ? { sites: updatedSites } : {}),
+            material_rates: mergedRates,
+            updated_at: now,
+          };
+          await saveCustomersAsync(allCusts);
+          invalidateDataCache('customers.json');
+        }
+      } catch (custSyncErr) {
+        console.warn('Challan -> customer material/site sync note:', custSyncErr);
       }
     }
 

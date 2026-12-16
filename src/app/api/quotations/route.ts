@@ -4,7 +4,7 @@ import { getAllQuotations, saveQuotationsAsync, getAllCustomers } from '@/lib/se
 import { syncFromFirestoreIfCold, invalidateDataCache } from '@/lib/server-storage';
 import { saveDocToFirestoreRest, deleteDocFromFirestoreRest } from '@/lib/server-firestore';
 import { Quotation } from '@/types';
-import { deduplicateMaterialRates, normalizeSiteKey } from '@/lib/utils';
+import { deduplicateCustomerSites, syncItemsIntoCustomerMaterialRates } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -162,8 +162,10 @@ export async function POST(req: NextRequest) {
     // Auto-sync quoted items AND quotation reference onto customer's profile
     try {
       const qList: Quotation[] = savedQuoteList;
+      invalidateDataCache('customers.json');
+      await syncFromFirestoreIfCold('customers.json', [], true);
       const { getAllCustomers, saveCustomersAsync } = await import('@/lib/server-accounting');
-      const allCusts = getAllCustomers();
+      const allCusts = [...getAllCustomers()];
       let custsChanged = false;
 
       qList.forEach((q) => {
@@ -177,7 +179,6 @@ export async function POST(req: NextRequest) {
         if (cIdx === -1) return;
 
         const cust = allCusts[cIdx];
-        // Save quotation reference onto customer profile
         const existingProfileQuotes = Array.isArray(cust.quotations) ? [...cust.quotations] : [];
         const profileQuoteSummary = {
           id: q.id,
@@ -199,120 +200,36 @@ export async function POST(req: NextRequest) {
           existingProfileQuotes.unshift(profileQuoteSummary);
         }
 
-        if (!Array.isArray(q.items) || q.items.length === 0) {
-          allCusts[cIdx] = {
-            ...cust,
-            quotations: existingProfileQuotes,
-            updated_at: new Date().toISOString(),
-          };
-          custsChanged = true;
-          return;
-        }
-        const existingRates = Array.isArray(cust.material_rates) ? [...cust.material_rates] : [];
-        const rateMap = new Map<string, any>();
-        const getRateKey = (mr: any) => {
-          const sKey = normalizeSiteKey(mr.site_name || mr.site_id);
-          const raw = (mr.particulars || mr.material || '').trim();
-          const cleanParticulars = raw.replace(/^\s*\[\s*([^\]]+?)\s*\]\s*/, '').trim().toLowerCase();
-          let r = (mr.room || 'general').trim().toLowerCase();
-          const bracketMatch = raw.match(/^\s*\[\s*([^\]]+?)\s*\]\s*/);
-          if (bracketMatch && r === 'general') {
-            r = bracketMatch[1].trim().toLowerCase();
-          }
-          return `${sKey}::${r}::${cleanParticulars}`;
-        };
+        const mergedRates =
+          Array.isArray(q.items) && q.items.length > 0
+            ? syncItemsIntoCustomerMaterialRates(cust.material_rates, q.items, {
+                site_id: q.site_id || null,
+                site_name: q.site_name || null,
+                sites: cust.sites,
+                deleted_rate_ids: cust.deleted_rate_ids,
+              })
+            : cust.material_rates;
 
-        existingRates.forEach((mr: any) => {
-          if (mr && (mr.particulars || mr.material || mr.rate)) {
-            const key = getRateKey(mr);
-            const prev = rateMap.get(key);
-            const raw = (mr.particulars || mr.material || '').trim();
-            const cleanParticulars = raw.replace(/^\s*\[\s*([^\]]+?)\s*\]\s*/, '').trim();
-            let room = mr.room || 'General';
-            const bracketMatch = raw.match(/^\s*\[\s*([^\]]+?)\s*\]\s*/);
-            if (bracketMatch && room === 'General') {
-              room = bracketMatch[1].trim();
-            }
-
-            if (prev) {
-              const preferredRoom = (mr.room && mr.room !== 'General') ? mr.room : (prev.room && prev.room !== 'General') ? prev.room : room;
-              rateMap.set(key, {
-                ...prev,
-                particulars: cleanParticulars || prev.particulars,
-                material: cleanParticulars || prev.material,
-                room: preferredRoom,
-                code: mr.code || prev.code || '',
-                company_name: mr.company_name || prev.company_name || 'Showhouse',
-                rate: Number(mr.rate) || Number(prev.rate) || 0,
-              });
-            } else {
-              rateMap.set(key, {
-                ...mr,
-                particulars: cleanParticulars || mr.particulars,
-                material: cleanParticulars || mr.material,
-                room: room,
-              });
-            }
-          }
-        });
-
-        q.items.forEach((it) => {
-          let rawDesc = (it.item_description || '').trim();
-          if (!rawDesc) return;
-          const rate = Number(it.rate) || 0;
-          if (rate <= 0) return;
-
-          let extractedRoom: string | null = null;
-          const roomMatch = rawDesc.match(/^\s*\[\s*([^\]]+?)\s*\]\s*/);
-          if (roomMatch) {
-            extractedRoom = roomMatch[1].trim();
-            rawDesc = rawDesc.replace(/^\s*\[\s*([^\]]+?)\s*\]\s*/, '').trim();
-          }
-
-          const desc = rawDesc;
-          const brand = (it.brand || '').trim();
-          const rawPid = (it.product_id || '').trim();
-          const cleanPid = rawPid && !/^(prod_|p_|it_)/.test(rawPid) ? rawPid : '';
-          const itemCode = ((it as any).code || (it as any).item_code || cleanPid || '').trim();
-          const sId = q.site_id || null;
-          const sName = q.site_name || null;
-          const sKey = normalizeSiteKey(sName || sId);
-          const rKey = (extractedRoom || 'General').toLowerCase();
-          const mKey = desc.toLowerCase();
-          const key = `${sKey}::${rKey}::${mKey}`;
-
-          const prev = rateMap.get(key);
-          if (prev) {
-            rateMap.set(key, {
-              ...prev,
-              particulars: desc,
-              material: desc,
-              company_name: brand || prev.company_name || 'Showhouse',
-              rate: rate,
-              room: (prev.room && prev.room !== 'General') ? prev.room : (extractedRoom || prev.room || 'General'),
-              code: itemCode || prev.code || '',
-              site_id: sId || prev.site_id,
-              site_name: sName || prev.site_name,
-            });
-          } else {
-            rateMap.set(key, {
-              id: `mr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-              site_id: sId,
-              site_name: sName,
-              material: desc,
-              particulars: desc,
-              room: extractedRoom || 'General',
-              code: itemCode,
-              company_name: brand || 'Showhouse',
-              rate: rate,
-            });
-          }
-        });
+        const updatedSites =
+          q.site_name && q.site_name !== 'All Sites'
+            ? deduplicateCustomerSites([
+                ...(Array.isArray(cust.sites) ? cust.sites : []),
+                {
+                  id: q.site_id || `site_${cust.id}_${Date.now()}`,
+                  customer_id: cust.id,
+                  site_name: q.site_name,
+                  site_address: cust.delivery_address || 'Thane (W)',
+                  is_active: true,
+                  created_at: q.created_at || new Date().toISOString(),
+                },
+              ])
+            : cust.sites;
 
         allCusts[cIdx] = {
           ...cust,
           quotations: existingProfileQuotes,
-          material_rates: deduplicateMaterialRates(Array.from(rateMap.values()), cust.sites),
+          ...(mergedRates ? { material_rates: mergedRates } : {}),
+          ...(updatedSites ? { sites: updatedSites } : {}),
           updated_at: new Date().toISOString(),
         };
         custsChanged = true;

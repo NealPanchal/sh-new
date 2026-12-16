@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
-import { getAllCustomers, saveCustomers, saveCustomersAsync, recordAuditLog } from '@/lib/server-accounting';
-import { syncFromFirestoreIfCold } from '@/lib/server-storage';
+import { getAllCustomers, saveCustomers, saveCustomersAsync, getCustomerSites, saveCustomerSites, recordAuditLog } from '@/lib/server-accounting';
+import { syncFromFirestoreIfCold, safeWriteDataFileAsync } from '@/lib/server-storage';
 import { fetchDocFromSupabase } from '@/lib/server-supabase';
-import { Customer } from '@/types';
-import { deduplicateMaterialRates, deduplicateCustomerSites } from '@/lib/utils';
+import { Customer, CustomerSite } from '@/types';
+import { deduplicateMaterialRates, deduplicateCustomerSites, normalizeSiteKey } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -179,12 +179,77 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const customers = getAllCustomers();
-    const custId =
-      id || `cust_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const now = new Date().toISOString();
+    const customers = [...getAllCustomers()];
 
-    const existingIdx = customers.findIndex((c) => c.id === custId);
+    // Non-destructively hydrate latest cloud all_customers BEFORE merging so warm Lambdas never drop rates or sites
+    try {
+      const supaDoc = await fetchDocFromSupabase('customers', 'all_customers').catch(() => null);
+      if (supaDoc && Array.isArray(supaDoc.list) && supaDoc.list.length > 0) {
+        const byId = new Map<string, Customer>();
+        for (const c of customers) {
+          if (c && c.id) byId.set(c.id, c);
+        }
+        for (const rc of supaDoc.list as Customer[]) {
+          if (!rc || !rc.id || rc.id === 'all_customers') continue;
+          const existingC = byId.get(rc.id);
+          if (!existingC) {
+            byId.set(rc.id, rc);
+          } else {
+            const tExist = new Date(existingC.updated_at || existingC.created_at || 0).getTime();
+            const tRc = new Date(rc.updated_at || rc.created_at || 0).getTime();
+            const mergedSites = deduplicateCustomerSites(
+              tRc >= tExist
+                ? [...(existingC.sites || []), ...(rc.sites || [])]
+                : [...(rc.sites || []), ...(existingC.sites || [])]
+            );
+            const delSet = new Set<string>([
+              ...(Array.isArray(existingC.deleted_rate_ids) ? existingC.deleted_rate_ids : []),
+              ...(Array.isArray(rc.deleted_rate_ids) ? rc.deleted_rate_ids : []),
+            ].filter((x) => typeof x === 'string' && x.trim()));
+            const mergedRates = deduplicateMaterialRates(
+              [...(existingC.material_rates || []), ...(rc.material_rates || [])].filter(
+                (r) => r && (!r.id || !delSet.has(String(r.id)))
+              ),
+              mergedSites
+            );
+            const base = tRc >= tExist ? { ...existingC, ...rc } : { ...rc, ...existingC };
+            byId.set(rc.id, {
+              ...base,
+              sites: mergedSites,
+              material_rates: mergedRates,
+              ...(delSet.size > 0 ? { deleted_rate_ids: Array.from(delSet).slice(-50) } : {}),
+            });
+          }
+        }
+        customers.length = 0;
+        customers.push(...Array.from(byId.values()));
+      }
+    } catch {}
+
+    const now = new Date().toISOString();
+    let custId =
+      id || `cust_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
+    let existingIdx = customers.findIndex((c) => c.id === custId);
+    // When creating a brand-new customer without explicit id, prevent accidental duplicate party records
+    if (existingIdx === -1 && !id) {
+      const normNewName = custName.toLowerCase().replace(/\s+/g, ' ').trim();
+      const normNewPhone = (phone || '').replace(/\D/g, '');
+      const dupIdx = customers.findIndex((c) => {
+        if (!c || c.is_active === false) return false;
+        const cName = (c.business_name || c.name || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        if (!cName || cName !== normNewName) return false;
+        const cPhone = (c.phone || '').replace(/\D/g, '');
+        if (normNewPhone && cPhone) return normNewPhone === cPhone;
+        const cCreator = (c.created_by || '').toLowerCase().trim();
+        return Boolean(cCreator && cCreator === operatorUsername.toLowerCase().trim());
+      });
+      if (dupIdx >= 0) {
+        existingIdx = dupIdx;
+        custId = customers[dupIdx].id;
+      }
+    }
+
     const prevRecord = existingIdx >= 0 ? customers[existingIdx] : null;
 
     const assignedCreator = (
@@ -208,21 +273,48 @@ export async function POST(req: NextRequest) {
     const incomingBilling = billing_address !== undefined ? (billing_address || '').trim() : (prevRecord?.billing_address || '').trim();
     const incomingDelivery = delivery_address !== undefined ? (delivery_address || '').trim() : (prevRecord?.delivery_address || '').trim();
 
+    const prevSites: CustomerSite[] = Array.isArray(prevRecord?.sites) ? prevRecord.sites : [];
+    const normalizedIncomingSites: CustomerSite[] = Array.isArray(sites)
+      ? sites.map((s: any, idx: number) => {
+          const sName = (s.site_name || s.name || `Site ${idx + 1}`).trim();
+          const sAddr = (s.site_address || s.location || incomingDelivery || incomingBilling || 'Thane (W)').trim();
+          const sContact = (s.contact_person || s.site_incharge || '').trim() || undefined;
+          const sPhone = (s.phone || s.incharge_phone || '').trim() || undefined;
+          const prevMatch = prevSites.find(
+            (ps) =>
+              (s.id && ps.id === s.id) ||
+              (normalizeSiteKey(ps.site_name || ps.name) && normalizeSiteKey(ps.site_name || ps.name) === normalizeSiteKey(sName))
+          );
+          const changed =
+            !prevMatch ||
+            (prevMatch.site_address || '').trim() !== sAddr ||
+            (prevMatch.contact_person || '').trim() !== (sContact || '') ||
+            (prevMatch.phone || '').trim() !== (sPhone || '');
+          return {
+            ...s,
+            id: prevMatch?.id || s.id || `site_${custId}_${idx + 1}`,
+            customer_id: custId,
+            site_name: sName,
+            name: sName,
+            site_address: sAddr,
+            location: sAddr,
+            contact_person: sContact,
+            site_incharge: sContact,
+            phone: sPhone,
+            updated_at: changed ? now : (s.updated_at || prevMatch?.updated_at || now),
+            is_active: s.is_active !== false,
+          } as CustomerSite;
+        })
+      : [];
+
     const resolvedSites = Array.isArray(sites)
       ? deduplicateCustomerSites(
-          sites.map((s: any, idx: number) => ({
-            ...s,
-            id: s.id || `site_${custId}_${idx + 1}`,
-            customer_id: custId,
-            site_name: s.site_name || s.name || `Site ${idx + 1}`,
-            site_address: s.site_address || s.location || incomingDelivery || incomingBilling || 'Thane (W)',
-            contact_person: s.contact_person || s.site_incharge || undefined,
-            phone: s.phone || s.incharge_phone || undefined,
-            is_active: s.is_active !== false,
-          }))
+          body.replace_sites === true
+            ? normalizedIncomingSites
+            : [...prevSites, ...normalizedIncomingSites]
         )
-      : prevRecord && Array.isArray(prevRecord.sites) && prevRecord.sites.length > 0
-      ? deduplicateCustomerSites(prevRecord.sites)
+      : prevSites.length > 0
+      ? deduplicateCustomerSites(prevSites)
       : undefined;
 
     const primarySiteAddress = resolvedSites?.[0]?.site_address?.trim() || '';
@@ -263,17 +355,25 @@ export async function POST(req: NextRequest) {
       transportation_charges: transportation_charges !== undefined ? transportation_charges : prevRecord?.transportation_charges ?? null,
       selection_charges: selection_charges !== undefined ? selection_charges : prevRecord?.selection_charges ?? null,
       sites: resolvedSites,
-      material_rates: (() => {
-        const prevRates = existingIdx >= 0 && Array.isArray(customers[existingIdx].material_rates)
-          ? customers[existingIdx].material_rates!
-          : [];
-        if (body.replace_material_rates === true && Array.isArray(material_rates)) {
-          return deduplicateMaterialRates(material_rates, resolvedSites);
-        }
-        if (!Array.isArray(material_rates)) return deduplicateMaterialRates(prevRates, resolvedSites);
-        if (material_rates.length === 0) return deduplicateMaterialRates(prevRates, resolvedSites);
+      quotations: prevRecord?.quotations || body.quotations,
+      ...(() => {
+        const deletedIdSet = new Set<string>([
+          ...(Array.isArray(prevRecord?.deleted_rate_ids) ? prevRecord.deleted_rate_ids : []),
+          ...(Array.isArray(body.deleted_rate_ids) ? body.deleted_rate_ids : []),
+        ].filter((x) => typeof x === 'string' && x.trim()));
+        const deletedIdsBounded = Array.from(deletedIdSet).slice(-50);
 
-        return deduplicateMaterialRates([...prevRates, ...material_rates], resolvedSites);
+        const prevRates = (Array.isArray(prevRecord?.material_rates) ? prevRecord.material_rates : []).filter(
+          (r) => r && (!r.id || !deletedIdSet.has(String(r.id)))
+        );
+        const incomingRates = (Array.isArray(material_rates) ? material_rates : []).filter(
+          (r: any) => r && (!r.id || !deletedIdSet.has(String(r.id)))
+        );
+
+        return {
+          material_rates: deduplicateMaterialRates([...prevRates, ...incomingRates], resolvedSites),
+          ...(deletedIdsBounded.length > 0 ? { deleted_rate_ids: deletedIdsBounded } : {}),
+        };
       })(),
       is_active: true,
       created_at: existingIdx >= 0 ? customers[existingIdx].created_at : now,
@@ -286,21 +386,27 @@ export async function POST(req: NextRequest) {
       customers.push(record);
     }
 
-    // Non-destructively merge latest cloud all_customers before saving so concurrent Lambdas never drop customers
-    try {
-      const supaDoc = await fetchDocFromSupabase('customers', 'all_customers').catch(() => null);
-      if (supaDoc && Array.isArray(supaDoc.list)) {
-        const currentIds = new Set(customers.map((c) => c.id));
-        for (const existingC of supaDoc.list) {
-          if (existingC?.id && existingC.id !== record.id && !currentIds.has(existingC.id)) {
-            customers.push(existingC);
-            currentIds.add(existingC.id);
-          }
-        }
-      }
-    } catch {}
-
     await saveCustomersAsync(customers);
+
+    // Sync updated site addresses & contacts to customer_sites.json so GET /api/sites never serves stale addresses
+    if (Array.isArray(resolvedSites) && resolvedSites.length > 0) {
+      try {
+        await syncFromFirestoreIfCold('customer_sites.json', [], true);
+        const existingGlobalSites = getCustomerSites();
+        const custOtherSites = existingGlobalSites.filter((s) => s.customer_id !== record.id);
+        const custUpdatedSites = body.replace_sites === true
+          ? resolvedSites.map((rs) => ({ ...rs, customer_id: record.id }))
+          : deduplicateCustomerSites([
+              ...existingGlobalSites.filter((s) => s.customer_id === record.id),
+              ...resolvedSites.map((rs) => ({ ...rs, customer_id: record.id })),
+            ]);
+        const nextAllSites = [...custOtherSites, ...custUpdatedSites];
+        saveCustomerSites(nextAllSites);
+        await safeWriteDataFileAsync('customer_sites.json', nextAllSites).catch(() => {});
+      } catch (siteSyncErr) {
+        console.warn('Customer sites sync note:', siteSyncErr);
+      }
+    }
 
     recordAuditLog({
       entity_type: 'customer',

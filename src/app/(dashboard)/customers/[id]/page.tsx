@@ -135,63 +135,82 @@ export default function CustomerDetailPage() {
       return clean.toLowerCase().replace(/\s+/g, ' ').trim();
     };
 
-    // Sites where the customer already has real saved selection items -> NEVER generate "Challan Selection" duplicates
-    const sitesWithSavedSelections = new Set<string>();
-    baseRates.forEach((r) => {
-      const rRoom = (r.room || '').trim().toLowerCase();
-      if (rRoom === 'challan selection') return;
-      const rSiteKey = normalizeSiteKey(r.site_name || r.site_id || '') || 'site_1';
-      sitesWithSavedSelections.add(rSiteKey);
-    });
-
-    const hasSavedMatch = (siteLbl: string | undefined, codeVal: string, descVal: string) => {
+    const hasSavedMatch = (siteLbl: string | undefined, codeVal: string, descVal: string, extraList: CustomerMaterialRate[] = []) => {
       const sKey = normalizeSiteKey(siteLbl || '') || 'site_1';
       const cKey = (codeVal || '').toLowerCase().replace(/[^a-z0-9]/g, '');
       const dKey = normalizeItemDesc(descVal);
-      return baseRates.some((r) => {
+      const pool = extraList.length > 0 ? [...baseRates, ...extraList] : baseRates;
+      return pool.some((r) => {
         const rSite = normalizeSiteKey(r.site_name || r.site_id || '') || 'site_1';
         if (sKey && rSite && sKey !== rSite) return false;
         const rCode = (r.code || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (cKey && cKey !== '—' && rCode && cKey === rCode) return true;
+        if (cKey && cKey !== '—' && cKey !== 'general' && rCode && cKey === rCode) return true;
         const rDesc = normalizeItemDesc(r.particulars || r.material || '');
         return Boolean(dKey && rDesc && dKey === rDesc);
       });
     };
 
-    // Only backfill "Challan Selection" for direct challans on sites where NO material selection exists yet
-    const challanDerivedRates: CustomerMaterialRate[] = [];
+    // Derive any quotation or challan selection items missing from baseRates per-item (never hide an entire site)
+    const derivedRates: CustomerMaterialRate[] = [];
     challans.forEach((c) => {
       if (c.is_deleted || c.status === 'void' || c.status === 'cancelled') return;
       const siteLabel = (c.site_name || '').trim() || undefined;
-      const cSiteKey = normalizeSiteKey(siteLabel || c.site_id || '') || 'site_1';
-      if (sitesWithSavedSelections.has(cSiteKey)) return;
 
       (c.items || []).forEach((it, idx) => {
         const rawDesc = (it.item_description || '').trim();
         if (!rawDesc) return;
+        const rate = Number(it.rate) || 0;
+        if (rate <= 0) return;
         const cleanDesc = rawDesc.replace(/^\s*\[[^\]]+\]\s*/, '').trim();
         const codeStr = (it.code || it.item_code || it.product_id || '').trim() || '—';
-        if (hasSavedMatch(siteLabel, codeStr, rawDesc)) return;
-        challanDerivedRates.push({
+        if (hasSavedMatch(siteLabel, codeStr, rawDesc, derivedRates)) return;
+        derivedRates.push({
           id: `chrate_${c.id}_${it.id || idx}`,
           material: cleanDesc || rawDesc,
           room: 'Challan Selection',
           particulars: cleanDesc || rawDesc,
           code: codeStr,
           company_name: (it.brand || '').trim() || 'Showhouse',
-          rate: Number(it.rate) || 0,
+          rate,
           site_id: c.site_id || null,
           site_name: siteLabel || null,
         });
       });
     });
+
+    quotations.forEach((q) => {
+      if ((q as any).is_deleted) return;
+      const siteLabel = (q.site_name || '').trim() || undefined;
+      (q.items || []).forEach((it, idx) => {
+        const rawDesc = (it.item_description || '').trim();
+        if (!rawDesc) return;
+        const rate = Number(it.rate) || 0;
+        if (rate <= 0) return;
+        const bracketMatch = rawDesc.match(/^\s*\[\s*([^\]]+?)\s*\]\s*/);
+        const cleanDesc = rawDesc.replace(/^\s*\[[^\]]+\]\s*/, '').trim();
+        const codeStr = ((it as any).code || (it as any).item_code || it.product_id || '').trim() || '—';
+        if (hasSavedMatch(siteLabel, codeStr, rawDesc, derivedRates)) return;
+        derivedRates.push({
+          id: `qrate_${q.id}_${it.id || idx}`,
+          material: cleanDesc || rawDesc,
+          room: bracketMatch ? bracketMatch[1].trim() : 'General',
+          particulars: cleanDesc || rawDesc,
+          code: codeStr,
+          company_name: (it.brand || '').trim() || 'Showhouse',
+          rate,
+          site_id: q.site_id || null,
+          site_name: siteLabel || null,
+        });
+      });
+    });
+
     return sortItemsRoomWise(
-      deduplicateMaterialRates([...baseRates, ...challanDerivedRates], customer?.sites).map((r) => ({
+      deduplicateMaterialRates([...baseRates, ...derivedRates], customer?.sites).map((r) => ({
         ...r,
         item_description: r.particulars || r.material || '',
       }))
     ).map(({ item_description: _ignored, ...rest }) => rest as CustomerMaterialRate);
-  }, [customer?.material_rates, customer?.sites, challans]);
+  }, [customer?.material_rates, customer?.sites, challans, quotations]);
 
   const displayedRates: CustomerMaterialRate[] = useMemo(() => {
     if (activeSiteFilter === 'all') return materialRates;
@@ -230,10 +249,11 @@ export default function CustomerDetailPage() {
     const updatedCust = updateCustomer(customer.id, {
       sites: remaining,
       delivery_address: nextDelivery,
+      replace_sites: true,
       skipServerSync: true,
     });
     if (updatedCust) {
-      const syncRes = await store.persistCustomerToServer(updatedCust);
+      const syncRes = await store.persistCustomerToServer({ ...updatedCust, replace_sites: true } as any);
       if (!syncRes.success) {
         showToast(syncRes.error || 'Failed to update site on server', 'error');
         return;
@@ -269,22 +289,23 @@ export default function CustomerDetailPage() {
     if (!customer || selectedRateIds.size === 0) return;
     if (!confirm(`Are you sure you want to delete ${selectedRateIds.size} material rate(s)?`)) return;
 
-    const remaining = materialRates.filter(
-      (mr) => !selectedRateIds.has(mr.id) && !String(mr.id || '').startsWith('chrate_')
+    const idsToDelete = Array.from(selectedRateIds).map(String);
+    const remaining = (customer.material_rates || []).filter(
+      (mr) => !selectedRateIds.has(mr.id)
     );
     const updatedCust = updateCustomer(customer.id, {
       material_rates: remaining,
-      replace_material_rates: true,
+      deleted_rate_ids: Array.from(new Set([...(customer.deleted_rate_ids || []), ...idsToDelete])).slice(-50),
       skipServerSync: true,
     });
     if (updatedCust) {
-      const syncRes = await store.persistCustomerToServer(updatedCust, true);
+      const syncRes = await store.persistCustomerToServer(updatedCust, idsToDelete);
       if (!syncRes.success) {
         showToast(syncRes.error || 'Failed to delete selected rates on server', 'error');
         return;
       }
       if (syncRes.customer) {
-        updateCustomer(customer.id, { ...syncRes.customer, replace_material_rates: true, skipServerSync: true });
+        updateCustomer(customer.id, { ...syncRes.customer, skipServerSync: true });
       }
     }
     setSelectedRateIds(new Set());

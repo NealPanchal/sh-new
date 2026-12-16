@@ -40,6 +40,7 @@ import {
   printInternalChallanPDF,
 } from '@/lib/pdf';
 import { ChallanGoodsReturnModal } from '@/components/challans/challan-goods-return-modal';
+import { getPendingSyncChallanIds, saveChallanToFirebase } from '@/lib/firebase-service';
 import {
   openWhatsApp,
   generateShareMessage,
@@ -404,100 +405,153 @@ export default function ChallanDetailPage() {
     );
   }
 
-  const handlePrint = (typeOverride?: 'DELIVERY CHALLAN' | 'PROFORMA INVOICE') => {
+  const ensureServerConfirmedForOutput = async (): Promise<Challan | null> => {
+    if (!challan) return null;
+    const isPending = getPendingSyncChallanIds().includes(challan.id);
+    if (!isPending) return challan;
+
+    try {
+      const resolved = await saveChallanToFirebase(challan);
+      const savedOk = Boolean((resolved as any)?.__serverSaved);
+      if (!savedOk) {
+        showToast(
+          'Cannot print or share while cloud sync is pending — check internet & sync first so two staff members never get the same Challan No.',
+          'error'
+        );
+        return null;
+      }
+      if (resolved && resolved.id) {
+        if (resolved.challan_number !== challan.challan_number) {
+          showToast(
+            `Confirmed unique server Challan No: ${resolved.challan_number} (reassigned to prevent duplicate)`,
+            'info'
+          );
+        }
+        updateChallan(challan.id, {
+          challan_number: resolved.challan_number,
+          pi_number: resolved.pi_number,
+          updated_at: resolved.updated_at,
+        });
+        setChallan(resolved);
+        return resolved;
+      }
+    } catch {}
+
+    showToast(
+      'Cannot print or share until Challan No. is confirmed on cloud server.',
+      'error'
+    );
+    return null;
+  };
+
+  const handlePrint = async (typeOverride?: 'DELIVERY CHALLAN' | 'PROFORMA INVOICE') => {
     if (!profile) return;
+    const verified = await ensureServerConfirmedForOutput();
+    if (!verified) return;
     if (viewMode === 'office') {
-      handlePrintOfficeCopy();
+      await handlePrintOfficeCopy();
       return;
     }
     const docType = typeOverride || activeDocType;
     printChallanPDF({
-      challan,
+      challan: verified,
       customer: matchedCustomer || undefined,
-      items: challan.items || [],
+      items: verified.items || [],
       profile,
       documentType: docType,
     });
     const label = docType === 'PROFORMA INVOICE'
-      ? (challan.pi_number || 'PI')
-      : challan.challan_number;
+      ? (verified.pi_number || 'PI')
+      : verified.challan_number;
     showToast(`Print opened for ${label}`);
   };
 
-  const handleDownload = (typeOverride?: 'DELIVERY CHALLAN' | 'PROFORMA INVOICE') => {
+  const handleDownload = async (typeOverride?: 'DELIVERY CHALLAN' | 'PROFORMA INVOICE') => {
     if (!profile) return;
+    const verified = await ensureServerConfirmedForOutput();
+    if (!verified) return;
     if (viewMode === 'office') {
-      handleDownloadOfficeCopy();
+      await handleDownloadOfficeCopy();
       return;
     }
     const docType = typeOverride || activeDocType;
     downloadChallanPDF({
-      challan,
+      challan: verified,
       customer: matchedCustomer || undefined,
-      items: challan.items || [],
+      items: verified.items || [],
       profile,
       documentType: docType,
     });
     const label = docType === 'PROFORMA INVOICE'
-      ? (challan.pi_number || 'PI')
-      : challan.challan_number;
+      ? (verified.pi_number || 'PI')
+      : verified.challan_number;
     showToast(`PDF downloaded: ${label}`);
   };
 
-  const handlePrintWithoutRate = () => {
+  const handlePrintWithoutRate = async () => {
     if (!profile || !challan) return;
+    const verified = await ensureServerConfirmedForOutput();
+    if (!verified) return;
     printChallanPDF({
-      challan,
+      challan: verified,
       customer: matchedCustomer || undefined,
-      items: challan.items || [],
+      items: verified.items || [],
       profile,
       documentType: 'DELIVERY CHALLAN',
       hideRate: true,
     });
-    showToast(`Print opened (Without Rate) for ${challan.challan_number}`);
+    showToast(`Print opened (Without Rate) for ${verified.challan_number}`);
   };
 
-  const handleDownloadWithoutRate = () => {
+  const handleDownloadWithoutRate = async () => {
     if (!profile || !challan) return;
+    const verified = await ensureServerConfirmedForOutput();
+    if (!verified) return;
     downloadChallanPDF({
-      challan,
+      challan: verified,
       customer: matchedCustomer || undefined,
-      items: challan.items || [],
+      items: verified.items || [],
       profile,
       documentType: 'DELIVERY CHALLAN',
       hideRate: true,
     });
-    showToast(`PDF downloaded (Without Rate): ${challan.challan_number}`);
+    showToast(`PDF downloaded (Without Rate): ${verified.challan_number}`);
   };
 
-  const handlePrintOfficeCopy = () => {
+  const handlePrintOfficeCopy = async () => {
     if (!profile || !challan) return;
+    const verified = await ensureServerConfirmedForOutput();
+    if (!verified) return;
     printInternalChallanPDF({
-      challan,
+      challan: verified,
       customer: matchedCustomer || undefined,
-      items: challan.items || [],
+      items: verified.items || [],
       profile,
       documentType: 'DELIVERY CHALLAN',
     });
-    showToast(`Print opened (Office Copy with Brand & Code) for ${challan.challan_number}`);
+    showToast(`Print opened (Office Copy with Brand & Code) for ${verified.challan_number}`);
   };
 
-  const handleDownloadOfficeCopy = () => {
+  const handleDownloadOfficeCopy = async () => {
     if (!profile || !challan) return;
+    const verified = await ensureServerConfirmedForOutput();
+    if (!verified) return;
     downloadInternalChallanPDF({
-      challan,
+      challan: verified,
       customer: matchedCustomer || undefined,
-      items: challan.items || [],
+      items: verified.items || [],
       profile,
       documentType: 'DELIVERY CHALLAN',
     });
-    showToast(`PDF downloaded (Office Copy): ${challan.challan_number}`);
+    showToast(`PDF downloaded (Office Copy): ${verified.challan_number}`);
   };
 
   const handleWhatsApp = async (typeOverride?: 'DELIVERY CHALLAN' | 'PROFORMA INVOICE') => {
     if (!profile || !challan) return;
+    const verified = await ensureServerConfirmedForOutput();
+    if (!verified) return;
     const docType = typeOverride || activeDocType;
-    const targetPhone = resolveCustomerPhone(challan, customers, liveChallans);
+    const targetPhone = resolveCustomerPhone(verified, customers, liveChallans);
     if (!targetPhone) {
       setPhoneInput('');
       setShowPhoneModal(true);
@@ -505,18 +559,18 @@ export default function ChallanDetailPage() {
     }
 
     await shareChallanViaWhatsApp({
-      challan,
+      challan: verified,
       phoneOverride: targetPhone,
-      items: challan.items || [],
+      items: verified.items || [],
       profile,
       documentType: docType,
       onToast: showToast,
     });
 
-    updateShareStatus(challan.id, 'user_marked_sent');
-    if (!challan.customer_phone?.trim()) {
-      updateChallan(challan.id, { customer_phone: targetPhone });
-      setChallan({ ...challan, customer_phone: targetPhone });
+    updateShareStatus(verified.id, 'user_marked_sent');
+    if (!verified.customer_phone?.trim()) {
+      updateChallan(verified.id, { customer_phone: targetPhone });
+      setChallan({ ...verified, customer_phone: targetPhone });
     }
   };
 
@@ -655,6 +709,11 @@ export default function ChallanDetailPage() {
                 {challan.reference_number && ` • Staff PO: ${challan.reference_number}`}
                 {challan.pi_number && ` • PI No: ${challan.pi_number}`}
                 {challan.delivered_at && ` • Delivered on: ${formatDateIndian(challan.delivered_at)}`}
+                {typeof window !== 'undefined' && getPendingSyncChallanIds().includes(challan.id) && (
+                  <span className="ml-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[10px]">
+                    Pending Cloud Confirm
+                  </span>
+                )}
               </p>
             </div>
           </div>

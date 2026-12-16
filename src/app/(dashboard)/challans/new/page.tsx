@@ -676,9 +676,16 @@ function CreateChallanContent() {
 
     refreshGlobalNumbers();
 
+    const intervalId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        lastPreviewFetchAt = Date.now();
+        refreshGlobalNumbers();
+      }
+    }, 12000);
+
     const handleFocusRefresh = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-      if (Date.now() - lastPreviewFetchAt < 15000) return;
+      if (Date.now() - lastPreviewFetchAt < 5000) return;
       lastPreviewFetchAt = Date.now();
       refreshGlobalNumbers();
     };
@@ -686,6 +693,7 @@ function CreateChallanContent() {
 
     return () => {
       active = false;
+      clearInterval(intervalId);
       window.removeEventListener('focus', handleFocusRefresh);
     };
   }, [peekNextChallanNumber, peekNextPINumber, liveChallans, challanDate]);
@@ -1244,6 +1252,7 @@ function CreateChallanContent() {
                   phone: siteInchargePhone.trim() || undefined,
                   is_active: true,
                   created_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
                 },
               ]),
             });
@@ -1264,6 +1273,7 @@ function CreateChallanContent() {
                     ...(deliveryAddress.trim() ? { site_address: deliveryAddress.trim(), location: deliveryAddress.trim() } : {}),
                     ...(siteIncharge.trim() ? { contact_person: siteIncharge.trim(), site_incharge: siteIncharge.trim() } : {}),
                     ...(siteInchargePhone.trim() ? { phone: siteInchargePhone.trim() } : {}),
+                    updated_at: new Date().toISOString(),
                   }
             );
             const updatedCust = updateCustomer(cust.id, {
@@ -1360,7 +1370,7 @@ function CreateChallanContent() {
         })
       );
 
-      const serverConfirmed = (challan as any).__serverSaved !== false;
+      const serverConfirmed = (challan as any).__serverSaved === true;
 
       if (!serverConfirmed && (action === 'print' || action === 'whatsapp')) {
         showToast(

@@ -876,6 +876,8 @@ export function deduplicateCustomerSites<T extends {
   phone?: string;
   contact_phone?: string;
   incharge_phone?: string;
+  updated_at?: string | null;
+  created_at?: string | null;
 }>(sites: T[] | null | undefined): T[] {
   if (!Array.isArray(sites) || sites.length === 0) return [];
   const distinctCustomerIds = new Set(
@@ -887,6 +889,12 @@ export function deduplicateCustomerSites<T extends {
   const scopeByCustomer = distinctCustomerIds.size > 1;
   const byKey = new Map<string, T>();
   const order: string[] = [];
+
+  const isGenericSiteAddress = (addr: string) => {
+    const clean = (addr || '').trim().toLowerCase();
+    if (!clean) return true;
+    return clean === 'thane (w)' || clean === 'thane' || clean === 'showhouse site' || clean.endsWith(' site, thane');
+  };
 
   for (const s of sites) {
     if (!s) continue;
@@ -916,17 +924,34 @@ export function deduplicateCustomerSites<T extends {
       const eAddr = (existing.site_address || existing.location || '').trim();
       const eContact = (existing.contact_person || existing.site_incharge || existing.incharge || '').trim();
       const ePhone = (existing.phone || existing.contact_phone || existing.incharge_phone || '').trim();
+      const tExist = existing.updated_at ? new Date(String(existing.updated_at)).getTime() : 0;
+      const tCur = s.updated_at ? new Date(String(s.updated_at)).getTime() : 0;
+
+      // Prefer non-generic address over default placeholder; if both meaningful, let newer (or later in merge order) win
+      let resolvedAddr = eAddr;
+      if (rawAddr) {
+        if (isGenericSiteAddress(eAddr) && !isGenericSiteAddress(rawAddr)) {
+          resolvedAddr = rawAddr;
+        } else if (!isGenericSiteAddress(rawAddr) && tCur >= tExist) {
+          resolvedAddr = rawAddr;
+        } else if (!eAddr) {
+          resolvedAddr = rawAddr;
+        }
+      }
+
+      const resolvedUpdatedAt = tCur >= tExist ? (s.updated_at || existing.updated_at) : existing.updated_at;
       byKey.set(dedupeKey, {
         ...existing,
         ...s,
         id: existing.id || s.id,
-        site_name: (existing.site_name || existing.name || rawName || 'Site 1').trim(),
-        name: (existing.name || existing.site_name || rawName || 'Site 1').trim(),
-        site_address: eAddr || rawAddr,
-        location: eAddr || rawAddr,
+        site_name: (s.site_name || existing.site_name || existing.name || rawName || 'Site 1').trim(),
+        name: (s.name || existing.name || existing.site_name || rawName || 'Site 1').trim(),
+        site_address: resolvedAddr,
+        location: resolvedAddr,
         contact_person: sContact || eContact || undefined,
         site_incharge: sContact || eContact || undefined,
         phone: sPhone || ePhone || undefined,
+        ...(resolvedUpdatedAt ? { updated_at: resolvedUpdatedAt } : {}),
       });
     }
   }
@@ -950,12 +975,13 @@ export function deduplicateMaterialRates<T extends {
   code?: string | null;
   company_name?: string | null;
   rate?: number | string | null;
+  updated_at?: string | null;
 }>(rates: T[] | null | undefined, sites?: Array<{ id?: string; site_name?: string; name?: string }> | null): T[] {
   if (!Array.isArray(rates) || rates.length === 0) return [];
 
   const normCode = (s?: string | null) => {
     const cleaned = (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (!cleaned || cleaned === 'na' || cleaned === 'none' || cleaned === 'nil') return '';
+    if (!cleaned || cleaned === 'na' || cleaned === 'none' || cleaned === 'nil' || cleaned === 'general' || cleaned === 'gen') return '';
     return cleaned;
   };
   const normCompany = (s?: string | null) => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -1048,21 +1074,19 @@ export function deduplicateMaterialRates<T extends {
 
       // Same particulars + no conflicting code/company
       if (partKey && ePartKey && partKey === ePartKey) {
-        if (eRoomKey === roomKey || isGenericRoom(eRoomKey) || isGenericRoom(roomKey)) {
-          const eRate = Number(existing.rate) || 0;
-          if (
-            eRoomKey === roomKey &&
-            !isGenericRoom(roomKey) &&
-            rateVal > 0 &&
-            eRate > 0 &&
-            rateVal !== eRate &&
-            (codeKey || eCodeKey || !isGenericCompany(compKey) || !isGenericCompany(eCompKey))
-          ) {
-            return false;
-          }
+        if (eRoomKey === roomKey) {
+          // Exact same site, room, particulars, and non-conflicting code/company -> merge (prevent double rows)
           return true;
         }
-        return !codeKey && !eCodeKey && (!rateVal || !(Number(existing.rate) || 0) || rateVal === (Number(existing.rate) || 0));
+        // One room is generic ("General"/"Challan Selection") and the other is named:
+        // merge if rates match or either rate is 0 (avoid merging distinct named-room items with different rates)
+        const eRate = Number(existing.rate) || 0;
+        return !rateVal || !eRate || rateVal === eRate || (!codeKey && !eCodeKey && isGenericCompany(compKey) && isGenericCompany(eCompKey));
+      }
+
+      // Blank particulars rows with identical site, room, company, code, and rate
+      if (!partKey && !ePartKey && eRoomKey === roomKey && compKey === eCompKey && rateVal === (Number(existing.rate) || 0)) {
+        return true;
       }
 
       return false;
@@ -1075,6 +1099,11 @@ export function deduplicateMaterialRates<T extends {
       }
       usedIds.add(rowId);
 
+      const cleanedCodeStr =
+        mr.code && mr.code !== '—' && mr.code !== '-' && mr.code.trim().toLowerCase() !== 'general'
+          ? mr.code.trim()
+          : '';
+
       result.push({
         ...mr,
         id: rowId,
@@ -1083,34 +1112,48 @@ export function deduplicateMaterialRates<T extends {
         room: room || 'General',
         particulars: cleanParticulars || mr.particulars || mr.material || '',
         material: cleanParticulars || mr.material || mr.particulars || '',
-        code: (mr.code && mr.code !== '—' && mr.code !== '-') ? mr.code.trim() : '',
+        code: cleanedCodeStr,
       });
     } else {
       const existing = result[matchIdx];
       const existingRoomKey = normRoom(existing.room);
+      const tExist = existing.updated_at ? new Date(String(existing.updated_at)).getTime() : 0;
+      const tMr = mr.updated_at ? new Date(String(mr.updated_at)).getTime() : 0;
+      const preferIncoming = tMr > tExist;
+
       const preferredRoom =
-        existing.room && !isGenericRoom(existingRoomKey)
+        preferIncoming && room && !isGenericRoom(roomKey)
+          ? room
+          : existing.room && !isGenericRoom(existingRoomKey)
           ? existing.room
           : room && !isGenericRoom(roomKey)
           ? room
           : existing.room || room || 'General';
-      const preferredCode =
-        (existing.code && existing.code !== '—' && existing.code !== '-' ? existing.code.trim() : '') ||
-        (mr.code && mr.code !== '—' && mr.code !== '-' ? mr.code.trim() : '') ||
-        '';
+      const cleanExistingCode = normCode(existing.code) ? existing.code!.trim() : '';
+      const cleanIncomingCode = codeKey ? mr.code!.trim() : '';
+      const preferredCode = preferIncoming ? (cleanIncomingCode || cleanExistingCode) : (cleanExistingCode || cleanIncomingCode);
       const existingCompClean = (existing.company_name || '').trim();
       const mrCompClean = (mr.company_name || '').trim();
-      const preferredCompany =
-        (!isGenericCompany(normCompany(existingCompClean)) ? existingCompClean : '') ||
-        (!isGenericCompany(normCompany(mrCompClean)) ? mrCompClean : '') ||
-        existingCompClean ||
-        mrCompClean;
-      const preferredRate = Number(existing.rate) || Number(mr.rate) || 0;
-      const preferredPart = existing.particulars || existing.material || cleanParticulars || mr.particulars || '';
+      const preferredCompany = preferIncoming
+        ? ((!isGenericCompany(normCompany(mrCompClean)) ? mrCompClean : '') ||
+            (!isGenericCompany(normCompany(existingCompClean)) ? existingCompClean : '') ||
+            mrCompClean ||
+            existingCompClean)
+        : ((!isGenericCompany(normCompany(existingCompClean)) ? existingCompClean : '') ||
+            (!isGenericCompany(normCompany(mrCompClean)) ? mrCompClean : '') ||
+            existingCompClean ||
+            mrCompClean);
+      const preferredRate = preferIncoming && rateVal > 0
+        ? rateVal
+        : (Number(existing.rate) || rateVal || 0);
+      const preferredPart = preferIncoming && (cleanParticulars || mr.particulars)
+        ? (cleanParticulars || mr.particulars || mr.material || '')
+        : (existing.particulars || existing.material || cleanParticulars || mr.particulars || '');
       const preferredId =
         existing.id && !String(existing.id).startsWith('chrate_')
           ? existing.id
           : (mr.id && !String(mr.id).startsWith('chrate_') ? mr.id : (existing.id || mr.id));
+      const preferredUpdatedAt = tMr >= tExist ? (mr.updated_at || existing.updated_at) : existing.updated_at;
 
       result[matchIdx] = {
         ...mr,
@@ -1124,11 +1167,111 @@ export function deduplicateMaterialRates<T extends {
         company_name: preferredCompany,
         code: preferredCode,
         rate: preferredRate as any,
+        ...(preferredUpdatedAt ? { updated_at: preferredUpdatedAt } : {}),
       };
     }
   }
 
   return result;
+}
+
+/**
+ * Shared helper that non-destructively merges challan or quotation line items
+ * into a customer's saved `material_rates`, preserving existing selections across employees.
+ */
+export function syncItemsIntoCustomerMaterialRates<T extends {
+  id?: string;
+  site_id?: string | null;
+  site_name?: string | null;
+  room?: string | null;
+  particulars?: string | null;
+  material?: string | null;
+  code?: string | null;
+  company_name?: string | null;
+  rate?: number | string | null;
+  updated_at?: string | null;
+}>(
+  existingRates: T[] | null | undefined,
+  items: Array<{
+    item_description?: string | null;
+    brand?: string | null;
+    code?: string | null;
+    item_code?: string | null;
+    product_id?: string | null;
+    colour_finish?: string | null;
+    room?: string | null;
+    rate?: number | string | null;
+  }>,
+  options?: {
+    site_id?: string | null;
+    site_name?: string | null;
+    sites?: Array<{ id?: string; site_name?: string; name?: string }> | null;
+    deleted_rate_ids?: string[];
+    updated_at?: string;
+  }
+): T[] {
+  const now = options?.updated_at || new Date().toISOString();
+  const deletedSet = new Set(
+    Array.isArray(options?.deleted_rate_ids)
+      ? options!.deleted_rate_ids.filter((id) => typeof id === 'string' && id.trim())
+      : []
+  );
+
+  const safeExisting = Array.isArray(existingRates)
+    ? existingRates.filter((r) => r && (!r.id || !deletedSet.has(String(r.id))))
+    : [];
+
+  const incoming: T[] = [];
+  for (let idx = 0; idx < (items || []).length; idx++) {
+    const it = items[idx];
+    if (!it) continue;
+    let rawDesc = (it.item_description || '').trim();
+    if (!rawDesc) continue;
+    const rate = Number(it.rate) || 0;
+    if (rate <= 0) continue;
+
+    let extractedRoom: string | null = (it.room || '').trim() || null;
+    const roomMatch = rawDesc.match(/^\s*\[\s*([^\]]+?)\s*\]\s*/);
+    if (roomMatch) {
+      if (!extractedRoom) extractedRoom = roomMatch[1].trim();
+      rawDesc = rawDesc.replace(/^\s*\[\s*([^\]]+?)\s*\]\s*/, '').trim();
+    }
+    if (!rawDesc) continue;
+
+    const resolvedRoom =
+      extractedRoom ||
+      (it.colour_finish &&
+      /^(?:living|bed|master|kitchen|bath|balcony|dining|foyer|lobby|passage|common|parents|guest|kids|study|pooja|dress|safety|ceiling|tv)/i.test(
+        it.colour_finish.trim()
+      )
+        ? it.colour_finish.trim()
+        : '') ||
+      'General';
+
+    const brand = (it.brand || '').trim();
+    const rawPid = (it.product_id || '').trim();
+    const cleanPid = rawPid && !/^(prod_|p_|it_)/.test(rawPid) ? rawPid : '';
+    const rawCode = (it.code || it.item_code || cleanPid || '').trim();
+    const itemCode =
+      rawCode && rawCode !== '—' && rawCode !== '-' && rawCode.toLowerCase() !== 'general'
+        ? rawCode
+        : '';
+
+    incoming.push({
+      id: `mr_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
+      site_id: options?.site_id || null,
+      site_name: options?.site_name || null,
+      material: rawDesc,
+      particulars: rawDesc,
+      room: resolvedRoom,
+      code: itemCode,
+      company_name: brand || 'Showhouse',
+      rate,
+      updated_at: now,
+    } as T);
+  }
+
+  return deduplicateMaterialRates([...safeExisting, ...incoming], options?.sites);
 }
 
 /**
