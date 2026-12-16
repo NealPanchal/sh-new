@@ -6,34 +6,30 @@ import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 initOpenNextCloudflareForDev();
 
 function resolveBuildId(): string {
-  const versionFile = path.join(process.cwd(), "public", "version.json");
+  const cacheFile = path.join(process.cwd(), ".next", ".build-id");
   const isBuildPhase =
     process.env.NEXT_PHASE === "phase-production-build" ||
     process.argv.some((a) => a === "build");
 
+  if (process.env.VERCEL_GIT_COMMIT_SHA) {
+    return process.env.VERCEL_GIT_COMMIT_SHA;
+  }
+
   if (isBuildPhase) {
-    const id =
-      process.env.VERCEL_GIT_COMMIT_SHA ||
-      process.env.VERCEL_DEPLOYMENT_ID ||
-      `sh_${Date.now()}`;
+    const id = process.env.VERCEL_DEPLOYMENT_ID || `sh_${Date.now()}`;
     try {
-      fs.mkdirSync(path.dirname(versionFile), { recursive: true });
-      fs.writeFileSync(
-        versionFile,
-        JSON.stringify({ buildId: id, builtAt: new Date().toISOString() }),
-        "utf8"
-      );
+      fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+      fs.writeFileSync(cacheFile, id, "utf8");
     } catch {}
     return id;
   }
 
   try {
-    if (fs.existsSync(versionFile)) {
-      const parsed = JSON.parse(fs.readFileSync(versionFile, "utf8"));
-      if (parsed?.buildId) return String(parsed.buildId);
+    if (fs.existsSync(cacheFile)) {
+      return fs.readFileSync(cacheFile, "utf8").trim() || "dev";
     }
   } catch {}
-  return process.env.VERCEL_GIT_COMMIT_SHA || "dev";
+  return "dev";
 }
 
 const BUILD_ID = resolveBuildId();
