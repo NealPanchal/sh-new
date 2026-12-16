@@ -175,6 +175,8 @@ function CreateChallanContent() {
     return null;
   }, []);
 
+  const hydratedCustIdRef = useRef<string>('');
+
   // Fetch sites and credit control whenever customer changes
   useEffect(() => {
     const custId =
@@ -205,7 +207,25 @@ function CreateChallanContent() {
 
       // 2. Fetch fresh Credit Status
       fetchLatestCreditStatus(custId);
+
+      // 3. Once per customer selection, hydrate freshest live customer rates & site addresses from server DB
+      if (hydratedCustIdRef.current !== custId) {
+        hydratedCustIdRef.current = custId;
+        fetch(`/api/customers?id=${encodeURIComponent(custId)}&_t=${Date.now()}`, {
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers: siteToken ? { Authorization: `Bearer ${siteToken}` } : {},
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (d?.success && d.customer?.id) {
+              updateCustomer(d.customer.id, { ...d.customer, skipServerSync: true });
+            }
+          })
+          .catch(() => {});
+      }
     } else {
+      hydratedCustIdRef.current = '';
       setAvailableSites([]);
       setCreditStatus(null);
       setSelectedSiteId('');
@@ -387,8 +407,44 @@ function CreateChallanContent() {
   }, [matchedCustomer?.sites, matchedCustomer?.delivery_address, availableSites, deliveryAddress, matchedCustomer?.id]);
 
   const customerAgreedRates = useMemo(() => {
-    return deduplicateMaterialRates(matchedCustomer?.material_rates, customerSites);
-  }, [matchedCustomer?.material_rates, customerSites]);
+    const baseRates = deduplicateMaterialRates(matchedCustomer?.material_rates, customerSites);
+    if (!matchedCustomer?.id) return baseRates;
+
+    // Also include any billed challan items for this customer not yet in baseRates as instant fallback
+    const derivedFromChallans: CustomerMaterialRate[] = [];
+    const custNameLower = (matchedCustomer.business_name || matchedCustomer.name || '').trim().toLowerCase();
+    liveChallans.forEach((c) => {
+      if (c.is_deleted || c.status === 'void' || c.status === 'cancelled') return;
+      const matchesCust =
+        c.customer_id === matchedCustomer.id ||
+        (custNameLower && (c.customer_name || '').trim().toLowerCase() === custNameLower);
+      if (!matchesCust) return;
+
+      (c.items || []).forEach((it, idx) => {
+        const rawDesc = (it.item_description || '').trim();
+        const rate = Number(it.rate) || 0;
+        if (!rawDesc || rate <= 0) return;
+        const bracketMatch = rawDesc.match(/^\s*\[\s*([^\]]+?)\s*\]\s*/);
+        const cleanDesc = rawDesc.replace(/^\s*\[\s*([^\]]+?)\s*\]\s*/, '').trim();
+        if (!cleanDesc) return;
+        const codeStr = ((it as any).code || (it as any).item_code || it.product_id || '').trim();
+        const cleanCode = codeStr && !/^(prod_|p_|it_)/.test(codeStr) ? codeStr : '';
+        derivedFromChallans.push({
+          id: `chfallback_${c.id}_${it.id || idx}`,
+          site_id: c.site_id || null,
+          site_name: (c.site_name || '').trim() || null,
+          material: cleanDesc,
+          particulars: cleanDesc,
+          room: bracketMatch ? bracketMatch[1].trim() : 'General',
+          code: cleanCode,
+          company_name: (it.brand || '').trim() || 'Showhouse',
+          rate,
+        });
+      });
+    });
+
+    return deduplicateMaterialRates([...baseRates, ...derivedFromChallans], customerSites);
+  }, [matchedCustomer?.id, matchedCustomer?.business_name, matchedCustomer?.name, matchedCustomer?.material_rates, customerSites, liveChallans]);
 
   // Strict site-wise material filter so Site 3 never mixes Site 1 / Site 2 materials
   const siteFilteredAgreedRates = useMemo(() => {
@@ -400,7 +456,7 @@ function CreateChallanContent() {
       return customerAgreedRates;
     }
     return customerAgreedRates.filter((m) => {
-      const mSiteKey = normalizeSiteKey(m.site_name);
+      const mSiteKey = normalizeSiteKey(m.site_name || m.site_id);
       if (m.site_id && selectedSiteId && m.site_id === selectedSiteId) return true;
       if (selSiteKey && mSiteKey && mSiteKey === selSiteKey) return true;
       if (!mSiteKey && !m.site_id && selSiteKey === 'site 1') return true;

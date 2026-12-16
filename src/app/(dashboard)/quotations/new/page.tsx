@@ -194,9 +194,9 @@ function CreateQuotationContent() {
             (mr) =>
               !initSiteKey ||
               initSiteKey === 'all sites' ||
-              normalizeSiteKey(mr.site_name) === initSiteKey ||
+              normalizeSiteKey(mr.site_name || mr.site_id) === initSiteKey ||
               (initialSiteId && mr.site_id === initialSiteId) ||
-              !mr.site_name
+              (!mr.site_name && !mr.site_id)
           );
           const source = siteFiltered.length > 0 ? siteFiltered : dedupedCustRates;
           const fetched: FormItem[] = sortItemsRoomWise(
@@ -333,7 +333,7 @@ function CreateQuotationContent() {
 
     if (targetKey && targetKey !== 'all sites') {
       return baseRates.filter((mr) => {
-        const mrSiteKey = normalizeSiteKey(mr.site_name);
+        const mrSiteKey = normalizeSiteKey(mr.site_name || mr.site_id);
         const mrSiteId = (mr.site_id || '').trim();
         if (mrSiteKey && mrSiteKey === targetKey) return true;
         if (targetId && mrSiteId && mrSiteId === targetId) return true;

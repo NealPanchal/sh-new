@@ -26,9 +26,45 @@ export async function GET(req: NextRequest) {
   }
   await syncFromFirestoreIfCold('customers.json', [], true);
   const { searchParams } = new URL(req.url);
+  const singleId = (searchParams.get('id') || '').trim();
   const search = (searchParams.get('search') || '').toLowerCase().trim();
   const creator = (searchParams.get('creator') || '').toLowerCase().trim();
   const type = (searchParams.get('type') || '').toLowerCase().trim();
+
+  if (singleId) {
+    let pool = getAllCustomers();
+    try {
+      const supaDoc = await fetchDocFromSupabase('customers', 'all_customers').catch(() => null);
+      if (supaDoc && Array.isArray(supaDoc.list) && supaDoc.list.length > 0) {
+        pool = supaDoc.list;
+      }
+    } catch {}
+    let found = pool.find((c) => c.id === singleId) || null;
+    if (found && session && session.role === 'employee') {
+      const uName = (session.name || '').toLowerCase().trim();
+      const uUser = (session.username || '').toLowerCase().trim();
+      const cr = (found.created_by || '').toLowerCase().trim();
+      const crN = (found.creator_name || '').toLowerCase().trim();
+      const uId = (found.user_id || '').toLowerCase().trim();
+      const assId = ((found as any).assigned_staff_id || '').toLowerCase().trim();
+      const assName = ((found as any).assigned_staff_name || '').toLowerCase().trim();
+      const belongs =
+        (uUser && (cr === uUser || uId === uUser || assId === uUser)) ||
+        (uName && (cr.includes(uName) || crN.includes(uName) || uId.includes(uName) || assName.includes(uName)));
+      if (!belongs) found = null;
+    }
+    return NextResponse.json(
+      { success: Boolean(found), customer: found },
+      {
+        status: found ? 200 : 404,
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          Pragma: 'no-cache',
+          Expires: '0',
+        },
+      }
+    );
+  }
 
   let list = getAllCustomers();
 
