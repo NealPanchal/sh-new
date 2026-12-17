@@ -54,7 +54,7 @@ async function syncAuthoritativeChallansForLedger(forceFresh = false): Promise<b
     const deletedIds = new Set<string>(Array.isArray(delDoc?.ids) ? delDoc.ids.map(String) : []);
     if (Array.isArray(remote) && remote.length > 0) {
       const filtered = remote.filter((c) => c && c.id && !(deletedIds.has(c.id) && !c.is_deleted));
-      safeWriteDataFile('challans.json', filtered);
+      safeWriteDataFile('challans.json', filtered, true);
       lastChallansLedgerSyncAt = Date.now();
       return true;
     }

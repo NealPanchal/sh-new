@@ -57,7 +57,7 @@ export async function GET(req: NextRequest) {
       fetchAllChallansFromFirestore(true)
         .then((remoteCh) => {
           if (Array.isArray(remoteCh) && remoteCh.length > 0) {
-            safeWriteDataFile('challans.json', remoteCh);
+            safeWriteDataFile('challans.json', remoteCh, true);
           }
         })
         .catch(() => syncFromFirestoreIfCold('challans.json', [], false)),
@@ -129,7 +129,7 @@ export async function POST(req: NextRequest) {
       await fetchAllChallansFromFirestore(false)
         .then((remoteCh) => {
           if (Array.isArray(remoteCh) && remoteCh.length > 0) {
-            safeWriteDataFile('challans.json', remoteCh);
+            safeWriteDataFile('challans.json', remoteCh, true);
           }
         })
         .catch(() => syncFromFirestoreIfCold('challans.json', [], false));
@@ -324,7 +324,7 @@ export async function DELETE(req: NextRequest) {
       await fetchAllChallansFromFirestore(false)
         .then((remoteCh) => {
           if (Array.isArray(remoteCh) && remoteCh.length > 0) {
-            safeWriteDataFile('challans.json', remoteCh);
+            safeWriteDataFile('challans.json', remoteCh, true);
           }
         })
         .catch(() => syncFromFirestoreIfCold('challans.json', [], false));

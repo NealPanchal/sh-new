@@ -20,7 +20,86 @@ const TMP_DATA_DIR = path.join('/tmp', 'showhouse_data');
 const inMemoryCache = new Map<string, any>();
 const cacheTimestamps = new Map<string, number>();
 const firestoreHydrated = new Set<string>();
+const supabaseHydrated = new Set<string>();
+const degradedFallback = new Set<string>();
 const CACHE_TTL_MS = 8000;
+
+const SUPABASE_AUTHORITATIVE_BUNDLES = new Set<string>([
+  'customers.json',
+  'challans.json',
+  'quotations.json',
+  'payments.json',
+  'goods_returns.json',
+  'manual_ledger_entries.json',
+  'customer_sites.json',
+]);
+
+function mergeBundleArrays(filename: string, prevArr: any[], nextArr: any[], idField = 'id'): any[] {
+  if (filename === 'customers.json') {
+    const map = new Map<string, any>();
+    for (const c of prevArr) {
+      if (c?.id) map.set(c.id, c);
+    }
+    for (const rc of nextArr) {
+      if (!rc?.id) continue;
+      const existing = map.get(rc.id);
+      if (!existing) {
+        map.set(rc.id, rc);
+      } else {
+        const tLocal = new Date(existing.updated_at || existing.created_at || 0).getTime();
+        const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
+        const mergedSites = deduplicateCustomerSites(
+          tRemote >= tLocal
+            ? [...(Array.isArray(existing.sites) ? existing.sites : []), ...(Array.isArray(rc.sites) ? rc.sites : [])]
+            : [...(Array.isArray(rc.sites) ? rc.sites : []), ...(Array.isArray(existing.sites) ? existing.sites : [])]
+        );
+        const delSet = new Set<string>([
+          ...(Array.isArray(existing.deleted_rate_ids) ? existing.deleted_rate_ids : []),
+          ...(Array.isArray(rc.deleted_rate_ids) ? rc.deleted_rate_ids : []),
+        ].filter((x) => typeof x === 'string' && x.trim()));
+        const mergedRates = deduplicateMaterialRates(
+          [
+            ...(Array.isArray(existing.material_rates) ? existing.material_rates : []),
+            ...(Array.isArray(rc.material_rates) ? rc.material_rates : []),
+          ].filter((r) => r && (!r.id || !delSet.has(String(r.id)))),
+          mergedSites
+        );
+        const base = tRemote >= tLocal ? { ...existing, ...rc } : { ...rc, ...existing };
+        map.set(rc.id, {
+          ...base,
+          sites: mergedSites,
+          material_rates: mergedRates,
+          ...(delSet.size > 0 ? { deleted_rate_ids: Array.from(delSet).slice(-50) } : {}),
+        });
+      }
+    }
+    return Array.from(map.values());
+  }
+
+  const mergedMap = new Map<string, any>();
+  for (const item of prevArr) {
+    const k = item?.[idField] || item?.id;
+    if (k) mergedMap.set(String(k), item);
+  }
+  for (const item of nextArr) {
+    const k = item?.[idField] || item?.id;
+    if (k) mergedMap.set(String(k), item);
+  }
+  return Array.from(mergedMap.values());
+}
+
+function guardAgainstShrink<T>(filename: string, data: T): T {
+  const mapping = FIRESTORE_SYNC_MAP[filename];
+  if (!mapping?.wrapAs || !Array.isArray(data)) return data;
+  const prevCached = inMemoryCache.get(filename);
+  if (Array.isArray(prevCached) && prevCached.length > data.length + 5) {
+    console.warn(
+      `[server-storage] Prevented partial shrink of ${filename}: incoming=${data.length}, previous=${prevCached.length}. Merging safely.`
+    );
+    return mergeBundleArrays(filename, prevCached, data, mapping.idField || 'id') as unknown as T;
+  }
+  return data;
+}
 
 function ensureDirSafe(dirPath: string): boolean {
   try {
@@ -127,15 +206,18 @@ const FIRESTORE_SYNC_MAP: Record<string, SyncConfig> = {
  * Automatically handles serverless read-only file systems (EROFS on Vercel/Lambda)
  * Stores in memory -> writes to /tmp/showhouse_data -> attempts cwd/data -> dual-syncs to Firestore REST
  */
-export function safeWriteDataFile<T = any>(filename: string, data: T): boolean {
+export function safeWriteDataFile<T = any>(filename: string, data: T, localCacheOnly = false): boolean {
   if (!filename) return false;
 
+  // Read prevCached BEFORE updating inMemoryCache so shrink guard actually works!
+  const safeData = guardAgainstShrink(filename, data);
+
   // 1. Keep in memory cache with fresh timestamp
-  inMemoryCache.set(filename, data);
+  inMemoryCache.set(filename, safeData);
   cacheTimestamps.set(filename, Date.now());
   firestoreHydrated.add(filename);
 
-  const content = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+  const content = typeof safeData === 'string' ? safeData : JSON.stringify(safeData, null, 2);
   const contentSize = Buffer.byteLength(content, 'utf8');
   const isLargeDoc = contentSize > 900_000; // Auto-skip Firestore bundle if > 900KB (1 MiB limit)
   let writtenSuccessfully = false;
@@ -156,35 +238,33 @@ export function safeWriteDataFile<T = any>(filename: string, data: T): boolean {
     const primaryPath = path.join(DATA_DIR, filename);
     fs.writeFileSync(primaryPath, content, 'utf-8');
     writtenSuccessfully = true;
-  } catch (err: any) {
+  } catch {
     // Expected on Vercel / AWS Lambda where /var/task is read-only (EROFS)
   }
 
-  // 4. Background sync to Google Cloud Firestore REST API
-  const mapping = FIRESTORE_SYNC_MAP[filename];
-  if (mapping) {
-    const payload = mapping.wrapAs
-      ? { [mapping.wrapAs]: data, count: Array.isArray(data) ? data.length : 1 }
-      : typeof data === 'object' && data !== null
-      ? data
-      : { value: data };
+  if (localCacheOnly) {
+    return writtenSuccessfully || true;
+  }
 
-    // Primary document or aggregate bundle save - skip Firestore bundle for large collections
+  // 4. Background sync to Supabase & Firestore ONLY when this runtime wasn't hydrated from a degraded fallback
+  const mapping = FIRESTORE_SYNC_MAP[filename];
+  if (mapping && !degradedFallback.has(filename)) {
+    const payload = mapping.wrapAs
+      ? { [mapping.wrapAs]: safeData, count: Array.isArray(safeData) ? safeData.length : 1 }
+      : typeof safeData === 'object' && safeData !== null
+      ? safeData
+      : { value: safeData };
+
     const shouldSkipFirestore = mapping.skipFirestoreBundle || isLargeDoc;
     if (!shouldSkipFirestore) {
       saveDocToFirestoreRest(mapping.collection, mapping.docId, payload).catch((syncErr) => {
         console.warn(`[server-storage] Firestore REST sync warning for ${filename}:`, syncErr);
       });
-    } else {
-      const reason = mapping.skipFirestoreBundle ? 'skipFirestoreBundle=true' : `size=${contentSize} bytes > 900KB`;
-      console.log(`[server-storage] Skipping Firestore bundle write for ${filename} (${reason})`);
     }
 
-    // Background sync to Supabase PostgreSQL (Unlimited Free) - ALWAYS sync to Supabase
+    // Background sync to Supabase PostgreSQL (Unlimited Free)
     saveDocToSupabase(mapping.collection, mapping.docId, payload).catch(() => {});
 
-    // Save individual documents in top-level collection so they are visible in Firebase Console
-    // Save collection items locally without N+1 network fanout
     return writtenSuccessfully || true;
   }
 
@@ -193,18 +273,45 @@ export function safeWriteDataFile<T = any>(filename: string, data: T): boolean {
 
 /**
  * Universal async data writer for Serverless / Cloud environments.
- * Writes Supabase PostgreSQL first (fast & authoritative), then syncs the bundle doc
- * to Firestore REST with a short bounded timeout (never doing N+1 100+ doc fanouts on save).
+ * Writes Supabase PostgreSQL first (fast & authoritative), verifying against live Supabase
+ * before overwriting critical customer/challan bundles so stale Lambdas can NEVER shrink cloud data.
  */
 export async function safeWriteDataFileAsync<T = any>(filename: string, data: T): Promise<boolean> {
   if (!filename) return false;
 
-  // 1. Keep in memory cache with fresh timestamp
-  inMemoryCache.set(filename, data);
+  // Read prevCached BEFORE updating inMemoryCache!
+  let safeData: any = guardAgainstShrink(filename, data);
+  const mapping = FIRESTORE_SYNC_MAP[filename];
+
+  // If this instance had failed to read Supabase earlier OR is writing a critical bundle,
+  // merge safely against live Supabase copy first so a timeout/stale cache never shrinks or drops data
+  if (
+    mapping?.wrapAs &&
+    Array.isArray(safeData) &&
+    (degradedFallback.has(filename) || filename === 'customers.json' || filename === 'challans.json')
+  ) {
+    try {
+      const liveSupa = await fetchDocFromSupabase(mapping.collection, mapping.docId);
+      const liveList = Array.isArray(liveSupa?.[mapping.wrapAs]) ? liveSupa![mapping.wrapAs] : null;
+      if (liveList && (filename === 'customers.json' || liveList.length > safeData.length + 3)) {
+        console.warn(
+          `[server-storage] Cloud shrink-guard merged live Supabase ${filename}: incoming=${safeData.length}, live=${liveList.length}`
+        );
+        safeData = mergeBundleArrays(filename, liveList, safeData, mapping.idField || 'id');
+      }
+      if (liveSupa) {
+        supabaseHydrated.add(filename);
+        degradedFallback.delete(filename);
+      }
+    } catch {}
+  }
+
+  // 1. Keep merged result in memory cache with fresh timestamp
+  inMemoryCache.set(filename, safeData);
   cacheTimestamps.set(filename, Date.now());
   firestoreHydrated.add(filename);
 
-  const content = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+  const content = typeof safeData === 'string' ? safeData : JSON.stringify(safeData, null, 2);
   let writtenSuccessfully = false;
 
   // 2. Always write to /tmp/showhouse_data/ (guaranteed writable on Linux/Vercel/Lambda/Mac)
@@ -227,31 +334,8 @@ export async function safeWriteDataFileAsync<T = any>(filename: string, data: T)
     // Expected on Vercel / AWS Lambda where /var/task is read-only (EROFS)
   }
 
-  // 4. Primary cloud persistence: Supabase PostgreSQL FIRST (fast, ~150ms, no rate limit)
-  const mapping = FIRESTORE_SYNC_MAP[filename];
-  // Never overwrite any collection bundle in Supabase with an unexpectedly truncated list
-  let safeData: any = data;
-  if (mapping?.wrapAs && Array.isArray(data)) {
-    const prevCached = inMemoryCache.get(filename);
-    if (Array.isArray(prevCached) && prevCached.length > data.length + 10) {
-      console.warn(
-        `[server-storage] Prevented partial shrink of ${filename}: incoming=${data.length}, previous=${prevCached.length}. Merging safely.`
-      );
-      const idKey = mapping.idField || 'id';
-      const mergedMap = new Map<string, any>();
-      for (const item of prevCached) {
-        const k = item?.[idKey] || item?.id;
-        if (k) mergedMap.set(String(k), item);
-      }
-      for (const item of data) {
-        const k = item?.[idKey] || item?.id;
-        if (k) mergedMap.set(String(k), item);
-      }
-      safeData = Array.from(mergedMap.values());
-      inMemoryCache.set(filename, safeData);
-    }
-  }
-  const payload = mapping.wrapAs
+  // 4. Primary cloud persistence: Supabase PostgreSQL FIRST
+  const payload = mapping?.wrapAs
     ? { [mapping.wrapAs]: safeData, count: Array.isArray(safeData) ? safeData.length : 1 }
     : typeof safeData === 'object' && safeData !== null
     ? safeData
@@ -580,7 +664,11 @@ export async function syncFromFirestoreIfCold<T = any>(
   try {
     // 0. Primary Check: Supabase PostgreSQL (Authoritative cloud store)
     try {
-      const supaDoc = await fetchDocFromSupabase(mapping.collection, mapping.docId);
+      let supaDoc = await fetchDocFromSupabase(mapping.collection, mapping.docId);
+      if (!supaDoc && forceFresh) {
+        await new Promise((r) => setTimeout(r, 250));
+        supaDoc = await fetchDocFromSupabase(mapping.collection, mapping.docId);
+      }
       if (supaDoc) {
         const rawSupaData =
           mapping.wrapAs && Array.isArray(supaDoc[mapping.wrapAs])
@@ -597,6 +685,8 @@ export async function syncFromFirestoreIfCold<T = any>(
           inMemoryCache.set(filename, supaData);
           cacheTimestamps.set(filename, Date.now());
           firestoreHydrated.add(filename);
+          supabaseHydrated.add(filename);
+          degradedFallback.delete(filename);
           try {
             ensureDirSafe(TMP_DATA_DIR);
             const tmpPath = path.join(TMP_DATA_DIR, filename);
@@ -611,6 +701,18 @@ export async function syncFromFirestoreIfCold<T = any>(
         }
       }
     } catch {}
+
+    // Never fall back to obsolete >900KB Firestore snapshots when Supabase is transiently slow!
+    // Otherwise an old Firestore bundle (e.g. 396 customers / 599 challans) could poison live Supabase.
+    if (SUPABASE_AUTHORITATIVE_BUNDLES.has(filename)) {
+      degradedFallback.add(filename);
+      const cachedOrDisk = safeReadDataFile(filename, fallback);
+      if (cachedOrDisk !== fallback) {
+        inMemoryCache.set(filename, cachedOrDisk);
+        cacheTimestamps.set(filename, Date.now());
+      }
+      return cachedOrDisk;
+    }
 
     // 1. If mapping saves individual items to a collection
     if (mapping.saveIndividualToCollection) {

@@ -248,9 +248,9 @@ export function getAllCustomers(): Customer[] {
     console.warn('Auto-detect customers from challans note:', err);
   }
 
-  // Never persist derived customer changes to cloud unless customers.json was hydrated from cloud first
+  // Update local runtime cache only on read; never fire blind cloud bundle overwrites during GET requests
   if (modified && isDataFileHydrated('customers.json')) {
-    saveCustomers(custs);
+    safeWriteDataFile('customers.json', custs, true);
   }
   return custs;
 }

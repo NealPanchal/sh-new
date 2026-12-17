@@ -10,9 +10,9 @@ let supabaseClient: SupabaseClient | null = null;
 let cachedSupabaseUrl = '';
 let cachedSupabaseKey = '';
 
-const SUPABASE_TIMEOUT_MS = 10000;
-const SUPABASE_WRITE_TIMEOUT_MS = 11000;
-const SUPABASE_WRAPPER_TIMEOUT_MS = 13000;
+const SUPABASE_TIMEOUT_MS = 18000;
+const SUPABASE_WRITE_TIMEOUT_MS = 18000;
+const SUPABASE_WRAPPER_TIMEOUT_MS = 22000;
 const SUPABASE_COOLDOWN_MS = 3000;
 let supabaseUnhealthyUntil = 0;
 let consecutiveFailures = 0;
