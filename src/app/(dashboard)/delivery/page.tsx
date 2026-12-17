@@ -37,6 +37,7 @@ import {
   openWhatsApp,
 } from '@/lib/whatsapp';
 import { downloadChallanPDF } from '@/lib/pdf';
+import { ensureChallanConfirmedBeforeOutput } from '@/lib/firebase-service';
 
 export default function DeliveryManagementPage() {
   const router = useRouter();
@@ -80,7 +81,7 @@ export default function DeliveryManagementPage() {
   useEffect(() => {
     setMounted(true);
     setCurrentUser(getCurrentUser());
-    reloadAllData({ minStaleMs: 15000 }).catch(() => {});
+    reloadAllData({ minStaleMs: 15000 }).catch(() => { });
   }, [reloadAllData]);
 
   // Filter valid, non-deleted challans (Strictly isolate to concerned employee if not admin)
@@ -242,7 +243,7 @@ export default function DeliveryManagementPage() {
       });
 
       if (!updated || !(updated as any).__serverSaved) {
-        await reloadAllData().catch(() => {});
+        await reloadAllData().catch(() => { });
         showToast(`Failed to sync approval for ${challan.challan_number} to cloud database. Please retry.`, 'error');
         return;
       }
@@ -281,7 +282,7 @@ export default function DeliveryManagementPage() {
       });
 
       if (!updated || !(updated as any).__serverSaved) {
-        await reloadAllData().catch(() => {});
+        await reloadAllData().catch(() => { });
         showToast(`Failed to sync delivery status for ${challan.challan_number} to cloud database. Please retry.`, 'error');
         return;
       }
@@ -388,7 +389,7 @@ export default function DeliveryManagementPage() {
 
       const updated = await updateChallan(challan.id, updatedChallanData);
       if (!updated || !(updated as any).__serverSaved) {
-        await reloadAllData().catch(() => {});
+        await reloadAllData().catch(() => { });
         showToast(`Failed to update status for ${challan.challan_number} in cloud database. Please retry.`, 'error');
         return;
       }
@@ -464,7 +465,7 @@ export default function DeliveryManagementPage() {
     }
 
     // Save phone to challan in store in background
-    updateChallan(phonePromptChallan.id, { customer_phone: phone }).catch(() => {});
+    updateChallan(phonePromptChallan.id, { customer_phone: phone }).catch(() => { });
   };
 
   // Handler: Undo Delivered Status (Admin only)
@@ -842,10 +843,10 @@ export default function DeliveryManagementPage() {
                     c.apply_gst && c.apply_additional_9
                       ? 'Inc. 18%+9% GST'
                       : c.apply_gst
-                      ? 'Inc. 18% GST'
-                      : c.apply_additional_9
-                      ? 'Inc. 9% GST'
-                      : 'Non-GST';
+                        ? 'Inc. 18% GST'
+                        : c.apply_additional_9
+                          ? 'Inc. 9% GST'
+                          : 'Non-GST';
 
                   return (
                     <tr
@@ -929,31 +930,31 @@ export default function DeliveryManagementPage() {
                                   isApproved
                                     ? "bg-indigo-50 text-indigo-800 border-indigo-300"
                                     : isDelivered
-                                    ? "bg-emerald-50 text-emerald-800 border-emerald-300"
-                                    : isOut
-                                    ? "bg-blue-50 text-blue-800 border-blue-300"
-                                    : c.status === 'partially_delivered'
-                                    ? "bg-teal-50 text-teal-800 border-teal-300"
-                                    : c.status === 'cancelled'
-                                    ? "bg-rose-50 text-rose-800 border-rose-300"
-                                    : c.status === 'goods_returned'
-                                    ? "bg-purple-50 text-purple-800 border-purple-300"
-                                    : "bg-amber-50 text-amber-800 border-amber-300"
+                                      ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                                      : isOut
+                                        ? "bg-blue-50 text-blue-800 border-blue-300"
+                                        : c.status === 'partially_delivered'
+                                          ? "bg-teal-50 text-teal-800 border-teal-300"
+                                          : c.status === 'cancelled'
+                                            ? "bg-rose-50 text-rose-800 border-rose-300"
+                                            : c.status === 'goods_returned'
+                                              ? "bg-purple-50 text-purple-800 border-purple-300"
+                                              : "bg-amber-50 text-amber-800 border-amber-300"
                                 )}
                               >
                                 {isApproved
                                   ? 'Approve — Signed Copy'
                                   : isDelivered
-                                  ? 'Delivered'
-                                  : isOut
-                                  ? 'Out for Delivery'
-                                  : c.status === 'partially_delivered'
-                                  ? 'Partially Delivered'
-                                  : c.status === 'cancelled'
-                                  ? 'Cancelled'
-                                  : c.status === 'goods_returned'
-                                  ? 'Goods Returned'
-                                  : 'Saved'}
+                                    ? 'Delivered'
+                                    : isOut
+                                      ? 'Out for Delivery'
+                                      : c.status === 'partially_delivered'
+                                        ? 'Partially Delivered'
+                                        : c.status === 'cancelled'
+                                          ? 'Cancelled'
+                                          : c.status === 'goods_returned'
+                                            ? 'Goods Returned'
+                                            : 'Saved'}
                               </span>
                             </div>
                             <div className="text-[10px] text-zinc-400 font-semibold italic">
@@ -967,65 +968,65 @@ export default function DeliveryManagementPage() {
                             )}
                           </div>
                         ) : (
-                        <div className="space-y-1.5 bg-surface-50/80 p-2 rounded-lg border border-surface-200">
-                          <label className="flex items-center gap-1.5 cursor-pointer font-bold text-zinc-900 select-none text-[11px]">
-                            <input
-                              type="checkbox"
-                              checked={isApproved}
-                              disabled={isUpdating}
-                              onChange={(e) => {
-                                const isChecked = e.target.checked;
-                                handleUpdateDeliveryStatus(c, isChecked ? 'approved' : 'pending', isChecked);
-                              }}
-                              className="w-3.5 h-3.5 rounded text-emerald-600 focus:ring-emerald-400 cursor-pointer disabled:opacity-50 shrink-0"
-                            />
-                            <span className="truncate">Signed Copy Received</span>
-                          </label>
+                          <div className="space-y-1.5 bg-surface-50/80 p-2 rounded-lg border border-surface-200">
+                            <label className="flex items-center gap-1.5 cursor-pointer font-bold text-zinc-900 select-none text-[11px]">
+                              <input
+                                type="checkbox"
+                                checked={isApproved}
+                                disabled={isUpdating}
+                                onChange={(e) => {
+                                  const isChecked = e.target.checked;
+                                  handleUpdateDeliveryStatus(c, isChecked ? 'approved' : 'pending', isChecked);
+                                }}
+                                className="w-3.5 h-3.5 rounded text-emerald-600 focus:ring-emerald-400 cursor-pointer disabled:opacity-50 shrink-0"
+                              />
+                              <span className="truncate">Signed Copy Received</span>
+                            </label>
 
-                          <div className="flex items-center gap-1 min-w-0">
-                            <select
-                              value={c.status || 'pending'}
-                              disabled={isUpdating}
-                              onChange={(e) => {
-                                const newStatus = e.target.value as ChallanStatus;
-                                handleUpdateDeliveryStatus(c, newStatus, newStatus === 'approved');
-                              }}
-                              className={cn(
-                                "px-2 py-0.5 rounded-md border text-[11px] font-bold shadow-2xs cursor-pointer w-full min-w-0",
-                                isApproved
-                                  ? "bg-indigo-50 text-indigo-800 border-indigo-300"
-                                  : isDelivered
-                                  ? "bg-emerald-50 text-emerald-800 border-emerald-300"
-                                  : isOut
-                                  ? "bg-blue-50 text-blue-800 border-blue-300"
-                                  : c.status === 'partially_delivered'
-                                  ? "bg-teal-50 text-teal-800 border-teal-300"
-                                  : c.status === 'cancelled'
-                                  ? "bg-rose-50 text-rose-800 border-rose-300"
-                                  : c.status === 'goods_returned'
-                                  ? "bg-purple-50 text-purple-800 border-purple-300"
-                                  : "bg-amber-50 text-amber-800 border-amber-300"
-                              )}
-                            >
-                              <option value="pending">Saved</option>
-                              <option value="out_for_delivery">Out for Delivery</option>
-                              <option value="delivered">Delivered</option>
-                              <option value="approved">Approve — Signed Copy Received</option>
-                              <option value="partially_delivered">Partially Delivered</option>
-                              <option value="cancelled">Cancelled</option>
-                              <option value="goods_returned">Goods Returned</option>
-                            </select>
-                          </div>
-
-                          {(isApproved || isDelivered) && (
-                            <div className="text-[10px] text-emerald-700 font-bold flex items-center gap-1 truncate">
-                              <CheckCircle2 size={10} className="text-emerald-600 shrink-0" />
-                              <span className="truncate">
-                                In Ledger ✓ {(c.approved_at || c.delivered_at) ? `(${formatDateIndian((c.approved_at || c.delivered_at)!)})` : ''}
-                              </span>
+                            <div className="flex items-center gap-1 min-w-0">
+                              <select
+                                value={c.status || 'pending'}
+                                disabled={isUpdating}
+                                onChange={(e) => {
+                                  const newStatus = e.target.value as ChallanStatus;
+                                  handleUpdateDeliveryStatus(c, newStatus, newStatus === 'approved');
+                                }}
+                                className={cn(
+                                  "px-2 py-0.5 rounded-md border text-[11px] font-bold shadow-2xs cursor-pointer w-full min-w-0",
+                                  isApproved
+                                    ? "bg-indigo-50 text-indigo-800 border-indigo-300"
+                                    : isDelivered
+                                      ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                                      : isOut
+                                        ? "bg-blue-50 text-blue-800 border-blue-300"
+                                        : c.status === 'partially_delivered'
+                                          ? "bg-teal-50 text-teal-800 border-teal-300"
+                                          : c.status === 'cancelled'
+                                            ? "bg-rose-50 text-rose-800 border-rose-300"
+                                            : c.status === 'goods_returned'
+                                              ? "bg-purple-50 text-purple-800 border-purple-300"
+                                              : "bg-amber-50 text-amber-800 border-amber-300"
+                                )}
+                              >
+                                <option value="pending">Saved</option>
+                                <option value="out_for_delivery">Out for Delivery</option>
+                                <option value="delivered">Delivered</option>
+                                <option value="approved">Approve — Signed Copy Received</option>
+                                <option value="partially_delivered">Partially Delivered</option>
+                                <option value="cancelled">Cancelled</option>
+                                <option value="goods_returned">Goods Returned</option>
+                              </select>
                             </div>
-                          )}
-                        </div>
+
+                            {(isApproved || isDelivered) && (
+                              <div className="text-[10px] text-emerald-700 font-bold flex items-center gap-1 truncate">
+                                <CheckCircle2 size={10} className="text-emerald-600 shrink-0" />
+                                <span className="truncate">
+                                  In Ledger ✓ {(c.approved_at || c.delivered_at) ? `(${formatDateIndian((c.approved_at || c.delivered_at)!)})` : ''}
+                                </span>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
 
@@ -1054,127 +1055,131 @@ export default function DeliveryManagementPage() {
                             )}
                           </div>
                         ) : (
-                        <div className="flex flex-wrap items-center justify-end gap-1">
-                          {!isApproved ? (
-                            <>
-                              <button
-                                type="button"
-                                disabled={isUpdating}
-                                onClick={() => handleMarkAsApproved(c)}
-                                className="py-1 px-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold rounded-lg text-[11px] flex items-center gap-1 shadow-xs transition-all cursor-pointer disabled:opacity-50"
-                                title="Admin: Mark Approved — Signed Copy Received and add to Party Ledger"
-                              >
-                                {isUpdating ? (
-                                  <span>Saving...</span>
-                                ) : (
-                                  <>
-                                    <CheckCircle2 size={11} />
-                                    <span>Approve</span>
-                                  </>
+                          <div className="flex flex-wrap items-center justify-end gap-1">
+                            {!isApproved ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isUpdating}
+                                  onClick={() => handleMarkAsApproved(c)}
+                                  className="py-1 px-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-bold rounded-lg text-[11px] flex items-center gap-1 shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                                  title="Admin: Mark Approved — Signed Copy Received and add to Party Ledger"
+                                >
+                                  {isUpdating ? (
+                                    <span>Saving...</span>
+                                  ) : (
+                                    <>
+                                      <CheckCircle2 size={11} />
+                                      <span>Approve</span>
+                                    </>
+                                  )}
+                                </button>
+
+                                {!isOut && (
+                                  <button
+                                    type="button"
+                                    disabled={isUpdating}
+                                    onClick={() => handleMarkOutForDelivery(c)}
+                                    className="py-1 px-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold rounded-lg text-[11px] flex items-center gap-1 border border-blue-200 transition-colors cursor-pointer"
+                                    title="Mark Out for Delivery (In Transit)"
+                                  >
+                                    <Truck size={11} />
+                                    <span>Out</span>
+                                  </button>
                                 )}
-                              </button>
 
-                              {!isOut && (
+                                {!isDelivered && (
+                                  <button
+                                    type="button"
+                                    disabled={isUpdating}
+                                    onClick={() => handleMarkAsDelivered(c)}
+                                    className="py-1 px-2 bg-teal-50 hover:bg-teal-100 text-teal-800 font-semibold rounded-lg text-[11px] flex items-center gap-1 border border-teal-200 transition-colors cursor-pointer"
+                                    title="Mark Delivered & send WhatsApp"
+                                  >
+                                    <Check size={11} />
+                                    <span>Delivered</span>
+                                  </button>
+                                )}
+
+                                {c.status === 'goods_returned' && (
+                                  <Link
+                                    href={`/returns`}
+                                    className="py-1 px-2 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-[11px] flex items-center gap-1 shadow-2xs transition-colors"
+                                    title="View Return Note & Issue Replacement Challan"
+                                  >
+                                    <RotateCcw size={11} />
+                                    <span>Return</span>
+                                  </Link>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                {!isDelivered && (
+                                  <button
+                                    type="button"
+                                    disabled={isUpdating}
+                                    onClick={() => handleMarkAsDelivered(c)}
+                                    className="py-1 px-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg text-[11px] flex items-center gap-1 border border-blue-200 transition-colors cursor-pointer"
+                                    title="Mark Delivered & send customer WhatsApp notification"
+                                  >
+                                    <Truck size={11} />
+                                    <span>Delivered</span>
+                                  </button>
+                                )}
+
                                 <button
                                   type="button"
-                                  disabled={isUpdating}
-                                  onClick={() => handleMarkOutForDelivery(c)}
-                                  className="py-1 px-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold rounded-lg text-[11px] flex items-center gap-1 border border-blue-200 transition-colors cursor-pointer"
-                                  title="Mark Out for Delivery (In Transit)"
+                                  onClick={() => handleResendWhatsApp(c)}
+                                  className="py-1 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-lg text-[11px] flex items-center gap-1 border border-emerald-200 transition-colors cursor-pointer"
+                                  title="Re-send delivery confirmation message on WhatsApp"
                                 >
-                                  <Truck size={11} />
-                                  <span>Out</span>
+                                  <Send size={11} />
+                                  <span>WA</span>
                                 </button>
-                              )}
 
-                              {!isDelivered && (
-                                <button
-                                  type="button"
-                                  disabled={isUpdating}
-                                  onClick={() => handleMarkAsDelivered(c)}
-                                  className="py-1 px-2 bg-teal-50 hover:bg-teal-100 text-teal-800 font-semibold rounded-lg text-[11px] flex items-center gap-1 border border-teal-200 transition-colors cursor-pointer"
-                                  title="Mark Delivered & send WhatsApp"
-                                >
-                                  <Check size={11} />
-                                  <span>Delivered</span>
-                                </button>
-                              )}
-
-                              {c.status === 'goods_returned' && (
                                 <Link
-                                  href={`/returns`}
-                                  className="py-1 px-2 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-[11px] flex items-center gap-1 shadow-2xs transition-colors"
-                                  title="View Return Note & Issue Replacement Challan"
+                                  href={`/ledger?party=${encodeURIComponent(c.customer_id || c.customer_name)}`}
+                                  className="py-1 px-2 bg-orange-50 hover:bg-orange-100 text-[#ea580c] font-bold rounded-lg text-[11px] flex items-center gap-1 border border-orange-200 transition-colors"
+                                  title="View customer's Party Ledger"
                                 >
-                                  <RotateCcw size={11} />
-                                  <span>Return</span>
+                                  <BookOpen size={11} />
+                                  <span>Ledger</span>
                                 </Link>
-                              )}
-                            </>
-                          ) : (
-                            <>
-                              {!isDelivered && (
-                                <button
-                                  type="button"
-                                  disabled={isUpdating}
-                                  onClick={() => handleMarkAsDelivered(c)}
-                                  className="py-1 px-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg text-[11px] flex items-center gap-1 border border-blue-200 transition-colors cursor-pointer"
-                                  title="Mark Delivered & send customer WhatsApp notification"
-                                >
-                                  <Truck size={11} />
-                                  <span>Delivered</span>
-                                </button>
-                              )}
 
-                              <button
-                                type="button"
-                                onClick={() => handleResendWhatsApp(c)}
-                                className="py-1 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-lg text-[11px] flex items-center gap-1 border border-emerald-200 transition-colors cursor-pointer"
-                                title="Re-send delivery confirmation message on WhatsApp"
-                              >
-                                <Send size={11} />
-                                <span>WA</span>
-                              </button>
+                                {isAdmin() && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUndoDelivery(c)}
+                                    className="p-1 text-surface-400 hover:text-rose-600 rounded-md transition-colors cursor-pointer"
+                                    title="Admin: Revert approval status to Pending"
+                                  >
+                                    <RotateCcw size={12} />
+                                  </button>
+                                )}
+                              </>
+                            )}
 
-                              <Link
-                                href={`/ledger?party=${encodeURIComponent(c.customer_id || c.customer_name)}`}
-                                className="py-1 px-2 bg-orange-50 hover:bg-orange-100 text-[#ea580c] font-bold rounded-lg text-[11px] flex items-center gap-1 border border-orange-200 transition-colors"
-                                title="View customer's Party Ledger"
-                              >
-                                <BookOpen size={11} />
-                                <span>Ledger</span>
-                              </Link>
-
-                              {isAdmin() && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleUndoDelivery(c)}
-                                  className="p-1 text-surface-400 hover:text-rose-600 rounded-md transition-colors cursor-pointer"
-                                  title="Admin: Revert approval status to Pending"
-                                >
-                                  <RotateCcw size={12} />
-                                </button>
-                              )}
-                            </>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (profile) {
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!profile) return;
+                                const confirmed = await ensureChallanConfirmedBeforeOutput(c, {
+                                  onToast: showToast,
+                                  onUpdated: (res) => updateChallan(res.id, { challan_number: res.challan_number, pi_number: res.pi_number, updated_at: res.updated_at }),
+                                });
+                                if (!confirmed) return;
                                 downloadChallanPDF({
-                                  challan: c,
-                                  items: c.items || [],
+                                  challan: confirmed,
+                                  items: confirmed.items || [],
                                   profile,
                                 });
-                              }
-                            }}
-                            className="p-1 text-surface-500 hover:text-surface-900 hover:bg-surface-100 rounded-lg transition-colors cursor-pointer"
-                            title="Download / Print A5 Challan PDF"
-                          >
-                            <Eye size={13} />
-                          </button>
-                        </div>
+                              }}
+                              className="p-1 text-surface-500 hover:text-surface-900 hover:bg-surface-100 rounded-lg transition-colors cursor-pointer"
+                              title="Download / Print A5 Challan PDF"
+                            >
+                              <Eye size={13} />
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -1328,10 +1333,14 @@ export default function DeliveryManagementPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            if (profile) {
-                              downloadChallanPDF({ challan: c, items: c.items || [], profile });
-                            }
+                          onClick={async () => {
+                            if (!profile) return;
+                            const confirmed = await ensureChallanConfirmedBeforeOutput(c, {
+                              onToast: showToast,
+                              onUpdated: (res) => updateChallan(res.id, { challan_number: res.challan_number, pi_number: res.pi_number, updated_at: res.updated_at }),
+                            });
+                            if (!confirmed) return;
+                            downloadChallanPDF({ challan: confirmed, items: confirmed.items || [], profile });
                           }}
                           className="py-1.5 px-2.5 bg-surface-100 text-surface-700 rounded-lg text-xs font-bold flex items-center gap-1"
                         >

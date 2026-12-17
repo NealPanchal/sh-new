@@ -116,6 +116,52 @@ export function clearPendingSyncChallan(id: string): void {
 }
 
 /**
+ * Ensures any pending-sync local challan is saved & locked with its unique server
+ * Challan No. BEFORE printing, PDF export, or WhatsApp sharing — returning null if still offline.
+ */
+export async function ensureChallanConfirmedBeforeOutput(
+  challan: Challan,
+  options?: {
+    onUpdated?: (resolved: Challan) => void;
+    onToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
+  }
+): Promise<Challan | null> {
+  if (!challan?.id) return null;
+  if (typeof window === 'undefined') return challan;
+
+  const isPending =
+    getPendingSyncChallanIds().includes(challan.id) ||
+    (challan as any).__serverSaved === false;
+  if (!isPending) return challan;
+
+  try {
+    const resolved = await saveChallanToFirebase(challan);
+    const savedOk = Boolean((resolved as any)?.__serverSaved);
+    if (!savedOk || !resolved?.id) {
+      options?.onToast?.(
+        'Cannot print, download, or share while offline / pending cloud sync — connect & confirm Challan No. first so numbers never mismatch.',
+        'error'
+      );
+      return null;
+    }
+    if (resolved.challan_number !== challan.challan_number) {
+      options?.onToast?.(
+        `Confirmed unique Challan No: ${resolved.challan_number} (reassigned from ${challan.challan_number} to avoid clash)`,
+        'info'
+      );
+    }
+    options?.onUpdated?.(resolved);
+    return resolved;
+  } catch {
+    options?.onToast?.(
+      'Cannot print, download, or share until Challan No. is confirmed on cloud server.',
+      'error'
+    );
+    return null;
+  }
+}
+
+/**
  * Save / Update a challan in Server Database & Firebase Firestore
  * Returns the server-resolved challan (with guaranteed unique challan_number & pi_number).
  */

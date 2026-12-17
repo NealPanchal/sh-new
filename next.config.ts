@@ -1,38 +1,12 @@
 import type { NextConfig } from "next";
-import fs from "fs";
-import path from "path";
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 
 initOpenNextCloudflareForDev();
 
-function resolveBuildId(): string {
-  const cacheFile = path.join(process.cwd(), ".next", ".build-id");
-  const isBuildPhase =
-    process.env.NEXT_PHASE === "phase-production-build" ||
-    process.argv.some((a) => a === "build");
-
-  if (process.env.VERCEL_GIT_COMMIT_SHA) {
-    return process.env.VERCEL_GIT_COMMIT_SHA;
-  }
-
-  if (isBuildPhase) {
-    const id = process.env.VERCEL_DEPLOYMENT_ID || `sh_${Date.now()}`;
-    try {
-      fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-      fs.writeFileSync(cacheFile, id, "utf8");
-    } catch {}
-    return id;
-  }
-
-  try {
-    if (fs.existsSync(cacheFile)) {
-      return fs.readFileSync(cacheFile, "utf8").trim() || "dev";
-    }
-  } catch {}
-  return "dev";
-}
-
-const BUILD_ID = resolveBuildId();
+const BUILD_ID =
+  process.env.VERCEL_GIT_COMMIT_SHA ||
+  process.env.VERCEL_DEPLOYMENT_ID ||
+  "local";
 
 const securityHeaders = [
   {

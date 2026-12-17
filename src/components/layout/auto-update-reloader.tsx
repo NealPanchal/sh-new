@@ -51,7 +51,7 @@ export function AutoUpdateReloader() {
   };
 
   const checkForNewVersion = async (force = false) => {
-    if (typeof window === 'undefined' || !CLIENT_BUILD_ID || CLIENT_BUILD_ID === 'dev') return;
+    if (typeof window === 'undefined' || !CLIENT_BUILD_ID || CLIENT_BUILD_ID === 'dev' || CLIENT_BUILD_ID === 'local') return;
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 

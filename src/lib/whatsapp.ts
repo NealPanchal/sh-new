@@ -6,6 +6,7 @@
 import { Challan, BusinessProfile, ChallanItem, CustomerMaterialRate, Quotation } from '@/types';
 import { getWhatsAppNumber, formatDateIndian, formatChallanClientDescription, sortItemsRoomWise, resolveSiteInchargeDetails } from '@/lib/utils';
 import { downloadChallanPDF, getChallanPDFBlob } from '@/lib/pdf';
+import { ensureChallanConfirmedBeforeOutput } from '@/lib/firebase-service';
 
 function getCachedCustomerRates(customerId?: string | null, customerName?: string | null): CustomerMaterialRate[] {
   if (typeof window === 'undefined') return [];
@@ -504,7 +505,14 @@ export async function shareChallanViaWhatsApp(options: ShareWhatsAppOptions): Pr
   success: boolean;
   method: 'whatsapp_direct';
 }> {
-  const { challan, profile } = options;
+  const confirmed = await ensureChallanConfirmedBeforeOutput(options.challan, {
+    onToast: options.onToast,
+  });
+  if (!confirmed) {
+    return { success: false, method: 'whatsapp_direct' };
+  }
+  const challan = confirmed;
+  const { profile } = options;
   const items = options.items || challan.items || [];
   const targetPhone = (options.phoneOverride || challan.customer_phone || '').trim();
 

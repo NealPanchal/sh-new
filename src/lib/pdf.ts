@@ -14,6 +14,7 @@ import {
   SHOWHOUSE_OFFICIAL_LOGO_HEIGHT,
 } from '@/lib/logo-data';
 import { SHOWHOUSE_PAYMENT_QR_BASE64 } from '@/lib/payment-qr';
+import { getPendingSyncChallanIds } from '@/lib/firebase-service';
 
 export interface PDFOptions {
   challan: Challan;
@@ -1024,6 +1025,16 @@ export function generateChallanPDF({
 }
 
 export function downloadChallanPDF(options: PDFOptions): void {
+  if (
+    typeof window !== 'undefined' &&
+    options.challan?.id &&
+    getPendingSyncChallanIds().includes(options.challan.id)
+  ) {
+    window.alert?.(
+      `Challan ${options.challan.challan_number} is still pending cloud confirmation. Sync online first so your PDF matches the final server Challan No.`
+    );
+    return;
+  }
   const doc = generateChallanPDF(options);
   const resolvedType =
     options.documentType ||
@@ -1052,6 +1063,16 @@ export function printInternalChallanPDF(options: Omit<PDFOptions, 'showBrandAndC
 }
 
 export function printChallanPDF(options: PDFOptions): void {
+  if (
+    typeof window !== 'undefined' &&
+    options.challan?.id &&
+    getPendingSyncChallanIds().includes(options.challan.id)
+  ) {
+    window.alert?.(
+      `Challan ${options.challan.challan_number} is still pending cloud confirmation. Sync online first so your printed slip matches the final server Challan No.`
+    );
+    return;
+  }
   const doc = generateChallanPDF(options);
   doc.autoPrint();
   const blobUrl = String(doc.output('bloburl'));

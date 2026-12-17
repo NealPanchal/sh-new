@@ -29,6 +29,7 @@ import {
 import { formatDateIndian, formatINR, formatCurrency, cn } from '@/lib/utils';
 import { Challan, ChallanStatus, PaymentRecord, CustomerCreditStatus } from '@/types';
 import { printChallanPDF } from '@/lib/pdf';
+import { ensureChallanConfirmedBeforeOutput } from '@/lib/firebase-service';
 import { openWhatsApp, generateShareMessage, shareChallanViaWhatsApp, resolveCustomerPhone } from '@/lib/whatsapp';
 import { getCurrentUser, isEmployee } from '@/lib/auth';
 
@@ -524,15 +525,17 @@ export default function DashboardPage() {
     };
   }, [accessibleChallans, customSalesDate, selectedSalesMonth, getActualChallanAmount]);
 
-  const handlePrint = (challan: Challan, e: React.MouseEvent) => {
+  const handlePrint = async (challan: Challan, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!profile) return;
+    const confirmed = await ensureChallanConfirmedBeforeOutput(challan, { onToast: showToast });
+    if (!confirmed) return;
     printChallanPDF({
-      challan,
-      items: challan.items || [],
+      challan: confirmed,
+      items: confirmed.items || [],
       profile,
     });
-    showToast(`Print opened for ${challan.challan_number}`);
+    showToast(`Print opened for ${confirmed.challan_number}`);
   };
 
   const handleWhatsApp = async (challan: Challan, e: React.MouseEvent) => {

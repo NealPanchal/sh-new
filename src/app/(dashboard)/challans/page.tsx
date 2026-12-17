@@ -37,6 +37,7 @@ import { Challan, ChallanStatus, ShareStatus } from '@/types';
 import { getCurrentUser, isEmployee } from '@/lib/auth';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { downloadChallanPDF, printChallanPDF } from '@/lib/pdf';
+import { ensureChallanConfirmedBeforeOutput } from '@/lib/firebase-service';
 import { exportMonthSalesToExcel } from '@/lib/excel-export';
 import {
   openWhatsApp,
@@ -313,60 +314,80 @@ export default function ChallansPage() {
     }));
   };
 
-  const handlePrint = (challan: Challan, e: React.MouseEvent) => {
+  const handlePrint = async (challan: Challan, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!profile) return;
+    const confirmed = await ensureChallanConfirmedBeforeOutput(challan, {
+      onToast: showToast,
+      onUpdated: (res) => updateChallan(res.id, { challan_number: res.challan_number, pi_number: res.pi_number, updated_at: res.updated_at }),
+    });
+    if (!confirmed) return;
     printChallanPDF({
-      challan,
-      items: challan.items || [],
+      challan: confirmed,
+      items: confirmed.items || [],
       profile,
     });
-    showToast(`Print opened for ${challan.challan_number}`);
+    showToast(`Print opened for ${confirmed.challan_number}`);
   };
 
-  const handlePrintWithoutRate = (challan: Challan, e: React.MouseEvent) => {
+  const handlePrintWithoutRate = async (challan: Challan, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!profile) return;
+    const confirmed = await ensureChallanConfirmedBeforeOutput(challan, {
+      onToast: showToast,
+      onUpdated: (res) => updateChallan(res.id, { challan_number: res.challan_number, pi_number: res.pi_number, updated_at: res.updated_at }),
+    });
+    if (!confirmed) return;
     printChallanPDF({
-      challan,
-      items: challan.items || [],
+      challan: confirmed,
+      items: confirmed.items || [],
       profile,
       hideRate: true,
     });
-    showToast(`Print (No Rate) opened for ${challan.challan_number}`);
+    showToast(`Print (No Rate) opened for ${confirmed.challan_number}`);
   };
 
-  const handleDownload = (challan: Challan, e: React.MouseEvent) => {
+  const handleDownload = async (challan: Challan, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!profile) return;
+    const confirmed = await ensureChallanConfirmedBeforeOutput(challan, {
+      onToast: showToast,
+      onUpdated: (res) => updateChallan(res.id, { challan_number: res.challan_number, pi_number: res.pi_number, updated_at: res.updated_at }),
+    });
+    if (!confirmed) return;
     downloadChallanPDF({
-      challan,
-      items: challan.items || [],
+      challan: confirmed,
+      items: confirmed.items || [],
       profile,
     });
-    showToast(`PDF downloaded for ${challan.challan_number}`);
+    showToast(`PDF downloaded for ${confirmed.challan_number}`);
   };
 
   const handleWhatsApp = async (challan: Challan, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!profile) return;
-    const targetPhone = resolveCustomerPhone(challan, customers, allChallans);
+    const confirmed = await ensureChallanConfirmedBeforeOutput(challan, {
+      onToast: showToast,
+      onUpdated: (res) => updateChallan(res.id, { challan_number: res.challan_number, pi_number: res.pi_number, updated_at: res.updated_at }),
+    });
+    if (!confirmed) return;
+    const targetPhone = resolveCustomerPhone(confirmed, customers, allChallans);
     if (!targetPhone) {
-      setPhonePromptChallan(challan);
+      setPhonePromptChallan(confirmed);
       setTempPhone('');
       return;
     }
 
     await shareChallanViaWhatsApp({
-      challan,
+      challan: confirmed,
       phoneOverride: targetPhone,
-      items: challan.items || [],
+      items: confirmed.items || [],
       profile,
       onToast: showToast,
     });
-    updateShareStatus(challan.id, 'share_initiated');
-    if (!challan.customer_phone?.trim()) {
-      updateChallan(challan.id, { customer_phone: targetPhone });
+    updateShareStatus(confirmed.id, 'share_initiated');
+    if (!confirmed.customer_phone?.trim()) {
+      updateChallan(confirmed.id, { customer_phone: targetPhone });
     }
   };
 

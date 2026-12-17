@@ -1174,13 +1174,34 @@ export async function POST(req: NextRequest) {
         candidatePi = computeNextUniquePINumber(triedPiNums, validChallan.challan_date || now);
       }
       assignedPINumber = candidatePi;
-    } else if (
-      challans[idx]?.challan_number &&
-      assignedChallanNumber &&
-      assignedChallanNumber.toLowerCase() !== challans[idx].challan_number.trim().toLowerCase()
-    ) {
-      await claimSequenceNumberInSupabase('challan_num_locks', assignedChallanNumber, validChallan.id);
-      await releaseSequenceNumberInSupabase('challan_num_locks', challans[idx].challan_number, validChallan.id);
+    } else if (challans[idx]?.challan_number) {
+      // Existing challan number is immutable once locked unless an Admin explicitly renumbers to an unclaimed number
+      const existingNum = challans[idx].challan_number.trim();
+      const wantsRenumber =
+        operatorRole === 'admin' &&
+        Boolean(assignedChallanNumber) &&
+        assignedChallanNumber.toLowerCase() !== existingNum.toLowerCase() &&
+        !challans.some(
+          (c) =>
+            c.id !== validChallan.id &&
+            !c.is_deleted &&
+            c.status !== 'void' &&
+            String(c.challan_number || '').trim().toLowerCase() === assignedChallanNumber.toLowerCase()
+        );
+      if (wantsRenumber) {
+        const claimStatus = await claimSequenceNumberInSupabase(
+          'challan_num_locks',
+          assignedChallanNumber,
+          validChallan.id
+        );
+        if (claimStatus === 'claimed' || claimStatus === 'unavailable') {
+          await releaseSequenceNumberInSupabase('challan_num_locks', existingNum, validChallan.id);
+        } else {
+          assignedChallanNumber = existingNum;
+        }
+      } else {
+        assignedChallanNumber = existingNum;
+      }
     }
     const isNewCreation = idx < 0;
     const previousChallanNumber = idx >= 0 ? challans[idx]?.challan_number : null;
