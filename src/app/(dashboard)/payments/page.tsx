@@ -87,28 +87,40 @@ export default function PaymentsPage() {
   const canAddPayment = canManageAccounting();
   const canDeletePayment = currentUser?.role !== 'employee';
 
-  const fetchInitialData = async () => {
+  const PAYMENTS_CACHE_KEY = `showhouse_payments_cache_v1_${currentUser?.username || 'default'}`;
+
+  const fetchInitialData = async (forceFresh = false) => {
+    // 1. Instant zero-latency paint from localStorage cache on first open
+    if (!forceFresh && typeof window !== 'undefined') {
+      try {
+        const cachedRaw = localStorage.getItem(PAYMENTS_CACHE_KEY);
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw);
+          if (Array.isArray(parsed?.collections) && parsed.collections.length > 0) {
+            if (Array.isArray(parsed.payments)) setPayments(parsed.payments);
+            setCollections(parsed.collections);
+            setLoading(false);
+          }
+        }
+      } catch {}
+    }
+
     try {
-      setLoading(true);
       const token = getClientAuthToken();
       const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
-      const [resPay, resCust, resSites, resChallans] = await Promise.all([
-        fetch('/api/payments?includeCollections=true', { headers, cache: 'no-store' }),
-        fetch('/api/customers', { headers }),
-        fetch('/api/sites', { headers }),
-        fetch('/api/challans', { headers }),
-      ]);
+      // Fetch primary collections/payments fast WITHOUT blocking UI on /api/customers, /api/sites, or 840-challan /api/challans
+      const resPay = await fetch(
+        `/api/payments?includeCollections=true${forceFresh ? '&fresh=true' : ''}`,
+        { headers, cache: 'no-store', signal: AbortSignal.timeout(20000) }
+      );
 
       if (resPay.ok) {
         const d = await resPay.json();
         const rawPays: PaymentRecord[] = d.payments || [];
-        setPayments(rawPays);
-        if (Array.isArray(d.collections)) {
-          setCollections(d.collections);
-        } else {
-          setCollections(
-            rawPays.map((p) => ({
+        const resolvedCollections: UnifiedCollectionRecord[] = Array.isArray(d.collections)
+          ? d.collections
+          : rawPays.map((p) => ({
               id: p.id,
               receipt_number: p.receipt_number,
               payment_date: p.payment_date,
@@ -127,32 +139,50 @@ export default function PaymentsPage() {
               is_advance: Boolean((p as any).is_advance || String(p.payment_mode) === 'advance' || /advance/i.test(p.notes || '')),
               created_by: p.created_by,
               created_at: p.created_at,
-            }))
+            }));
+
+        setPayments(rawPays);
+        setCollections(resolvedCollections);
+        try {
+          localStorage.setItem(
+            PAYMENTS_CACHE_KEY,
+            JSON.stringify({ payments: rawPays, collections: resolvedCollections, ts: Date.now() })
           );
-        }
+        } catch {}
       }
-      if (resCust.ok) {
-        const d = await resCust.json();
-        setCustomers(d.customers || []);
-      }
-      if (resSites.ok) {
-        const d = await resSites.json();
-        setSites(d.sites || []);
-      }
-      if (resChallans.ok) {
-        const d = await resChallans.json();
-        setChallans(d.challans || []);
-      }
+      setLoading(false);
+
+      // Load customers & sites in the background for Record Payment modal & filters (never block list render)
+      Promise.all([
+        fetch('/api/customers', { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch('/api/sites', { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]).then(([cData, sData]) => {
+        if (cData?.customers) setCustomers(cData.customers);
+        if (sData?.sites) setSites(sData.sites);
+      });
     } catch (err) {
       console.error('Failed to load payments data:', err);
-    } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchInitialData();
+    fetchInitialData(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Lazy-fetch only the selected customer's challans when opening Record Payment modal
+  useEffect(() => {
+    if (!isModalOpen || !customerId) return;
+    const token = getClientAuthToken();
+    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+    fetch(`/api/challans?customerId=${encodeURIComponent(customerId)}`, { headers })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.challans) setChallans(d.challans);
+      })
+      .catch(() => {});
+  }, [isModalOpen, customerId]);
 
   // Filtered sites based on customer selection in modal
   const customerSites = useMemo(() => {
@@ -226,7 +256,7 @@ export default function PaymentsPage() {
       setAmount('');
       setReferenceNo('');
       setNotes('');
-      await fetchInitialData();
+      await fetchInitialData(true);
 
       // Show receipt view modal immediately for the new payment
       if (data.payment) {
@@ -254,7 +284,7 @@ export default function PaymentsPage() {
         return;
       }
       setDeleteTarget(null);
-      await fetchInitialData();
+      await fetchInitialData(true);
     } catch (err: any) {
       alert(err.message || 'Network error deleting payment receipt');
     } finally {

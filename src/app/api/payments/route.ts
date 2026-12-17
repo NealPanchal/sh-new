@@ -23,18 +23,28 @@ import { PaymentRecord, PaymentMode } from '@/types';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+// Short-lived cached collections summary so /payments opens instantaneously without recomputing 400+ ledgers every hit
+let cachedCollectionsPayload: {
+  ts: number;
+  collections: any[];
+  monthlyCollections: Record<string, number>;
+  monthlyAdvanceCollections: Record<string, number>;
+} | null = null;
+const COLLECTIONS_CACHE_TTL_MS = 12000;
+
 export async function GET(req: NextRequest) {
   const session = getAuthenticatedSession(req);
   if (!session) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   }
 
-  await syncFromFirestoreIfCold('payments.json', [], true);
-
   const { searchParams } = new URL(req.url);
   const customerId = searchParams.get('customerId');
   const siteId = searchParams.get('siteId');
   const includeCollections = searchParams.get('includeCollections') === 'true';
+  const forceFresh = searchParams.get('fresh') === 'true';
+
+  await syncFromFirestoreIfCold('payments.json', [], forceFresh);
 
   let list = getPayments();
   if (customerId) {
@@ -48,22 +58,44 @@ export async function GET(req: NextRequest) {
   list.sort((a, b) => new Date(b.payment_date || b.created_at).getTime() - new Date(a.payment_date || a.created_at).getTime());
 
   if (includeCollections) {
+    if (!forceFresh && cachedCollectionsPayload && Date.now() - cachedCollectionsPayload.ts < COLLECTIONS_CACHE_TTL_MS) {
+      let collections = cachedCollectionsPayload.collections;
+      if (customerId) {
+        collections = collections.filter((c) => c.customer_id === customerId);
+      }
+      if (siteId) {
+        collections = collections.filter((c) => c.site_id === siteId);
+      }
+      return NextResponse.json(
+        {
+          success: true,
+          payments: list,
+          collections,
+          monthlyCollections: cachedCollectionsPayload.monthlyCollections,
+          monthlyAdvanceCollections: cachedCollectionsPayload.monthlyAdvanceCollections,
+        },
+        { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
+      );
+    }
+
     await Promise.all([
-      syncFromFirestoreIfCold('manual_ledger_entries.json', [], true),
+      syncFromFirestoreIfCold('manual_ledger_entries.json', [], forceFresh),
       syncFromFirestoreIfCold('customers.json', [], false),
       syncFromFirestoreIfCold('quotations.json', [], false),
       syncFromFirestoreIfCold('goods_returns.json', [], false),
       syncFromFirestoreIfCold('customer_sites.json', [], false),
-      fetchAllChallansFromFirestore(true)
-        .then((remoteCh) => {
-          if (Array.isArray(remoteCh) && remoteCh.length > 0) {
-            safeWriteDataFile('challans.json', remoteCh, true);
-          }
-        })
-        .catch(() => syncFromFirestoreIfCold('challans.json', [], false)),
+      syncFromFirestoreIfCold('challans.json', [], false),
     ]);
     const summaryRes = computeAllPartiesLedgerSummary({ includeCollectionsList: true });
-    let collections = summaryRes.collections || [];
+    const allCollections = summaryRes.collections || [];
+    cachedCollectionsPayload = {
+      ts: Date.now(),
+      collections: allCollections,
+      monthlyCollections: summaryRes.summary.monthlyCollections,
+      monthlyAdvanceCollections: summaryRes.summary.monthlyAdvanceCollections,
+    };
+
+    let collections = allCollections;
     if (customerId) {
       collections = collections.filter((c) => c.customer_id === customerId);
     }
@@ -238,6 +270,7 @@ export async function POST(req: NextRequest) {
       created_at: new Date().toISOString(),
     };
 
+    cachedCollectionsPayload = null;
     addPayment(newPayment);
     await safeWriteDataFileAsync('payments.json', getPayments());
 
@@ -308,6 +341,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Payment receipt not found' }, { status: 404 });
     }
 
+    cachedCollectionsPayload = null;
     const ok = deletePayment(target.id, target.receipt_number);
     if (!ok) {
       return NextResponse.json({ success: false, error: 'Failed to delete payment receipt' }, { status: 500 });
