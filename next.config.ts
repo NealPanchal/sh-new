@@ -1,12 +1,4 @@
 import type { NextConfig } from "next";
-import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
-
-initOpenNextCloudflareForDev();
-
-const BUILD_ID =
-  process.env.VERCEL_GIT_COMMIT_SHA ||
-  process.env.VERCEL_DEPLOYMENT_ID ||
-  "local";
 
 const securityHeaders = [
   {
@@ -36,9 +28,6 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  env: {
-    NEXT_PUBLIC_BUILD_ID: BUILD_ID,
-  },
   turbopack: {
     rules: {
       "*.css": {
@@ -49,14 +38,6 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     return [
-      {
-        source: '/version.json',
-        headers: [
-          { key: 'Cache-Control', value: 'no-store, no-cache, must-revalidate, max-age=0' },
-          { key: 'Pragma', value: 'no-cache' },
-          { key: 'Expires', value: '0' },
-        ],
-      },
       {
         source: '/sw.js',
         headers: [

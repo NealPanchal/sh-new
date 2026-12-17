@@ -5,7 +5,6 @@ import { AppProvider } from '@/lib/context';
 import { Sidebar, MobileNav, MobileHeader } from '@/components/layout/navigation';
 import { Toast } from '@/components/ui/toast';
 import { AuthGuard } from '@/components/auth/auth-guard';
-import { AutoUpdateReloader } from '@/components/layout/auto-update-reloader';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -24,7 +23,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
           <MobileNav />
           <Toast />
-          <AutoUpdateReloader />
         </div>
       </AppProvider>
     </AuthGuard>
