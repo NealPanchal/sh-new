@@ -43,7 +43,15 @@ import {
 import { Customer, CustomerSite, CustomerLedgerEntry, PaymentMode } from '@/types';
 import { useApp } from '@/lib/context';
 import { getClientAuthToken, getCurrentUser, isAdmin, canManageAccounting } from '@/lib/auth';
-import { formatCurrency, formatDate, cn, cleanTallyParticulars, formatChallanQtyUnit } from '@/lib/utils';
+import {
+  formatCurrency,
+  formatDate,
+  cn,
+  cleanTallyParticulars,
+  formatChallanQtyUnit,
+  buildEmployeeCustomerActivitySets,
+  isCustomerVisibleToEmployee,
+} from '@/lib/utils';
 import { exportLedgerToPDF } from '@/lib/pdf-ledger';
 import { PaidRubberStamp } from '@/components/accounting/paid-rubber-stamp';
 
@@ -897,19 +905,22 @@ function MasterPartyLedgerContent() {
 
           let filteredParties = enrichedParties;
           if (currentUser?.role === 'employee') {
-            const uName = (currentUser.name || '').toLowerCase().trim();
-            const uUser = (currentUser.username || '').toLowerCase().trim();
-            const uId = (currentUser.id || '').toLowerCase().trim();
-            const myCusts = (customersRef.current || []).filter((c) => {
-              const cr = (c.created_by || '').toLowerCase().trim();
-              const crN = (c.creator_name || '').toLowerCase().trim();
-              const uid = (c.user_id || '').toLowerCase().trim();
-              return (
-                (uUser && (cr === uUser || uid === uUser)) ||
-                (uName && (cr.includes(uName) || crN.includes(uName) || uid.includes(uName))) ||
-                (uId && uid === uId)
-              );
-            });
+            const activitySets = buildEmployeeCustomerActivitySets(
+              currentUser.name,
+              currentUser.username,
+              contextChallansRef.current || [],
+              contextQuotationsRef.current || [],
+              (currentUser as any).id
+            );
+            const myCusts = (customersRef.current || []).filter((c) =>
+              isCustomerVisibleToEmployee(
+                c,
+                currentUser.name,
+                currentUser.username,
+                activitySets,
+                (currentUser as any).id
+              )
+            );
             const myCustIds = new Set(myCusts.map((c) => c.id));
             const myCustNames = new Set(myCusts.map((c) => (c.name || c.business_name || '').toLowerCase().trim()));
             filteredParties = enrichedParties.filter((p: any) =>
@@ -3692,23 +3703,26 @@ function MasterPartyLedgerContent() {
 
   const isEmployee = currentUser?.role === 'employee';
 
-  // Strict employee customer filtering: employees can ONLY see their own assigned/created customers
+  // Strict employee customer filtering: employees see created/assigned OR billed customers
   const visibleCustomers = useMemo(() => {
     if (!isEmployee || !currentUser) return customers;
-    const uName = (currentUser.name || '').toLowerCase().trim();
-    const uUser = (currentUser.username || '').toLowerCase().trim();
-    const uId = (currentUser.id || '').toLowerCase().trim();
-    return customers.filter((c) => {
-      const cr = (c.created_by || '').toLowerCase().trim();
-      const crN = (c.creator_name || '').toLowerCase().trim();
-      const uid = (c.user_id || '').toLowerCase().trim();
-      return (
-        (uUser && (cr === uUser || uid === uUser)) ||
-        (uName && (cr.includes(uName) || crN.includes(uName) || uid.includes(uName))) ||
-        (uId && uid === uId)
-      );
-    });
-  }, [customers, isEmployee, currentUser]);
+    const activitySets = buildEmployeeCustomerActivitySets(
+      currentUser.name,
+      currentUser.username,
+      contextChallans,
+      contextQuotations,
+      (currentUser as any).id
+    );
+    return customers.filter((c) =>
+      isCustomerVisibleToEmployee(
+        c,
+        currentUser.name,
+        currentUser.username,
+        activitySets,
+        (currentUser as any).id
+      )
+    );
+  }, [customers, contextChallans, contextQuotations, isEmployee, currentUser]);
 
   return (
     <div className="pb-20 max-w-7xl mx-auto select-none print:p-0 print:m-0 print:max-w-none">

@@ -36,7 +36,13 @@ import {
   Play,
   Pause,
 } from 'lucide-react';
-import { formatPhone, cn, deduplicateMaterialRates } from '@/lib/utils';
+import {
+  formatPhone,
+  cn,
+  deduplicateMaterialRates,
+  buildEmployeeCustomerActivitySets,
+  isCustomerVisibleToEmployee,
+} from '@/lib/utils';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { CustomerFormModal } from '@/components/customers/customer-form-modal';
 import { getCurrentUser } from '@/lib/auth';
@@ -76,7 +82,7 @@ const BROADCAST_TEMPLATES = [
 ];
 
 export default function CustomersPage() {
-  const { customers, deleteCustomer, getCustomerChallans, showToast } = useApp();
+  const { customers, challans, quotations, deleteCustomer, getCustomerChallans, showToast } = useApp();
   const [mounted, setMounted] = useState(false);
   const [currentUser, setCurrentUser] = useState<any>(null);
 
@@ -130,17 +136,22 @@ export default function CustomersPage() {
   const accessibleCustomers = useMemo(() => {
     if (!mounted) return customers;
     if (isEmp && currentUser) {
-      const uName = (currentUser.name || '').toLowerCase().trim();
-      const uUser = (currentUser.username || '').toLowerCase().trim();
-      return customers.filter((c) => {
-        const cr = (c.created_by || '').toLowerCase().trim();
-        const crN = (c.creator_name || '').toLowerCase().trim();
-        const uId = (c.user_id || '').toLowerCase().trim();
-        return (
-          (uUser && (cr === uUser || uId === uUser)) ||
-          (uName && (cr.includes(uName) || crN.includes(uName) || uId.includes(uName)))
-        );
-      });
+      const activitySets = buildEmployeeCustomerActivitySets(
+        currentUser.name,
+        currentUser.username,
+        challans,
+        quotations,
+        (currentUser as any).id
+      );
+      return customers.filter((c) =>
+        isCustomerVisibleToEmployee(
+          c,
+          currentUser.name,
+          currentUser.username,
+          activitySets,
+          (currentUser as any).id
+        )
+      );
     }
 
     // Admin view: apply staffFilter if set
@@ -154,7 +165,7 @@ export default function CustomersPage() {
     }
 
     return customers;
-  }, [customers, mounted, isEmp, currentUser, staffFilter]);
+  }, [customers, challans, quotations, mounted, isEmp, currentUser, staffFilter]);
 
   // Unique staff list for Admin segregation filter
   const staffMembersList = useMemo(() => {

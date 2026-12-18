@@ -46,6 +46,8 @@ import {
   NO_ROOM_VALUE,
   resolveRoomSelectValue,
   applyRoomSelectionToItem,
+  buildEmployeeCustomerActivitySets,
+  isCustomerVisibleToEmployee,
 } from '@/lib/utils';
 import { UNIT_OPTIONS } from '@/lib/validations';
 import { ChallanItemFormData, UnitType, Customer, Product, CustomerSite, CustomerCreditStatus, Challan, Quotation, CustomerMaterialRate } from '@/types';
@@ -941,17 +943,22 @@ function CreateChallanContent() {
   const filteredCustomers = useMemo(() => {
     let list = customers;
     if (currentUser?.role === 'employee') {
-      const uName = (currentUser.name || '').toLowerCase().trim();
-      const uUser = (currentUser.username || '').toLowerCase().trim();
-      list = list.filter((c) => {
-        const cr = (c.created_by || '').toLowerCase().trim();
-        const crN = (c.creator_name || '').toLowerCase().trim();
-        const uId = (c.user_id || '').toLowerCase().trim();
-        return (
-          (uUser && (cr === uUser || uId === uUser)) ||
-          (uName && (cr.includes(uName) || crN.includes(uName) || uId.includes(uName)))
-        );
-      });
+      const activitySets = buildEmployeeCustomerActivitySets(
+        currentUser.name,
+        currentUser.username,
+        liveChallans,
+        quotations,
+        (currentUser as any).id
+      );
+      list = list.filter((c) =>
+        isCustomerVisibleToEmployee(
+          c,
+          currentUser.name,
+          currentUser.username,
+          activitySets,
+          (currentUser as any).id
+        )
+      );
     }
     if (!customerSearch.trim()) return list.slice(0, 6);
     const q = customerSearch.toLowerCase();
@@ -960,7 +967,7 @@ function CreateChallanContent() {
         c.business_name.toLowerCase().includes(q) ||
         (c.phone && c.phone.includes(q))
     ).slice(0, 8);
-  }, [customers, customerSearch, currentUser]);
+  }, [customers, liveChallans, quotations, customerSearch, currentUser]);
 
   const filteredProducts = useMemo(() => {
     if (!productSearch.trim()) return products.slice(0, 6);

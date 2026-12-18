@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
-import { cleanTallyParticulars } from '@/lib/utils';
+import { cleanTallyParticulars, buildEmployeeCustomerActivitySets, isCustomerVisibleToEmployee } from '@/lib/utils';
 import { syncFromFirestoreIfCold, safeWriteDataFileAsync, safeWriteDataFile, isDataFileHydrated, readRuntimeTmpDataFile } from '@/lib/server-storage';
 import {
   deleteDocFromFirestoreRest,
@@ -96,24 +96,22 @@ export async function GET(req: NextRequest) {
 
     const isEmployee = session.role === 'employee';
 
-    // Strict employee customer segregation: employee only sees their own assigned/created customers
+    // Strict employee customer segregation: employee sees created/assigned OR billed customers
     if (isEmployee) {
-      const { getAllCustomers } = await import('@/lib/server-accounting');
+      const { getAllCustomers, getAllChallans, getAllQuotations } = await import('@/lib/server-accounting');
+      await syncFromFirestoreIfCold('quotations.json', [], false).catch(() => []);
       const allCusts = getAllCustomers();
-      const uName = (session.name || '').toLowerCase().trim();
-      const uUser = (session.username || '').toLowerCase().trim();
-      const uId = ((session as any).id || session.username || '').toLowerCase().trim();
+      const activitySets = buildEmployeeCustomerActivitySets(
+        session.name,
+        session.username,
+        getAllChallans(),
+        getAllQuotations(),
+        (session as any).id
+      );
 
-      const myCustomers = allCusts.filter((c) => {
-        const cr = (c.created_by || '').toLowerCase().trim();
-        const crN = (c.creator_name || '').toLowerCase().trim();
-        const uid = (c.user_id || '').toLowerCase().trim();
-        return (
-          (uUser && (cr === uUser || uid === uUser)) ||
-          (uName && (cr.includes(uName) || crN.includes(uName) || uid.includes(uName))) ||
-          (uId && uid === uId)
-        );
-      });
+      const myCustomers = allCusts.filter((c) =>
+        isCustomerVisibleToEmployee(c, session.name, session.username, activitySets, (session as any).id)
+      );
 
       // Employee overall ledger summary -> strictly filtered to their own customers
       if (summary === 'all' || customerId === 'all') {

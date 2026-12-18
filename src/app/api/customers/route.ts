@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
-import { getAllCustomers, saveCustomers, saveCustomersAsync, getCustomerSites, saveCustomerSites, recordAuditLog } from '@/lib/server-accounting';
-import { syncFromFirestoreIfCold, safeWriteDataFileAsync } from '@/lib/server-storage';
+import { getAllCustomers, getAllChallans, getAllQuotations, saveCustomers, saveCustomersAsync, getCustomerSites, saveCustomerSites, recordAuditLog } from '@/lib/server-accounting';
+import { syncFromFirestoreIfCold, safeWriteDataFileAsync, mergeCustomerRecords, isGenericCreator } from '@/lib/server-storage';
 import { fetchDocFromSupabase } from '@/lib/server-supabase';
 import { Customer, CustomerSite } from '@/types';
-import { deduplicateMaterialRates, deduplicateCustomerSites, normalizeSiteKey } from '@/lib/utils';
+import {
+  deduplicateMaterialRates,
+  deduplicateCustomerSites,
+  normalizeSiteKey,
+  buildEmployeeCustomerActivitySets,
+  isCustomerVisibleToEmployee,
+} from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,6 +37,22 @@ export async function GET(req: NextRequest) {
   const creator = (searchParams.get('creator') || '').toLowerCase().trim();
   const type = (searchParams.get('type') || '').toLowerCase().trim();
 
+  const isEmployee = session && session.role === 'employee';
+  let employeeActivitySets: ReturnType<typeof buildEmployeeCustomerActivitySets> | undefined;
+  if (isEmployee) {
+    await Promise.all([
+      syncFromFirestoreIfCold('challans.json', [], false).catch(() => []),
+      syncFromFirestoreIfCold('quotations.json', [], false).catch(() => []),
+    ]);
+    employeeActivitySets = buildEmployeeCustomerActivitySets(
+      session.name,
+      session.username,
+      getAllChallans(),
+      getAllQuotations(),
+      (session as any).id
+    );
+  }
+
   if (singleId) {
     let pool = getAllCustomers();
     try {
@@ -40,17 +62,14 @@ export async function GET(req: NextRequest) {
       }
     } catch {}
     let found = pool.find((c) => c.id === singleId) || null;
-    if (found && session && session.role === 'employee') {
-      const uName = (session.name || '').toLowerCase().trim();
-      const uUser = (session.username || '').toLowerCase().trim();
-      const cr = (found.created_by || '').toLowerCase().trim();
-      const crN = (found.creator_name || '').toLowerCase().trim();
-      const uId = (found.user_id || '').toLowerCase().trim();
-      const assId = ((found as any).assigned_staff_id || '').toLowerCase().trim();
-      const assName = ((found as any).assigned_staff_name || '').toLowerCase().trim();
-      const belongs =
-        (uUser && (cr === uUser || uId === uUser || assId === uUser)) ||
-        (uName && (cr.includes(uName) || crN.includes(uName) || uId.includes(uName) || assName.includes(uName)));
+    if (found && isEmployee) {
+      const belongs = isCustomerVisibleToEmployee(
+        found,
+        session.name,
+        session.username,
+        employeeActivitySets,
+        (session as any).id
+      );
       if (!belongs) found = null;
     }
     return NextResponse.json(
@@ -68,21 +87,17 @@ export async function GET(req: NextRequest) {
 
   let list = getAllCustomers();
 
-  // Strict employee data isolation
-  if (session && session.role === 'employee') {
-    const uName = (session.name || '').toLowerCase().trim();
-    const uUser = (session.username || '').toLowerCase().trim();
-    list = list.filter((c) => {
-      const cr = (c.created_by || '').toLowerCase().trim();
-      const crN = (c.creator_name || '').toLowerCase().trim();
-      const uId = (c.user_id || '').toLowerCase().trim();
-      const assId = ((c as any).assigned_staff_id || '').toLowerCase().trim();
-      const assName = ((c as any).assigned_staff_name || '').toLowerCase().trim();
-      return (
-        (uUser && (cr === uUser || uId === uUser || assId === uUser)) ||
-        (uName && (cr.includes(uName) || crN.includes(uName) || uId.includes(uName) || assName.includes(uName)))
-      );
-    });
+  // Strict employee data isolation (keeps clients created/assigned OR billed via employee's challans/quotations)
+  if (isEmployee) {
+    list = list.filter((c) =>
+      isCustomerVisibleToEmployee(
+        c,
+        session.name,
+        session.username,
+        employeeActivitySets,
+        (session as any).id
+      )
+    );
   } else if (creator && creator !== 'all') {
     list = list.filter((c) => {
       const cr = (c.created_by || '').toLowerCase().trim();
@@ -228,34 +243,7 @@ export async function POST(req: NextRequest) {
         for (const rc of supaDoc.list as Customer[]) {
           if (!rc || !rc.id || rc.id === 'all_customers') continue;
           const existingC = byId.get(rc.id);
-          if (!existingC) {
-            byId.set(rc.id, rc);
-          } else {
-            const tExist = new Date(existingC.updated_at || existingC.created_at || 0).getTime();
-            const tRc = new Date(rc.updated_at || rc.created_at || 0).getTime();
-            const mergedSites = deduplicateCustomerSites(
-              tRc >= tExist
-                ? [...(existingC.sites || []), ...(rc.sites || [])]
-                : [...(rc.sites || []), ...(existingC.sites || [])]
-            );
-            const delSet = new Set<string>([
-              ...(Array.isArray(existingC.deleted_rate_ids) ? existingC.deleted_rate_ids : []),
-              ...(Array.isArray(rc.deleted_rate_ids) ? rc.deleted_rate_ids : []),
-            ].filter((x) => typeof x === 'string' && x.trim()));
-            const mergedRates = deduplicateMaterialRates(
-              [...(existingC.material_rates || []), ...(rc.material_rates || [])].filter(
-                (r) => r && (!r.id || !delSet.has(String(r.id)))
-              ),
-              mergedSites
-            );
-            const base = tRc >= tExist ? { ...existingC, ...rc } : { ...rc, ...existingC };
-            byId.set(rc.id, {
-              ...base,
-              sites: mergedSites,
-              material_rates: mergedRates,
-              ...(delSet.size > 0 ? { deleted_rate_ids: Array.from(delSet).slice(-50) } : {}),
-            });
-          }
+          byId.set(rc.id, existingC ? mergeCustomerRecords(existingC, rc) : rc);
         }
         customers.length = 0;
         customers.push(...Array.from(byId.values()));
@@ -289,16 +277,17 @@ export async function POST(req: NextRequest) {
     const prevRecord = existingIdx >= 0 ? customers[existingIdx] : null;
 
     const assignedCreator = (
-      (created_by && created_by !== 'admin' && created_by !== 'demo-user' ? created_by : null) ||
-      (prevRecord?.created_by && prevRecord.created_by !== 'admin' && prevRecord.created_by !== 'demo-user' ? prevRecord.created_by : null) ||
+      (!isGenericCreator(created_by) ? created_by : null) ||
+      (!isGenericCreator(prevRecord?.created_by) ? prevRecord?.created_by : null) ||
+      (!isGenericCreator(prevRecord?.user_id) ? prevRecord?.user_id : null) ||
       (session?.role === 'employee' ? operatorUsername : null) ||
       created_by ||
       prevRecord?.created_by ||
       operatorUsername
     ).trim();
     const assignedCreatorName = (
-      (creator_name && creator_name !== 'Admin SH' ? creator_name : null) ||
-      (prevRecord?.creator_name && prevRecord.creator_name !== 'Admin SH' ? prevRecord.creator_name : null) ||
+      (!isGenericCreator(creator_name) ? creator_name : null) ||
+      (!isGenericCreator(prevRecord?.creator_name) ? prevRecord?.creator_name : null) ||
       (session?.role === 'employee' ? operatorName : null) ||
       creator_name ||
       prevRecord?.creator_name ||

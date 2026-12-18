@@ -1495,6 +1495,103 @@ export function resolveCompanyGstin(profile?: { gstin?: string | null } | null):
   return '27ACMFS3838C1ZY';
 }
 
+export interface EmployeeActivityCustomerSets {
+  custIds: Set<string>;
+  custNames: Set<string>;
+}
+
+function matchesEmployeeField(
+  rawField: unknown,
+  uName: string,
+  uUser: string,
+  uId = ''
+): boolean {
+  const f = String(rawField || '').toLowerCase().trim();
+  if (!f) return false;
+  if (uUser && f === uUser) return true;
+  if (uId && f === uId) return true;
+  if (uName.length >= 3 && (f === uName || f.includes(uName) || (f.length >= 4 && uName.includes(f)))) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Collects customer IDs and lowercase names from non-deleted challans and quotations
+ * created/prepared by the specified employee so office-created parties they bill remain visible.
+ */
+export function buildEmployeeCustomerActivitySets(
+  employeeName: string | undefined | null,
+  employeeUsername: string | undefined | null,
+  challans: any[] = [],
+  quotations: any[] = [],
+  employeeId?: string | null
+): EmployeeActivityCustomerSets {
+  const uName = (employeeName || '').toLowerCase().trim();
+  const uUser = (employeeUsername || '').toLowerCase().trim();
+  const uId = (employeeId || '').toLowerCase().trim();
+  const custIds = new Set<string>();
+  const custNames = new Set<string>();
+
+  const scan = (items: any[]) => {
+    for (const item of items) {
+      if (!item || item.is_deleted || item.is_cleared || item.cleared_at) continue;
+      if (
+        matchesEmployeeField(item.created_by, uName, uUser, uId) ||
+        matchesEmployeeField(item.prepared_by, uName, uUser, uId) ||
+        matchesEmployeeField(item.user_id, uName, uUser, uId)
+      ) {
+        const cid = String(item.customer_id || '').trim().toLowerCase();
+        if (cid) custIds.add(cid);
+        const cname = String(item.customer_name || item.business_name || '').trim().toLowerCase();
+        if (cname) custNames.add(cname);
+      }
+    }
+  };
+
+  scan(Array.isArray(challans) ? challans : []);
+  scan(Array.isArray(quotations) ? quotations : []);
+  return { custIds, custNames };
+}
+
+/**
+ * Returns true if the customer belongs to the employee (created/assigned) OR has
+ * non-deleted challans/quotations billed by that employee.
+ */
+export function isCustomerVisibleToEmployee(
+  c: any,
+  employeeName: string | undefined | null,
+  employeeUsername: string | undefined | null,
+  activitySets?: EmployeeActivityCustomerSets,
+  employeeId?: string | null
+): boolean {
+  if (!c) return false;
+  const uName = (employeeName || '').toLowerCase().trim();
+  const uUser = (employeeUsername || '').toLowerCase().trim();
+  const uId = (employeeId || '').toLowerCase().trim();
+
+  if (
+    matchesEmployeeField(c.created_by, uName, uUser, uId) ||
+    matchesEmployeeField(c.creator_name, uName, uUser, uId) ||
+    matchesEmployeeField(c.user_id, uName, uUser, uId) ||
+    matchesEmployeeField(c.assigned_staff_id, uName, uUser, uId) ||
+    matchesEmployeeField(c.assigned_staff_name, uName, uUser, uId)
+  ) {
+    return true;
+  }
+
+  if (activitySets) {
+    const cid = String(c.id || '').trim().toLowerCase();
+    if (cid && activitySets.custIds.has(cid)) return true;
+    const bname = String(c.business_name || '').trim().toLowerCase();
+    if (bname && activitySets.custNames.has(bname)) return true;
+    const name = String(c.name || '').trim().toLowerCase();
+    if (name && activitySets.custNames.has(name)) return true;
+  }
+
+  return false;
+}
+
 
 
 

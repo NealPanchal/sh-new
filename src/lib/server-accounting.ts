@@ -13,7 +13,13 @@
 import fs from 'fs';
 import path from 'path';
 import { cleanTallyParticulars, formatChallanQtyUnit, deduplicateCustomerSites } from './utils';
-import { safeReadDataFile, safeWriteDataFile, safeWriteDataFileAsync, isDataFileHydrated } from './server-storage';
+import {
+  safeReadDataFile,
+  safeWriteDataFile,
+  safeWriteDataFileAsync,
+  isDataFileHydrated,
+  isGenericCreator,
+} from './server-storage';
 import { deleteDocFromFirestoreRest, saveChallanToFirestoreRest } from './server-firestore';
 import { deleteDocFromSupabase } from './server-supabase';
 import {
@@ -155,12 +161,17 @@ export function getAllCustomers(): Customer[] {
         existingKeys.has(lowerName) ||
         (lowerName.includes('r k') && existingKeys.has('r k sales'));
 
+      const chOwnerRaw =
+        [c.created_by, c.prepared_by, c.user_id].find((v) => !isGenericCreator(v)) || '';
+      const chOwner = String(chOwnerRaw).trim();
+
       if (!isKnown) {
         existingKeys.add(lowerName);
         if (cId) existingKeys.add(cId.toLowerCase());
         const newCust: Customer = {
           id: cId || `cust_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-          user_id: 'admin',
+          user_id: chOwner ? chOwner.toLowerCase() : 'admin',
+          ...(chOwner ? { created_by: chOwner.toLowerCase(), creator_name: chOwner } : {}),
           name,
           business_name: name,
           company_name: name,
@@ -194,12 +205,24 @@ export function getAllCustomers(): Customer[] {
       }
     });
 
-    // Ensure all existing customers have at least their default site or challan sites configured
+    // Ensure all existing customers have at least their default site or challan sites configured, and enrich blank owners from challans
     custs.forEach((c) => {
       const cChallans = challans.filter((ch) =>
         (ch.customer_id && ch.customer_id === c.id) ||
         (ch.customer_name && c.name && ch.customer_name.trim().toLowerCase() === c.name.trim().toLowerCase())
       );
+      if (isGenericCreator(c.created_by) && isGenericCreator(c.creator_name) && isGenericCreator(c.user_id)) {
+        const chOwnerRaw = cChallans
+          .map((ch) => [ch.created_by, ch.prepared_by, ch.user_id].find((v) => !isGenericCreator(v)))
+          .find(Boolean);
+        if (chOwnerRaw) {
+          const chOwner = String(chOwnerRaw).trim();
+          c.created_by = chOwner.toLowerCase();
+          c.creator_name = chOwner;
+          c.user_id = chOwner.toLowerCase();
+          modified = true;
+        }
+      }
       const challanSiteNames = Array.from(new Set(cChallans.map((ch) => (ch.site_name || '').trim()).filter(Boolean)));
 
       const currentSites = Array.isArray(c.sites) ? [...c.sites] : [];
@@ -255,8 +278,7 @@ export function getAllCustomers(): Customer[] {
   return custs;
 }
 
-export function saveCustomers(custs: Customer[]): void {
-  writeJsonFile('customers.json', custs, true);
+function syncCustomerSitesFromCustomers(custs: Customer[]): void {
   // Auto-sync customer sites into customer_sites.json
   try {
     const allSitesMap = new Map<string, CustomerSite>();
@@ -280,9 +302,13 @@ export function saveCustomers(custs: Customer[]): void {
   } catch { }
 }
 
+export function saveCustomers(custs: Customer[]): void {
+  writeJsonFile('customers.json', custs, true);
+  syncCustomerSitesFromCustomers(custs);
+}
+
 export async function saveCustomersAsync(custs: Customer[]): Promise<boolean> {
-  const { safeWriteDataFileAsync } = await import('@/lib/server-storage');
-  saveCustomers(custs);
+  syncCustomerSitesFromCustomers(custs);
   return safeWriteDataFileAsync('customers.json', custs);
 }
 

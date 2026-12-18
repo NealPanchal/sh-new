@@ -34,6 +34,74 @@ const SUPABASE_AUTHORITATIVE_BUNDLES = new Set<string>([
   'customer_sites.json',
 ]);
 
+export function isGenericCreator(val: unknown): boolean {
+  const s = String(val || '').trim().toLowerCase();
+  return !s || s === 'admin' || s === 'adminsh' || s === 'admin sh' || s === 'demo-user' || s === 'system';
+}
+
+export function mergeCustomerRecords(existing: any, incoming: any): any {
+  if (!existing) return incoming;
+  if (!incoming) return existing;
+
+  const tPrev = new Date(existing.updated_at || existing.created_at || 0).getTime();
+  const tNext = new Date(incoming.updated_at || incoming.created_at || 0).getTime();
+  const nextIsNewer = tNext >= tPrev;
+
+  const mergedSites = deduplicateCustomerSites(
+    nextIsNewer
+      ? [...(Array.isArray(existing.sites) ? existing.sites : []), ...(Array.isArray(incoming.sites) ? incoming.sites : [])]
+      : [...(Array.isArray(incoming.sites) ? incoming.sites : []), ...(Array.isArray(existing.sites) ? existing.sites : [])]
+  );
+
+  const delSet = new Set<string>(
+    [
+      ...(Array.isArray(existing.deleted_rate_ids) ? existing.deleted_rate_ids : []),
+      ...(Array.isArray(incoming.deleted_rate_ids) ? incoming.deleted_rate_ids : []),
+    ].filter((x) => typeof x === 'string' && x.trim())
+  );
+  const mergedRates = deduplicateMaterialRates(
+    [
+      ...(Array.isArray(existing.material_rates) ? existing.material_rates : []),
+      ...(Array.isArray(incoming.material_rates) ? incoming.material_rates : []),
+    ].filter((r) => r && (!r.id || !delSet.has(String(r.id)))),
+    mergedSites
+  );
+
+  const base = nextIsNewer ? { ...existing, ...incoming } : { ...incoming, ...existing };
+
+  // Never let a generic 'admin' / empty challan-rebuilt record overwrite a real employee owner
+  const pickOwnerField = (field: string): string => {
+    const first = nextIsNewer ? incoming?.[field] : existing?.[field];
+    const second = nextIsNewer ? existing?.[field] : incoming?.[field];
+    if (!isGenericCreator(first)) return String(first).trim();
+    if (!isGenericCreator(second)) return String(second).trim();
+    return String(first || second || '').trim();
+  };
+
+  const preservedCreatedBy = pickOwnerField('created_by') || pickOwnerField('user_id');
+  const preservedCreatorName = pickOwnerField('creator_name') || preservedCreatedBy;
+  const preservedUserId = pickOwnerField('user_id') || preservedCreatedBy || 'admin';
+  const preservedAssignedId = pickOwnerField('assigned_staff_id');
+  const preservedAssignedName = pickOwnerField('assigned_staff_name');
+
+  const mergedDeletedIds = Array.from(delSet).slice(-50);
+  return {
+    ...base,
+    name: String(base.name || base.business_name || base.contact_person || 'Customer').trim(),
+    business_name: String(base.business_name || base.name || 'Customer').trim(),
+    company_name: String(base.company_name || base.business_name || base.name || 'Customer').trim(),
+    contact_person: String(base.contact_person || base.name || 'Customer').trim(),
+    ...(preservedCreatedBy ? { created_by: preservedCreatedBy } : {}),
+    ...(preservedCreatorName ? { creator_name: preservedCreatorName } : {}),
+    user_id: preservedUserId,
+    ...(preservedAssignedId ? { assigned_staff_id: preservedAssignedId } : {}),
+    ...(preservedAssignedName ? { assigned_staff_name: preservedAssignedName } : {}),
+    sites: mergedSites,
+    material_rates: mergedRates,
+    ...(mergedDeletedIds.length > 0 ? { deleted_rate_ids: mergedDeletedIds } : {}),
+  };
+}
+
 function mergeBundleArrays(filename: string, prevArr: any[], nextArr: any[], idField = 'id'): any[] {
   if (filename === 'customers.json') {
     const map = new Map<string, any>();
@@ -43,35 +111,7 @@ function mergeBundleArrays(filename: string, prevArr: any[], nextArr: any[], idF
     for (const rc of nextArr) {
       if (!rc?.id) continue;
       const existing = map.get(rc.id);
-      if (!existing) {
-        map.set(rc.id, rc);
-      } else {
-        const tLocal = new Date(existing.updated_at || existing.created_at || 0).getTime();
-        const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
-        const mergedSites = deduplicateCustomerSites(
-          tRemote >= tLocal
-            ? [...(Array.isArray(existing.sites) ? existing.sites : []), ...(Array.isArray(rc.sites) ? rc.sites : [])]
-            : [...(Array.isArray(rc.sites) ? rc.sites : []), ...(Array.isArray(existing.sites) ? existing.sites : [])]
-        );
-        const delSet = new Set<string>([
-          ...(Array.isArray(existing.deleted_rate_ids) ? existing.deleted_rate_ids : []),
-          ...(Array.isArray(rc.deleted_rate_ids) ? rc.deleted_rate_ids : []),
-        ].filter((x) => typeof x === 'string' && x.trim()));
-        const mergedRates = deduplicateMaterialRates(
-          [
-            ...(Array.isArray(existing.material_rates) ? existing.material_rates : []),
-            ...(Array.isArray(rc.material_rates) ? rc.material_rates : []),
-          ].filter((r) => r && (!r.id || !delSet.has(String(r.id)))),
-          mergedSites
-        );
-        const base = tRemote >= tLocal ? { ...existing, ...rc } : { ...rc, ...existing };
-        map.set(rc.id, {
-          ...base,
-          sites: mergedSites,
-          material_rates: mergedRates,
-          ...(delSet.size > 0 ? { deleted_rate_ids: Array.from(delSet).slice(-50) } : {}),
-        });
-      }
+      map.set(rc.id, existing ? mergeCustomerRecords(existing, rc) : rc);
     }
     return Array.from(map.values());
   }
@@ -249,6 +289,12 @@ export function safeWriteDataFile<T = any>(filename: string, data: T, localCache
   // 4. Background sync to Supabase & Firestore ONLY when this runtime wasn't hydrated from a degraded fallback
   const mapping = FIRESTORE_SYNC_MAP[filename];
   if (mapping && !degradedFallback.has(filename)) {
+    // Route critical customer/challan bundles through safeWriteDataFileAsync so they ALWAYS merge with live Supabase first
+    if (filename === 'customers.json' || filename === 'challans.json') {
+      void safeWriteDataFileAsync(filename, safeData).catch(() => {});
+      return writtenSuccessfully || true;
+    }
+
     const payload = mapping.wrapAs
       ? { [mapping.wrapAs]: safeData, count: Array.isArray(safeData) ? safeData.length : 1 }
       : typeof safeData === 'object' && safeData !== null
@@ -290,8 +336,13 @@ export async function safeWriteDataFileAsync<T = any>(filename: string, data: T)
     Array.isArray(safeData) &&
     (degradedFallback.has(filename) || filename === 'customers.json' || filename === 'challans.json')
   ) {
+    let liveSupa: any = null;
     try {
-      const liveSupa = await fetchDocFromSupabase(mapping.collection, mapping.docId);
+      liveSupa = await fetchDocFromSupabase(mapping.collection, mapping.docId);
+      if (!liveSupa) {
+        await new Promise((r) => setTimeout(r, 200));
+        liveSupa = await fetchDocFromSupabase(mapping.collection, mapping.docId);
+      }
       const liveList = Array.isArray(liveSupa?.[mapping.wrapAs]) ? liveSupa![mapping.wrapAs] : null;
       if (liveList && (filename === 'customers.json' || liveList.length > safeData.length + 3)) {
         console.warn(
@@ -304,6 +355,14 @@ export async function safeWriteDataFileAsync<T = any>(filename: string, data: T)
         degradedFallback.delete(filename);
       }
     } catch {}
+
+    // Never allow a degraded runtime (or unverified write when Supabase could not be read) to clobber cloud customers/challans
+    if (!liveSupa && (degradedFallback.has(filename) || (filename === 'customers.json' && safeData.length < 380))) {
+      console.error(
+        `[server-storage] Aborting Supabase overwrite for ${filename}: live cloud copy unreachable during write (incoming=${safeData.length}).`
+      );
+      return false;
+    }
   }
 
   // 1. Keep merged result in memory cache with fresh timestamp
@@ -478,38 +537,7 @@ function normalizeAndMergeWithLocal(filename: string, remoteData: any, fromCloud
     for (const rc of remoteList) {
       if (!rc || !rc.id) continue;
       const existing = map.get(rc.id);
-      if (!existing) {
-        map.set(rc.id, rc);
-      } else {
-        const tLocal = new Date(existing.updated_at || existing.created_at || 0).getTime();
-        const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
-        const base = tRemote >= tLocal ? { ...existing, ...rc } : { ...rc, ...existing };
-        const mergedSites = deduplicateCustomerSites(
-          tRemote >= tLocal
-            ? [...(Array.isArray(existing.sites) ? existing.sites : []), ...(Array.isArray(rc.sites) ? rc.sites : [])]
-            : [...(Array.isArray(rc.sites) ? rc.sites : []), ...(Array.isArray(existing.sites) ? existing.sites : [])]
-        );
-        const deletedIdsSet = new Set<string>([
-          ...(Array.isArray(existing.deleted_rate_ids) ? existing.deleted_rate_ids : []),
-          ...(Array.isArray(rc.deleted_rate_ids) ? rc.deleted_rate_ids : []),
-        ].filter((id) => typeof id === 'string' && id.trim()));
-        const mergedDeletedIds = Array.from(deletedIdsSet).slice(-50);
-        const unionRates = [
-          ...(Array.isArray(existing.material_rates) ? existing.material_rates : []),
-          ...(Array.isArray(rc.material_rates) ? rc.material_rates : []),
-        ].filter((r) => r && (!r.id || !deletedIdsSet.has(String(r.id))));
-        const mergedRates = deduplicateMaterialRates(unionRates, mergedSites);
-        map.set(rc.id, {
-          ...base,
-          name: (base.name || base.business_name || base.contact_person || 'Customer').trim(),
-          business_name: (base.business_name || base.name || 'Customer').trim(),
-          company_name: (base.company_name || base.business_name || base.name || 'Customer').trim(),
-          contact_person: (base.contact_person || base.name || 'Customer').trim(),
-          sites: mergedSites,
-          material_rates: mergedRates,
-          ...(mergedDeletedIds.length > 0 ? { deleted_rate_ids: mergedDeletedIds } : {}),
-        });
-      }
+      map.set(rc.id, existing ? mergeCustomerRecords(existing, rc) : mergeCustomerRecords(null, rc));
     }
     return Array.from(map.values());
   }
