@@ -22,7 +22,7 @@ const cacheTimestamps = new Map<string, number>();
 const firestoreHydrated = new Set<string>();
 const supabaseHydrated = new Set<string>();
 const degradedFallback = new Set<string>();
-const CACHE_TTL_MS = 8000;
+const CACHE_TTL_MS = 60000;
 
 const SUPABASE_AUTHORITATIVE_BUNDLES = new Set<string>([
   'customers.json',
@@ -730,16 +730,43 @@ export async function syncFromFirestoreIfCold<T = any>(
       }
     } catch {}
 
-    // Never fall back to obsolete >900KB Firestore snapshots when Supabase is transiently slow!
-    // Otherwise an old Firestore bundle (e.g. 396 customers / 599 challans) could poison live Supabase.
+    // If Supabase is degraded/throttled, mark degradedFallback so cache NEVER overwrites Supabase,
+    // and return the richest read-only copy among in-memory cache, single Firestore bundle doc (never 300-doc scan!), or /tmp+disk.
     if (SUPABASE_AUTHORITATIVE_BUNDLES.has(filename)) {
       degradedFallback.add(filename);
+      const cachedMem = inMemoryCache.get(filename);
       const cachedOrDisk = safeReadDataFile(filename, fallback);
-      if (cachedOrDisk !== fallback) {
-        inMemoryCache.set(filename, cachedOrDisk);
+
+      let firestoreBundleData: any = null;
+      if (filename !== 'challans.json' && mapping.wrapAs) {
+        try {
+          const remoteBundle = await fetchDocFromFirestoreRest(mapping.collection, mapping.docId).catch(() => null);
+          const rawList = Array.isArray(remoteBundle?.[mapping.wrapAs])
+            ? remoteBundle[mapping.wrapAs]
+            : Array.isArray(remoteBundle)
+            ? remoteBundle
+            : null;
+          if (rawList && rawList.length > 0) {
+            firestoreBundleData = normalizeAndMergeWithLocal(filename, rawList, true);
+          }
+        } catch {}
+      }
+
+      const candidates = [cachedMem, firestoreBundleData, cachedOrDisk].filter((x) => x !== undefined && x !== null);
+      let best: any = fallback;
+      let bestLen = -1;
+      for (const cand of candidates) {
+        const len = Array.isArray(cand) ? cand.length : 0;
+        if (len > bestLen) {
+          bestLen = len;
+          best = cand;
+        }
+      }
+      if (best !== fallback) {
+        inMemoryCache.set(filename, best);
         cacheTimestamps.set(filename, Date.now());
       }
-      return cachedOrDisk;
+      return best as T;
     }
 
     // 1. If mapping saves individual items to a collection

@@ -10,10 +10,11 @@ let supabaseClient: SupabaseClient | null = null;
 let cachedSupabaseUrl = '';
 let cachedSupabaseKey = '';
 
-const SUPABASE_TIMEOUT_MS = 18000;
-const SUPABASE_WRITE_TIMEOUT_MS = 18000;
-const SUPABASE_WRAPPER_TIMEOUT_MS = 22000;
-const SUPABASE_COOLDOWN_MS = 3000;
+const SUPABASE_TIMEOUT_MS = 5000;
+const SUPABASE_BUNDLE_TIMEOUT_MS = 7500;
+const SUPABASE_WRITE_TIMEOUT_MS = 5500;
+const SUPABASE_WRAPPER_TIMEOUT_MS = 8500;
+const SUPABASE_COOLDOWN_MS = 25000;
 let supabaseUnhealthyUntil = 0;
 let consecutiveFailures = 0;
 
@@ -28,11 +29,11 @@ function recordSupabaseSuccess(): void {
 
 function tripSupabaseCooldown(reason?: string): void {
   consecutiveFailures += 1;
-  if (consecutiveFailures >= 3) {
+  if (consecutiveFailures >= 2) {
     supabaseUnhealthyUntil = Date.now() + SUPABASE_COOLDOWN_MS;
-    console.warn(`[Supabase] Tripped 3s circuit breaker after ${consecutiveFailures} failures${reason ? `: ${reason}` : ''}`);
+    console.warn(`[Supabase] Tripped 25s circuit breaker after ${consecutiveFailures} failures${reason ? `: ${reason}` : ''}`);
   } else {
-    console.warn(`[Supabase] Transient failure (${consecutiveFailures}/3)${reason ? `: ${reason}` : ''}`);
+    console.warn(`[Supabase] Transient failure (${consecutiveFailures}/2)${reason ? `: ${reason}` : ''}`);
   }
 }
 
@@ -73,7 +74,11 @@ export function getSupabase(): SupabaseClient {
   return supabaseClient;
 }
 
-async function withSupabaseTimeout<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+async function withSupabaseTimeout<T>(
+  fn: () => Promise<T>,
+  fallback: T,
+  timeoutMs = SUPABASE_WRAPPER_TIMEOUT_MS
+): Promise<T> {
   if (isSupabaseInCooldown()) {
     return fallback;
   }
@@ -81,7 +86,7 @@ async function withSupabaseTimeout<T>(fn: () => Promise<T>, fallback: T): Promis
     return await Promise.race([
       fn(),
       new Promise<T>((_, reject) =>
-        setTimeout(() => reject(new Error('Supabase query timed out')), SUPABASE_WRAPPER_TIMEOUT_MS)
+        setTimeout(() => reject(new Error('Supabase query timed out')), timeoutMs)
       ),
     ]);
   } catch (err: any) {
@@ -145,7 +150,7 @@ export async function saveDocToSupabase(
       }
     }, false);
     if (ok) return true;
-    if (Date.now() - startMs > 3000 || (!isLargeBundle && isSupabaseInCooldown())) break;
+    if (Date.now() - startMs > 2500 || (!isLargeBundle && isSupabaseInCooldown())) break;
   }
   return false;
 }
@@ -159,11 +164,11 @@ export async function fetchDocFromSupabase(
 ): Promise<Record<string, any> | null> {
   if (!collection || !docId) return null;
   if (isSupabaseInCooldown()) return null;
+  const cleanId = String(docId).trim().toLowerCase();
   return withSupabaseTimeout(async () => {
     try {
       const supabase = getSupabase();
       const cleanColl = String(collection).trim().toLowerCase();
-      const cleanId = String(docId).trim().toLowerCase();
 
       const { data, error } = await supabase
         .from('showhouse_store')
@@ -193,7 +198,7 @@ export async function fetchDocFromSupabase(
       }
       return null;
     }
-  }, null);
+  }, null, cleanId.startsWith('all_') ? SUPABASE_BUNDLE_TIMEOUT_MS : SUPABASE_TIMEOUT_MS + 1000);
 }
 
 /**

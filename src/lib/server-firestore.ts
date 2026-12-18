@@ -93,9 +93,10 @@ export function challanToFirestoreFields(challan: Record<string, any>): Record<s
   return fields;
 }
 
-const DEFAULT_FIRESTORE_TIMEOUT_MS = 6000;
+const DEFAULT_FIRESTORE_TIMEOUT_MS = 4500;
 let firestoreDocCooldownUntil = 0;
 let firestoreScanCooldownUntil = 0;
+let cachedChallansSnapshot: { challans: Challan[]; bundleLoaded: boolean; ts: number } | null = null;
 
 function isFirestoreInCooldown(isScan = false): boolean {
   return Date.now() < (isScan ? firestoreScanCooldownUntil : firestoreDocCooldownUntil);
@@ -117,11 +118,11 @@ async function fetchWithTimeout(
   });
   if (res.status === 429 || res.status === 403) {
     if (isScan) {
-      firestoreScanCooldownUntil = Date.now() + 60000;
-      console.warn(`[Firestore REST] ${res.status} on scan; pausing bulk scans for 60s`);
+      firestoreScanCooldownUntil = Date.now() + 120000;
+      console.warn(`[Firestore REST] ${res.status} on scan; pausing bulk scans for 120s`);
     } else {
-      firestoreDocCooldownUntil = Date.now() + 10000;
-      console.warn(`[Firestore REST] ${res.status} on doc op; pausing 10s`);
+      firestoreDocCooldownUntil = Date.now() + 30000;
+      console.warn(`[Firestore REST] ${res.status} on doc op; pausing 30s`);
     }
   }
   return res;
@@ -249,9 +250,20 @@ export async function fetchAllChallansWithMeta(
     }
   } catch { }
 
-  // 2. Fallback to Cloud Firestore scan ONLY when Supabase has no challans bundle yet
+  // 2. Fallback to Cloud Firestore scan ONLY when Supabase failed AND not recently scanned / in 429 cooldown
   let firestoreFullScanOk = false;
-  if (!supabaseHasBundle) {
+  const cachedAgeMs = cachedChallansSnapshot ? Date.now() - cachedChallansSnapshot.ts : Infinity;
+  if (!supabaseHasBundle && cachedChallansSnapshot && cachedAgeMs < 120000 && cachedChallansSnapshot.challans.length > 0) {
+    for (const c of cachedChallansSnapshot.challans) {
+      mergeRecord(c);
+    }
+    return {
+      challans: Array.from(merged.values()),
+      bundleLoaded: cachedChallansSnapshot.bundleLoaded,
+    };
+  }
+
+  if (!supabaseHasBundle && !isFirestoreInCooldown(true)) {
     try {
       let pageToken = '';
       let scanComplete = true;
@@ -260,7 +272,7 @@ export async function fetchAllChallansWithMeta(
         const res = await fetchWithTimeout(url, {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' },
-        }, 8000, true);
+        }, 6000, true);
         if (!res.ok) {
           scanComplete = false;
           break;
@@ -283,9 +295,29 @@ export async function fetchAllChallansWithMeta(
     }
   }
 
+  const finalList = Array.from(merged.values());
+  const resolvedBundleLoaded = supabaseHasBundle || firestoreFullScanOk;
+  if (finalList.length > 0) {
+    cachedChallansSnapshot = {
+      challans: finalList,
+      bundleLoaded: resolvedBundleLoaded,
+      ts: Date.now(),
+    };
+    if (supabaseHasBundle) {
+      try {
+        safeWriteDataFile('challans.json', finalList, true);
+      } catch {}
+    }
+  } else if (cachedChallansSnapshot && cachedChallansSnapshot.challans.length > 0) {
+    return {
+      challans: cachedChallansSnapshot.challans,
+      bundleLoaded: cachedChallansSnapshot.bundleLoaded,
+    };
+  }
+
   return {
-    challans: Array.from(merged.values()),
-    bundleLoaded: supabaseHasBundle || firestoreFullScanOk,
+    challans: finalList,
+    bundleLoaded: resolvedBundleLoaded,
   };
 }
 
@@ -299,6 +331,7 @@ export async function fetchAllChallansFromFirestore(includeDeleted = false): Pro
  */
 export async function saveChallanToFirestoreRest(challan: Challan): Promise<boolean> {
   if (!challan || !challan.id) return false;
+  cachedChallansSnapshot = null;
 
   // 1. Primary save to Supabase PostgreSQL (Guaranteed persistence)
   let supaOk = false;
