@@ -30,20 +30,26 @@ export async function GET(req: NextRequest) {
   if (!session) {
     return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
   }
-  await syncFromFirestoreIfCold('customers.json', [], true);
   const { searchParams } = new URL(req.url);
   const singleId = (searchParams.get('id') || '').trim();
+  const forceFresh = searchParams.get('fresh') === 'true' || Boolean(singleId);
   const search = (searchParams.get('search') || '').toLowerCase().trim();
   const creator = (searchParams.get('creator') || '').toLowerCase().trim();
   const type = (searchParams.get('type') || '').toLowerCase().trim();
 
   const isEmployee = session && session.role === 'employee';
-  let employeeActivitySets: ReturnType<typeof buildEmployeeCustomerActivitySets> | undefined;
   if (isEmployee) {
     await Promise.all([
+      syncFromFirestoreIfCold('customers.json', [], forceFresh).catch(() => []),
       syncFromFirestoreIfCold('challans.json', [], false).catch(() => []),
       syncFromFirestoreIfCold('quotations.json', [], false).catch(() => []),
     ]);
+  } else {
+    await syncFromFirestoreIfCold('customers.json', [], forceFresh).catch(() => []);
+  }
+
+  let employeeActivitySets: ReturnType<typeof buildEmployeeCustomerActivitySets> | undefined;
+  if (isEmployee) {
     employeeActivitySets = buildEmployeeCustomerActivitySets(
       session.name,
       session.username,

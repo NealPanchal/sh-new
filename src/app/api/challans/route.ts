@@ -903,13 +903,24 @@ export async function POST(req: NextRequest) {
 
     const validChallan = validationResult.data;
     // Always merge Cloud DB + active atomic locks in parallel so all concurrent devices share exact global numbering fast
-    const [{ list: mergedList, deletedIds, bundleLoaded }, existingChLocks, existingPiLocks] = await Promise.all([
+    const [{ list: mergedList, deletedIds, cloudSynced, bundleLoaded }, existingChLocks, existingPiLocks] = await Promise.all([
       mergeLocalAndRemoteChallans(true),
       fetchCollectionDocsFromSupabase('challan_num_locks').catch(() => []),
       fetchCollectionDocsFromSupabase('pi_num_locks').catch(() => []),
     ]);
     const challans = await deduplicateAndRepairChallanNumbers(mergedList, false);
     const idx = challans.findIndex((c) => c.id === validChallan.id);
+
+    // Never issue a brand-new sequential number from stale Git fallback when BOTH Supabase & Firestore could not load the sequence
+    if (idx < 0 && !cloudSynced && !bundleLoaded) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Cloud sequence database is temporarily unreachable — cannot safely assign a unique Challan No. right now. Please retry once DB reconnects.',
+        },
+        { status: 503 }
+      );
+    }
 
     // 1. Role-Based Permission Check: Employees CANNOT edit approved or delivered challans (Requirement 3)
     if (idx >= 0) {
