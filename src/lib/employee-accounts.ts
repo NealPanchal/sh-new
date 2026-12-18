@@ -368,20 +368,35 @@ export async function findEmployeeByUsernameAsync(username: string): Promise<Emp
   const clean = username.trim().toLowerCase();
   if (!clean) return null;
 
-  // 1. Try from accounts list (synced / local / verified seed)
-  const accounts = await getEmployeeAccountsAsync();
-  const found = accounts.find((a) => a.username.trim().toLowerCase() === clean);
-  if (found) return found;
+  // 1. Race synced store (2s cap) with direct Firestore lookups so logins never hang 22s when Supabase is throttled
+  const [syncedList, directDoc, firestoreBundle] = await Promise.all([
+    Promise.race<EmployeeAccount[] | null>([
+      getEmployeeAccountsAsync(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+    ]).catch(() => null),
+    fetchDocFromFirestoreRest('employees', clean).catch(() => null),
+    fetchDocFromFirestoreRest('auth_config', 'employees').catch(() => null),
+  ]);
 
-  // 2. Direct individual doc lookup in Firestore 'employees' collection
-  try {
-    const doc = await fetchDocFromFirestoreRest('employees', clean);
-    if (doc && doc.username) {
-      return doc as EmployeeAccount;
-    }
-  } catch {}
+  if (Array.isArray(syncedList)) {
+    const found = syncedList.find((a) => a.username.trim().toLowerCase() === clean);
+    if (found) return found;
+  }
 
-  // 3. Fallback to verified staff seed if remote store had a partial/stale list
+  // 2. Direct individual doc lookup in Firestore 'employees' collection (updated on every password/phone change)
+  if (directDoc && directDoc.username) {
+    return directDoc as EmployeeAccount;
+  }
+
+  // 3. Firestore auth_config/employees bundle fallback (handles Supabase timeouts in <300ms)
+  const bundleList = filterValidEmployees((firestoreBundle as any)?.list);
+  const foundInBundle = bundleList.find((a) => a.username.trim().toLowerCase() === clean);
+  if (foundInBundle) return foundInBundle;
+
+  // 4. Local cache / verified staff seed fallback
+  const localMatch = findEmployeeByUsername(clean);
+  if (localMatch) return localMatch;
+
   const seeded = VERIFIED_STAFF_SEED.find((a) => a.username.trim().toLowerCase() === clean);
   if (seeded) return seeded;
 
