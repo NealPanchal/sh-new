@@ -5,7 +5,7 @@ import { syncFromFirestoreIfCold, safeWriteDataFileAsync, safeWriteDataFile, isD
 import {
   deleteDocFromFirestoreRest,
   saveChallanToFirestoreRest,
-  fetchAllChallansFromFirestore,
+  fetchAllChallansWithMeta,
 } from '@/lib/server-firestore';
 import { fetchDocFromSupabase, isSupabaseInCooldown } from '@/lib/server-supabase';
 import {
@@ -33,7 +33,7 @@ let lastChallansLedgerSyncAt = 0;
  * taking the newest updated_at per challan ID so Signed Copy Received / Delivered reflects immediately.
  */
 async function syncAuthoritativeChallansForLedger(forceFresh = false): Promise<boolean> {
-  if (!forceFresh && Date.now() - lastChallansLedgerSyncAt < 8000 && isDataFileHydrated('challans.json')) {
+  if (!forceFresh && Date.now() - lastChallansLedgerSyncAt < 60000 && isDataFileHydrated('challans.json')) {
     const cached = readRuntimeTmpDataFile<any[]>('challans.json', []);
     if (Array.isArray(cached) && cached.length > 0) {
       return true;
@@ -47,10 +47,11 @@ async function syncAuthoritativeChallansForLedger(forceFresh = false): Promise<b
     }
   }
   try {
-    const [remote, delDoc] = await Promise.all([
-      fetchAllChallansFromFirestore(true),
+    const [remoteMeta, delDoc] = await Promise.all([
+      fetchAllChallansWithMeta(true, forceFresh),
       fetchDocFromSupabase('challans', 'deleted_ids').catch(() => null),
     ]);
+    const remote = remoteMeta.challans;
     const deletedIds = new Set<string>(Array.isArray(delDoc?.ids) ? delDoc.ids.map(String) : []);
     if (Array.isArray(remote) && remote.length > 0) {
       const filtered = remote.filter((c) => c && c.id && !(deletedIds.has(c.id) && !c.is_deleted));

@@ -9,6 +9,8 @@ import {
 import {
   saveDocToSupabase,
   fetchDocFromSupabase,
+  fetchDocWithVersionFromSupabase,
+  fetchDocUpdatedAtFromSupabase,
   fetchCollectionDocsFromSupabase,
   deleteDocFromSupabase,
 } from './server-supabase';
@@ -16,9 +18,10 @@ import {
 const DATA_DIR = path.join(process.cwd(), 'data');
 const TMP_DATA_DIR = path.join('/tmp', 'showhouse_data');
 
-// In-memory cache with short TTL so serverless warm Lambdas never serve stale data across mutations
+// In-memory cache with TTL + remote updated_at tracking so unchanged 2-3MB bundles cost 0KB data egress
 const inMemoryCache = new Map<string, any>();
 const cacheTimestamps = new Map<string, number>();
+const cacheRemoteUpdatedAt = new Map<string, number>();
 const firestoreHydrated = new Set<string>();
 const supabaseHydrated = new Set<string>();
 const degradedFallback = new Set<string>();
@@ -365,9 +368,10 @@ export async function safeWriteDataFileAsync<T = any>(filename: string, data: T)
     }
   }
 
-  // 1. Keep merged result in memory cache with fresh timestamp
+  // 1. Keep merged result in memory cache with fresh timestamp (clear remote version tag so next expiry re-validates)
   inMemoryCache.set(filename, safeData);
   cacheTimestamps.set(filename, Date.now());
+  cacheRemoteUpdatedAt.delete(filename);
   firestoreHydrated.add(filename);
 
   const content = typeof safeData === 'string' ? safeData : JSON.stringify(safeData, null, 2);
@@ -692,11 +696,28 @@ export async function syncFromFirestoreIfCold<T = any>(
   try {
     // 0. Primary Check: Supabase PostgreSQL (Authoritative cloud store)
     try {
-      let supaDoc = await fetchDocFromSupabase(mapping.collection, mapping.docId);
-      if (!supaDoc && forceFresh) {
-        await new Promise((r) => setTimeout(r, 250));
-        supaDoc = await fetchDocFromSupabase(mapping.collection, mapping.docId);
+      // Lightweight ~40-byte timestamp check before downloading 2-3MB JSON payloads when cache expired
+      if (
+        !forceFresh &&
+        firestoreHydrated.has(filename) &&
+        inMemoryCache.has(filename) &&
+        cacheRemoteUpdatedAt.has(filename) &&
+        !degradedFallback.has(filename)
+      ) {
+        const remoteTsStr = await fetchDocUpdatedAtFromSupabase(mapping.collection, mapping.docId).catch(() => null);
+        const remoteMs = remoteTsStr ? Date.parse(remoteTsStr) : NaN;
+        if (!Number.isNaN(remoteMs) && remoteMs === cacheRemoteUpdatedAt.get(filename)) {
+          cacheTimestamps.set(filename, Date.now());
+          return inMemoryCache.get(filename);
+        }
       }
+
+      let supaRes = await fetchDocWithVersionFromSupabase(mapping.collection, mapping.docId);
+      if (!supaRes && forceFresh) {
+        await new Promise((r) => setTimeout(r, 250));
+        supaRes = await fetchDocWithVersionFromSupabase(mapping.collection, mapping.docId);
+      }
+      const supaDoc = supaRes?.data || null;
       if (supaDoc) {
         const rawSupaData =
           mapping.wrapAs && Array.isArray(supaDoc[mapping.wrapAs])
@@ -712,6 +733,12 @@ export async function syncFromFirestoreIfCold<T = any>(
         if (supaData !== null && !isEmptyProtectedList) {
           inMemoryCache.set(filename, supaData);
           cacheTimestamps.set(filename, Date.now());
+          const supaMs = supaRes?.updated_at ? Date.parse(supaRes.updated_at) : NaN;
+          if (!Number.isNaN(supaMs)) {
+            cacheRemoteUpdatedAt.set(filename, supaMs);
+          } else {
+            cacheRemoteUpdatedAt.delete(filename);
+          }
           firestoreHydrated.add(filename);
           supabaseHydrated.add(filename);
           degradedFallback.delete(filename);

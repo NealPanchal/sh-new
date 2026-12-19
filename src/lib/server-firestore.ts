@@ -9,6 +9,7 @@ import {
   saveDocToSupabase,
   fetchDocFromSupabase,
   fetchCollectionDocsFromSupabase,
+  fetchCollectionVersionSignatureFromSupabase,
   deleteDocFromSupabase,
 } from './server-supabase';
 
@@ -97,6 +98,7 @@ const DEFAULT_FIRESTORE_TIMEOUT_MS = 4500;
 let firestoreDocCooldownUntil = 0;
 let firestoreScanCooldownUntil = 0;
 let cachedChallansSnapshot: { challans: Challan[]; bundleLoaded: boolean; ts: number } | null = null;
+let cachedChallansVersionSig = '';
 
 function isFirestoreInCooldown(isScan = false): boolean {
   return Date.now() < (isScan ? firestoreScanCooldownUntil : firestoreDocCooldownUntil);
@@ -198,7 +200,8 @@ export async function fetchSingleChallanFromFirestore(id: string): Promise<Chall
  * returning whether the full all_challans bundle (or full scan) was cleanly loaded.
  */
 export async function fetchAllChallansWithMeta(
-  includeDeleted = false
+  includeDeleted = false,
+  forceAuthoritative = false
 ): Promise<{ challans: Challan[]; bundleLoaded: boolean }> {
   const merged = new Map<string, Challan>();
   const isDocValid = (c: any): boolean =>
@@ -226,13 +229,32 @@ export async function fetchAllChallansWithMeta(
     }
   };
 
-  // 1. Read authoritative Supabase bundle + individual rows FIRST (~300ms, unlimited quota)
+  // Fast read path: if we already have an authoritative snapshot, serve 30s TTL or verify lightweight version signature (~1KB)
+  if (!forceAuthoritative && cachedChallansSnapshot && cachedChallansSnapshot.bundleLoaded && cachedChallansSnapshot.challans.length > 0) {
+    if (Date.now() - cachedChallansSnapshot.ts < 30000) {
+      for (const c of cachedChallansSnapshot.challans) mergeRecord(c);
+      return { challans: Array.from(merged.values()), bundleLoaded: true };
+    }
+    if (cachedChallansVersionSig) {
+      const liveSig = await fetchCollectionVersionSignatureFromSupabase('challans').catch(() => null);
+      if (liveSig && liveSig === cachedChallansVersionSig) {
+        cachedChallansSnapshot.ts = Date.now();
+        for (const c of cachedChallansSnapshot.challans) mergeRecord(c);
+        return { challans: Array.from(merged.values()), bundleLoaded: true };
+      }
+    }
+  }
+
+  // 1. Read authoritative Supabase bundle + individual rows + lightweight version signature in parallel
   let supabaseHasBundle = false;
+  let fetchedSig: string | null = null;
   try {
-    let [supaDoc, supaDocs] = await Promise.all([
+    let [supaDoc, supaDocs, sig] = await Promise.all([
       fetchDocFromSupabase('challans', 'all_challans').catch(() => null),
       fetchCollectionDocsFromSupabase('challans', ['all_challans', 'deleted_ids', 'sequence_counters']).catch(() => []),
+      fetchCollectionVersionSignatureFromSupabase('challans').catch(() => null),
     ]);
+    fetchedSig = sig;
     // Retry all_challans once if individual rows loaded cleanly but the 750KB bundle read transiently failed
     if (!supaDoc && Array.isArray(supaDocs) && supaDocs.length > 0) {
       supaDoc = await fetchDocFromSupabase('challans', 'all_challans').catch(() => null);
@@ -303,6 +325,9 @@ export async function fetchAllChallansWithMeta(
       bundleLoaded: resolvedBundleLoaded,
       ts: Date.now(),
     };
+    if (supabaseHasBundle && fetchedSig) {
+      cachedChallansVersionSig = fetchedSig;
+    }
     if (supabaseHasBundle) {
       try {
         safeWriteDataFile('challans.json', finalList, true);
@@ -332,6 +357,7 @@ export async function fetchAllChallansFromFirestore(includeDeleted = false): Pro
 export async function saveChallanToFirestoreRest(challan: Challan): Promise<boolean> {
   if (!challan || !challan.id) return false;
   cachedChallansSnapshot = null;
+  cachedChallansVersionSig = '';
 
   // 1. Primary save to Supabase PostgreSQL (Guaranteed persistence)
   let supaOk = false;
@@ -373,6 +399,8 @@ export async function saveChallanToFirestoreRest(challan: Challan): Promise<bool
  */
 export async function deleteChallanFromFirestoreRest(id: string): Promise<boolean> {
   if (!id) return false;
+  cachedChallansSnapshot = null;
+  cachedChallansVersionSig = '';
 
   // 1. Dual delete from Supabase PostgreSQL
   try {

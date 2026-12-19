@@ -272,7 +272,8 @@ function invalidateChallansCache() {
 }
 
 async function mergeLocalAndRemoteChallans(
-  includeDeleted = false
+  includeDeleted = false,
+  forceAuthoritative = false
 ): Promise<{ list: any[]; deletedIds: Set<string>; cloudSynced: boolean; bundleLoaded: boolean }> {
   const map = new Map<string, any>();
   let deletedIds = new Set<string>();
@@ -283,7 +284,7 @@ async function mergeLocalAndRemoteChallans(
     // Authoritative cloud read in parallel (Supabase + Firestore fallback) so old Git seed files never resurrect
     const [delIds, remoteMeta] = await Promise.all([
       getDeletedChallanIds(),
-      fetchAllChallansWithMeta(true),
+      fetchAllChallansWithMeta(true, forceAuthoritative),
     ]);
     const remote = remoteMeta.challans;
     bundleLoaded = remoteMeta.bundleLoaded;
@@ -623,8 +624,14 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // All challans lookup: merge local database and Cloud Firestore (read-only on GET so old numbers are never mutated)
-  const { list: mergedList, deletedIds, cloudSynced } = await mergeLocalAndRemoteChallans(includeDeleted);
+  // All challans lookup: read-only GET uses version-checked snapshot cache (0KB data egress when unchanged);
+  // next_number / fresh / mutations always bypass cache cleanly.
+  const forceAuthoritative =
+    searchParams.get('next_number') === 'true' || searchParams.get('fresh') === 'true';
+  const { list: mergedList, deletedIds, cloudSynced } = await mergeLocalAndRemoteChallans(
+    includeDeleted,
+    forceAuthoritative
+  );
   let list = [...mergedList];
   const deletedChallans =
     includeDeleted && session?.role === 'admin'
@@ -789,7 +796,7 @@ export async function POST(req: NextRequest) {
         );
       }
       const targetId = String(body.id).trim();
-      const { list: allList } = await mergeLocalAndRemoteChallans(true);
+      const { list: allList } = await mergeLocalAndRemoteChallans(true, true);
       const tIdx = allList.findIndex((c) => c.id === targetId);
       if (tIdx < 0) {
         return NextResponse.json(
@@ -841,7 +848,7 @@ export async function POST(req: NextRequest) {
           { status: 403 }
         );
       }
-      const { list: existingList, deletedIds, bundleLoaded } = await mergeLocalAndRemoteChallans(true);
+      const { list: existingList, deletedIds, bundleLoaded } = await mergeLocalAndRemoteChallans(true, true);
       const map = new Map<string, any>();
       const usedNums = new Set<string>();
       for (const c of existingList) {
@@ -904,7 +911,7 @@ export async function POST(req: NextRequest) {
     const validChallan = validationResult.data;
     // Always merge Cloud DB + active atomic locks in parallel so all concurrent devices share exact global numbering fast
     const [{ list: mergedList, deletedIds, cloudSynced, bundleLoaded }, existingChLocks, existingPiLocks] = await Promise.all([
-      mergeLocalAndRemoteChallans(true),
+      mergeLocalAndRemoteChallans(true, true),
       fetchCollectionDocsFromSupabase('challan_num_locks').catch(() => []),
       fetchCollectionDocsFromSupabase('pi_num_locks').catch(() => []),
     ]);
@@ -1456,7 +1463,7 @@ export async function POST(req: NextRequest) {
         if (individualSaved) {
           after(async () => {
             try {
-              const { list: latestMerged, bundleLoaded: bgBundleLoaded } = await mergeLocalAndRemoteChallans(true);
+              const { list: latestMerged, bundleLoaded: bgBundleLoaded } = await mergeLocalAndRemoteChallans(true, true);
               if (!bgBundleLoaded) {
                 console.warn('Skipping background challans bundle overwrite: authoritative bundle did not load cleanly.');
                 return;
@@ -1678,7 +1685,7 @@ export async function DELETE(req: NextRequest) {
       await addDeletedChallanId(id);
     }
 
-    const { list: challans, bundleLoaded } = await mergeLocalAndRemoteChallans(true);
+    const { list: challans, bundleLoaded } = await mergeLocalAndRemoteChallans(true, true);
     const targetIdx = challans.findIndex((c) => c.id === id);
 
     let deletedItem: any = targetIdx >= 0 ? challans[targetIdx] : null;

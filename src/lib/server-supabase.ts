@@ -155,13 +155,10 @@ export async function saveDocToSupabase(
   return false;
 }
 
-/**
- * Universal document fetcher from Supabase showhouse_store
- */
-export async function fetchDocFromSupabase(
+export async function fetchDocWithVersionFromSupabase(
   collection: string,
   docId: string
-): Promise<Record<string, any> | null> {
+): Promise<{ data: Record<string, any>; updated_at: string | null } | null> {
   if (!collection || !docId) return null;
   if (isSupabaseInCooldown()) return null;
   const cleanId = String(docId).trim().toLowerCase();
@@ -172,7 +169,7 @@ export async function fetchDocFromSupabase(
 
       const { data, error } = await supabase
         .from('showhouse_store')
-        .select('data')
+        .select('data, updated_at')
         .eq('collection', cleanColl)
         .eq('doc_id', cleanId)
         .maybeSingle();
@@ -188,7 +185,10 @@ export async function fetchDocFromSupabase(
         return null;
       }
       recordSupabaseSuccess();
-      return data.data as Record<string, any>;
+      return {
+        data: data.data as Record<string, any>,
+        updated_at: typeof data.updated_at === 'string' ? data.updated_at : null,
+      };
     } catch (err: any) {
       const msg = err?.message || String(err || '');
       if (/timeout|aborted|upstream/i.test(msg)) {
@@ -199,6 +199,114 @@ export async function fetchDocFromSupabase(
       return null;
     }
   }, null, cleanId.startsWith('all_') ? SUPABASE_BUNDLE_TIMEOUT_MS : SUPABASE_TIMEOUT_MS + 1000);
+}
+
+/**
+ * Lightweight (~40-byte) updated_at check so cached bundles skip 2-3MB data downloads when unchanged.
+ */
+export async function fetchDocUpdatedAtFromSupabase(
+  collection: string,
+  docId: string
+): Promise<string | null> {
+  if (!collection || !docId) return null;
+  if (isSupabaseInCooldown()) return null;
+  const cleanId = String(docId).trim().toLowerCase();
+  return withSupabaseTimeout(async () => {
+    try {
+      const supabase = getSupabase();
+      const cleanColl = String(collection).trim().toLowerCase();
+      const { data, error } = await supabase
+        .from('showhouse_store')
+        .select('updated_at')
+        .eq('collection', cleanColl)
+        .eq('doc_id', cleanId)
+        .maybeSingle();
+
+      if (error) {
+        if (/timeout|aborted|upstream|504|522/i.test(error.message || '')) {
+          tripSupabaseCooldown(error.message);
+        }
+        return null;
+      }
+      recordSupabaseSuccess();
+      return typeof data?.updated_at === 'string' ? data.updated_at : null;
+    } catch (err: any) {
+      const msg = err?.message || String(err || '');
+      if (/timeout|aborted|upstream/i.test(msg)) {
+        tripSupabaseCooldown(msg);
+      }
+      return null;
+    }
+  }, null, SUPABASE_TIMEOUT_MS);
+}
+
+/**
+ * Lightweight collection signature (doc_id + updated_at only, zero JSON data payload)
+ * so read-only /api/challans & /api/ledger calls skip multi-MB downloads when nothing changed.
+ */
+export async function fetchCollectionVersionSignatureFromSupabase(
+  collection: string
+): Promise<string | null> {
+  if (!collection) return null;
+  if (isSupabaseInCooldown()) return null;
+  return withSupabaseTimeout(async () => {
+    try {
+      const supabase = getSupabase();
+      const cleanColl = String(collection).trim().toLowerCase();
+      const pageSize = 1000;
+      let totalRows = 0;
+      let maxUpdatedMs = 0;
+      let newestDocId = '';
+
+      for (let page = 0; page < 5; page++) {
+        const from = page * pageSize;
+        const to = from + pageSize - 1;
+        const { data, error } = await supabase
+          .from('showhouse_store')
+          .select('doc_id, updated_at')
+          .eq('collection', cleanColl)
+          .range(from, to);
+
+        if (error) {
+          if (/timeout|aborted|upstream|504|522/i.test(error.message || '')) {
+            tripSupabaseCooldown(error.message);
+          }
+          return null;
+        }
+        if (!Array.isArray(data) || data.length === 0) break;
+
+        totalRows += data.length;
+        for (const row of data) {
+          const ms = row?.updated_at ? Date.parse(String(row.updated_at)) : 0;
+          if (!Number.isNaN(ms) && ms > maxUpdatedMs) {
+            maxUpdatedMs = ms;
+            newestDocId = String(row.doc_id || '');
+          }
+        }
+        if (data.length < pageSize) break;
+      }
+
+      recordSupabaseSuccess();
+      return `${totalRows}|${maxUpdatedMs}|${newestDocId}`;
+    } catch (err: any) {
+      const msg = err?.message || String(err || '');
+      if (/timeout|aborted|upstream/i.test(msg)) {
+        tripSupabaseCooldown(msg);
+      }
+      return null;
+    }
+  }, null, SUPABASE_TIMEOUT_MS + 1000);
+}
+
+/**
+ * Universal document fetcher from Supabase showhouse_store
+ */
+export async function fetchDocFromSupabase(
+  collection: string,
+  docId: string
+): Promise<Record<string, any> | null> {
+  const res = await fetchDocWithVersionFromSupabase(collection, docId);
+  return res ? res.data : null;
 }
 
 /**
