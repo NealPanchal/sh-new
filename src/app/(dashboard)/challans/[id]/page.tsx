@@ -40,7 +40,7 @@ import {
   printInternalChallanPDF,
 } from '@/lib/pdf';
 import { ChallanGoodsReturnModal } from '@/components/challans/challan-goods-return-modal';
-import { getPendingSyncChallanIds, saveChallanToFirebase } from '@/lib/firebase-service';
+import { getPendingSyncChallanIds, ensureChallanConfirmedBeforeOutput } from '@/lib/firebase-service';
 import {
   openWhatsApp,
   generateShareMessage,
@@ -407,41 +407,18 @@ export default function ChallanDetailPage() {
 
   const ensureServerConfirmedForOutput = async (): Promise<Challan | null> => {
     if (!challan) return null;
-    const isPending = getPendingSyncChallanIds().includes(challan.id);
-    if (!isPending) return challan;
-
-    try {
-      const resolved = await saveChallanToFirebase(challan);
-      const savedOk = Boolean((resolved as any)?.__serverSaved);
-      if (!savedOk) {
-        showToast(
-          'Cannot print or share while cloud sync is pending — check internet & sync first so two staff members never get the same Challan No.',
-          'error'
-        );
-        return null;
-      }
-      if (resolved && resolved.id) {
-        if (resolved.challan_number !== challan.challan_number) {
-          showToast(
-            `Confirmed unique server Challan No: ${resolved.challan_number} (reassigned to prevent duplicate)`,
-            'info'
-          );
-        }
+    return ensureChallanConfirmedBeforeOutput(challan, {
+      onToast: showToast,
+      onUpdated: (resolved) => {
         updateChallan(challan.id, {
           challan_number: resolved.challan_number,
           pi_number: resolved.pi_number,
+          status: resolved.status,
           updated_at: resolved.updated_at,
         });
         setChallan(resolved);
-        return resolved;
-      }
-    } catch {}
-
-    showToast(
-      'Cannot print or share until Challan No. is confirmed on cloud server.',
-      'error'
-    );
-    return null;
+      },
+    });
   };
 
   const handlePrint = async (typeOverride?: 'DELIVERY CHALLAN' | 'PROFORMA INVOICE') => {

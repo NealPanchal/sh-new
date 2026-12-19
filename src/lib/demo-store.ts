@@ -1473,14 +1473,26 @@ export function syncFromFirebase(firebaseChallans: Challan[], authoritativeServe
     map.set(c.id, c);
   });
 
-  // 2. Overlay remote challans (take newer if conflict)
+  // 2. Overlay remote challans (take newer if conflict) & clear stale pending flags once confirmed in cloud
+  const confirmedPendingToClear = new Set<string>();
   activeRemote.forEach((rc) => {
     const existing = map.get(rc.id);
     if (!existing) {
+      if (authoritativeServer && pendingSyncIds.has(rc.id)) {
+        confirmedPendingToClear.add(rc.id);
+      }
       map.set(rc.id, rc);
     } else {
       const tLocal = new Date(existing.updated_at || existing.created_at || 0).getTime();
       const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
+      const remoteLocked =
+        Boolean(rc.is_approved) ||
+        rc.status === 'approved' ||
+        rc.status === 'delivered' ||
+        rc.status === 'final';
+      if (authoritativeServer && pendingSyncIds.has(rc.id) && (remoteLocked || tRemote >= tLocal || rc.challan_number === existing.challan_number)) {
+        confirmedPendingToClear.add(rc.id);
+      }
       const localMissingItems = !Array.isArray(existing.items) || existing.items.length === 0;
       const remoteHasItems = Array.isArray(rc.items) && rc.items.length > 0;
       if (tRemote >= tLocal || (localMissingItems && remoteHasItems)) {
@@ -1490,6 +1502,13 @@ export function syncFromFirebase(firebaseChallans: Challan[], authoritativeServe
       }
     }
   });
+
+  if (confirmedPendingToClear.size > 0 && typeof window !== 'undefined') {
+    try {
+      const remaining = Array.from(pendingSyncIds).filter((id) => !confirmedPendingToClear.has(id));
+      localStorage.setItem('showhouse_pending_sync_challans', JSON.stringify(remaining));
+    } catch {}
+  }
 
   const merged = Array.from(map.values()).filter(
     (c) => c && c.id && c.id !== 'all_challans' && !c.id.startsWith('all_') && !deletedSet.has(c.id) && (c.challan_number || c.customer_name)

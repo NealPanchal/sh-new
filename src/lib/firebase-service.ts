@@ -135,6 +135,46 @@ export async function ensureChallanConfirmedBeforeOutput(
   if (!isPending) return challan;
 
   try {
+    // 1. Check cloud server first: if this challan is already saved on Supabase (e.g. marked FINAL/approved),
+    //    never re-POST it (which fails with 403 for employees) — simply clear the stale local pending flag!
+    try {
+      const token = getClientAuthToken();
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const checkRes = await fetch(`/api/challans?id=${encodeURIComponent(challan.id)}`, {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        signal: AbortSignal.timeout(10000),
+        headers,
+      });
+      if (checkRes.ok) {
+        const checkJson = await checkRes.json().catch(() => null);
+        const remote = checkJson?.challan as Challan | undefined;
+        if (remote?.id && remote.challan_number) {
+          const tLocal = new Date(challan.updated_at || challan.created_at || 0).getTime();
+          const tRemote = new Date(remote.updated_at || remote.created_at || 0).getTime();
+          const remoteLocked =
+            Boolean(remote.is_approved) ||
+            remote.status === 'approved' ||
+            remote.status === 'delivered' ||
+            remote.status === 'final';
+          if (remoteLocked || tRemote >= tLocal || remote.challan_number === challan.challan_number) {
+            clearPendingSyncChallan(challan.id);
+            const verified: Challan = { ...remote };
+            (verified as any).__serverSaved = true;
+            if (
+              verified.challan_number !== challan.challan_number ||
+              verified.status !== challan.status
+            ) {
+              options?.onUpdated?.(verified);
+            }
+            return verified;
+          }
+        }
+      }
+    } catch {}
+
+    // 2. Otherwise genuinely not synced yet (or newer draft edit): save & lock on server now
     const resolved = await saveChallanToFirebase(challan);
     const savedOk = Boolean((resolved as any)?.__serverSaved);
     if (!savedOk || !resolved?.id) {
