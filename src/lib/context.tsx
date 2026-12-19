@@ -66,7 +66,7 @@ interface AppContextType {
   }) => Challan[];
   getChallan: (id: string) => Challan | undefined;
   createChallan: (data: Partial<Challan>, items: Partial<ChallanItem>[]) => Promise<Challan>;
-  updateChallan: (id: string, data: Partial<Challan>, items?: Partial<ChallanItem>[]) => Promise<Challan | null>;
+  updateChallan: (id: string, data: Partial<Challan> & { skipServerSync?: boolean }, items?: Partial<ChallanItem>[]) => Promise<Challan | null>;
   deleteChallan: (id: string) => Promise<boolean>;
   updateChallanStatus: (id: string, status: ChallanStatus, meta?: { delivered_by?: string }) => Promise<Challan | null>;
   updateShareStatus: (id: string, status: ShareStatus) => Promise<Challan | null>;
@@ -676,10 +676,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return finalRes;
   }, []);
 
-  const updateChallanFn = useCallback(async (id: string, data: Partial<Challan>, items?: Partial<ChallanItem>[]) => {
-    const res = store.updateChallan(id, data, items, true);
+  const updateChallanFn = useCallback(async (id: string, data: Partial<Challan> & { skipServerSync?: boolean }, items?: Partial<ChallanItem>[]) => {
+    const { skipServerSync, ...cleanData } = data;
+    const res = store.updateChallan(id, cleanData, items, true);
     let finalRes: Challan | null = res;
-    if (res) {
+    if (res && !skipServerSync) {
       try {
         const { saveChallanToFirebase } = await import('@/lib/firebase-service');
         const serverResolved = await saveChallanToFirebase(res);
@@ -702,6 +703,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           (finalRes as any).__serverSaved = serverSaved;
         }
       } catch { }
+    } else if (finalRes && skipServerSync) {
+      (finalRes as any).__serverSaved = true;
     }
     const nextCh = [...store.getChallans()];
     fingerprintsRef.current.challans = computeCollectionFingerprint(nextCh);

@@ -232,7 +232,7 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
           method: 'POST',
           credentials: 'same-origin',
           cache: 'no-store',
-          signal: AbortSignal.timeout(14000),
+          signal: AbortSignal.timeout(26000),
           headers,
           body: JSON.stringify({ challan: data }),
         });
@@ -247,6 +247,26 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
         } else {
           const errJson = await res.json().catch(() => ({}));
           console.error(`Server DB save error (attempt ${attempt + 1}):`, res.status, errJson);
+          if (res.status === 403 && challan.id) {
+            // Employee attempted re-POST on a challan already finalized/approved on cloud server; verify GET & clear stale pending flag
+            try {
+              const verifyRes = await fetch(`/api/challans?id=${encodeURIComponent(challan.id)}`, {
+                cache: 'no-store',
+                credentials: 'same-origin',
+                signal: AbortSignal.timeout(8000),
+                headers,
+              });
+              if (verifyRes.ok) {
+                const verifyJson = await verifyRes.json().catch(() => null);
+                if (verifyJson?.challan?.id && verifyJson.challan.challan_number) {
+                  finalChallan = verifyJson.challan as Challan;
+                  serverSaved = true;
+                  clearPendingSyncChallan(finalChallan.id);
+                  break;
+                }
+              }
+            } catch {}
+          }
           if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
             break;
           }

@@ -1165,7 +1165,7 @@ export default function DeliveryManagementPage() {
                                 if (!profile) return;
                                 const confirmed = await ensureChallanConfirmedBeforeOutput(c, {
                                   onToast: showToast,
-                                  onUpdated: (res) => updateChallan(res.id, { challan_number: res.challan_number, pi_number: res.pi_number, updated_at: res.updated_at }),
+                                  onUpdated: (res) => updateChallan(res.id, { challan_number: res.challan_number, pi_number: res.pi_number, status: res.status, updated_at: res.updated_at, skipServerSync: true }),
                                 });
                                 if (!confirmed) return;
                                 downloadChallanPDF({
@@ -1337,7 +1337,7 @@ export default function DeliveryManagementPage() {
                             if (!profile) return;
                             const confirmed = await ensureChallanConfirmedBeforeOutput(c, {
                               onToast: showToast,
-                              onUpdated: (res) => updateChallan(res.id, { challan_number: res.challan_number, pi_number: res.pi_number, updated_at: res.updated_at }),
+                              onUpdated: (res) => updateChallan(res.id, { challan_number: res.challan_number, pi_number: res.pi_number, status: res.status, updated_at: res.updated_at, skipServerSync: true }),
                             });
                             if (!confirmed) return;
                             downloadChallanPDF({ challan: confirmed, items: confirmed.items || [], profile });

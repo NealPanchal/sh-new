@@ -415,6 +415,7 @@ export default function ChallanDetailPage() {
           pi_number: resolved.pi_number,
           status: resolved.status,
           updated_at: resolved.updated_at,
+          skipServerSync: true,
         });
         setChallan(resolved);
       },
