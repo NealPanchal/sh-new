@@ -526,13 +526,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === 'undefined') return;
 
     const handleResume = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 120000) {
+      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 5000) {
         reloadAllData();
       }
     };
 
     const handleOnline = () => {
-      if (Date.now() - lastReloadAtRef.current >= 15000) {
+      if (Date.now() - lastReloadAtRef.current >= 5000) {
         reloadAllData();
       }
     };
@@ -547,10 +547,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('app-reload-data', handleForcedReload);
 
     const interval = setInterval(() => {
-      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 290000) {
+      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 19000) {
         reloadAllData();
       }
-    }, 300000);
+    }, 20000);
 
     return () => {
       document.removeEventListener('visibilitychange', handleResume);
@@ -682,6 +682,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setChallans([...store.getChallans()]);
     setCustomers([...store.getCustomers()]);
     setDataVersion((v) => v + 1);
+    if (typeof window !== 'undefined' && (finalRes as any).__serverSaved) {
+      try {
+        localStorage.setItem('showhouse_last_ledger_sync', String(Date.now()));
+        if ('BroadcastChannel' in window) {
+          const bc = new BroadcastChannel('showhouse_ledger_sync');
+          bc.postMessage({ type: 'LEDGER_UPDATED', challanId: finalRes.id });
+          bc.close();
+        }
+      } catch {}
+    }
     return finalRes;
   }, []);
 

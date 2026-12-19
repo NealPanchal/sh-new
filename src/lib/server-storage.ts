@@ -25,7 +25,7 @@ const cacheRemoteUpdatedAt = new Map<string, number>();
 const firestoreHydrated = new Set<string>();
 const supabaseHydrated = new Set<string>();
 const degradedFallback = new Set<string>();
-const CACHE_TTL_MS = 60000;
+const CACHE_TTL_MS = 2000;
 
 const SUPABASE_AUTHORITATIVE_BUNDLES = new Set<string>([
   'customers.json',

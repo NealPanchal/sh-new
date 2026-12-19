@@ -252,9 +252,9 @@ export async function fetchAllChallansWithMeta(
     }
   };
 
-  // Fast read path: if we already have an authoritative snapshot, serve 30s TTL or verify lightweight version signature (~1KB)
+  // Fast read path: if we already have an authoritative snapshot, serve 2s TTL or verify lightweight version signature (~1KB)
   if (!forceAuthoritative && cachedChallansSnapshot && cachedChallansSnapshot.bundleLoaded && cachedChallansSnapshot.challans.length > 0) {
-    if (Date.now() - cachedChallansSnapshot.ts < 30000) {
+    if (Date.now() - cachedChallansSnapshot.ts < 2000) {
       for (const c of cachedChallansSnapshot.challans) mergeRecord(c);
       return { challans: Array.from(merged.values()), bundleLoaded: true };
     }

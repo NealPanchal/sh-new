@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { getAllCustomers, getAllChallans, getAllQuotations, saveCustomers, saveCustomersAsync, getCustomerSites, saveCustomerSites, recordAuditLog } from '@/lib/server-accounting';
 import { syncFromFirestoreIfCold, safeWriteDataFileAsync, mergeCustomerRecords, isGenericCreator } from '@/lib/server-storage';
@@ -417,26 +417,34 @@ export async function POST(req: NextRequest) {
       customers.push(record);
     }
 
-    await saveCustomersAsync(customers);
+    const savedOk = await saveCustomersAsync(customers);
+    if (!savedOk) {
+      return NextResponse.json(
+        { success: false, error: 'Failed to save customer to cloud database. Please retry.' },
+        { status: 503 }
+      );
+    }
 
-    // Sync updated site addresses & contacts to customer_sites.json so GET /api/sites never serves stale addresses
+    // Offload secondary customer_sites.json sync to Next.js after() so party creation/save returns fast (~1s)
     if (Array.isArray(resolvedSites) && resolvedSites.length > 0) {
-      try {
-        await syncFromFirestoreIfCold('customer_sites.json', [], true);
-        const existingGlobalSites = getCustomerSites();
-        const custOtherSites = existingGlobalSites.filter((s) => s.customer_id !== record.id);
-        const custUpdatedSites = body.replace_sites === true
-          ? resolvedSites.map((rs) => ({ ...rs, customer_id: record.id }))
-          : deduplicateCustomerSites([
-              ...existingGlobalSites.filter((s) => s.customer_id === record.id),
-              ...resolvedSites.map((rs) => ({ ...rs, customer_id: record.id })),
-            ]);
-        const nextAllSites = [...custOtherSites, ...custUpdatedSites];
-        saveCustomerSites(nextAllSites);
-        await safeWriteDataFileAsync('customer_sites.json', nextAllSites).catch(() => {});
-      } catch (siteSyncErr) {
-        console.warn('Customer sites sync note:', siteSyncErr);
-      }
+      after(async () => {
+        try {
+          await syncFromFirestoreIfCold('customer_sites.json', [], true);
+          const existingGlobalSites = getCustomerSites();
+          const custOtherSites = existingGlobalSites.filter((s) => s.customer_id !== record.id);
+          const custUpdatedSites = body.replace_sites === true
+            ? resolvedSites.map((rs) => ({ ...rs, customer_id: record.id }))
+            : deduplicateCustomerSites([
+                ...existingGlobalSites.filter((s) => s.customer_id === record.id),
+                ...resolvedSites.map((rs) => ({ ...rs, customer_id: record.id })),
+              ]);
+          const nextAllSites = [...custOtherSites, ...custUpdatedSites];
+          saveCustomerSites(nextAllSites);
+          await safeWriteDataFileAsync('customer_sites.json', nextAllSites).catch(() => {});
+        } catch (siteSyncErr) {
+          console.warn('Customer sites sync note:', siteSyncErr);
+        }
+      });
     }
 
     recordAuditLog({

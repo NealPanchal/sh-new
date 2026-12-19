@@ -34,7 +34,7 @@ import { exportCustomerRatesToPDF } from '@/lib/pdf-rates';
 import { exportQuotationToPDF } from '@/lib/pdf-quotation';
 import { shareCustomerRatesViaWhatsApp, shareQuotationViaWhatsApp } from '@/lib/whatsapp';
 import { getCurrentUser } from '@/lib/auth';
-import { CustomerMaterialRate, CustomerSite, Quotation } from '@/types';
+import { Challan, CustomerMaterialRate, CustomerSite, Quotation } from '@/types';
 
 export default function CustomerDetailPage() {
   const params = useParams();
@@ -72,10 +72,20 @@ export default function CustomerDetailPage() {
     () => getCustomer(customerId),
     [getCustomer, customerId, customers, dataVersion]
   );
-  const challans = useMemo(
-    () => getCustomerChallans(customerId),
-    [getCustomerChallans, customerId, allChallans, dataVersion]
-  );
+  const [fetchedProfileChallans, setFetchedProfileChallans] = useState<Challan[]>([]);
+  const challans = useMemo(() => {
+    const base = getCustomerChallans(customerId);
+    const map = new Map<string, Challan>();
+    base.forEach((c) => {
+      if (c?.id) map.set(c.id, c);
+    });
+    fetchedProfileChallans.forEach((c) => {
+      if (c?.id && !c.is_deleted && c.status !== 'void') map.set(c.id, c);
+    });
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.created_at || b.challan_date || 0).getTime() - new Date(a.created_at || a.challan_date || 0).getTime()
+    );
+  }, [getCustomerChallans, customerId, allChallans, dataVersion, fetchedProfileChallans]);
   const [fetchedProfileQuotations, setFetchedProfileQuotations] = useState<Quotation[]>([]);
 
   const quotations = useMemo(() => {
@@ -100,15 +110,38 @@ export default function CustomerDetailPage() {
     );
   }, [challans, activeChallanSiteFilter]);
 
+  // Live refresh customer record once per route open so sites/rates created on other devices appear immediately
   useEffect(() => {
     if (!customerId) return;
-    const fetchQuotations = async () => {
+    const fetchLatestCustomer = async () => {
       try {
         const token = typeof window !== 'undefined' ? localStorage.getItem('showhouse_admin_token') : null;
-        const cNameParam = customer?.name || customer?.business_name ? `&customerName=${encodeURIComponent(customer.name || customer.business_name || '')}` : '';
-        const res = await fetch(`/api/quotations?customerId=${encodeURIComponent(customerId)}${cNameParam}&_t=${Date.now()}`, {
+        const res = await fetch(`/api/customers?id=${encodeURIComponent(customerId)}&_t=${Date.now()}`, {
           cache: 'no-store',
           headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.success && data.customer?.id) {
+            updateCustomer(data.customer.id, { ...data.customer, skipServerSync: true });
+          }
+        }
+      } catch {}
+    };
+    fetchLatestCustomer();
+  }, [customerId, updateCustomer]);
+
+  useEffect(() => {
+    if (!customerId) return;
+    const token = typeof window !== 'undefined' ? localStorage.getItem('showhouse_admin_token') : null;
+    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+    const cNameParam = customer?.name || customer?.business_name ? `&customerName=${encodeURIComponent(customer.name || customer.business_name || '')}` : '';
+
+    const fetchQuotations = async () => {
+      try {
+        const res = await fetch(`/api/quotations?customerId=${encodeURIComponent(customerId)}${cNameParam}&_t=${Date.now()}`, {
+          cache: 'no-store',
+          headers,
         });
         if (res.ok) {
           const data = await res.json();
@@ -119,7 +152,24 @@ export default function CustomerDetailPage() {
         }
       } catch { }
     };
+
+    const fetchCustomerChallans = async () => {
+      try {
+        const res = await fetch(`/api/challans?customerId=${encodeURIComponent(customerId)}${cNameParam}&_t=${Date.now()}`, {
+          cache: 'no-store',
+          headers,
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.success && Array.isArray(data.challans)) {
+            setFetchedProfileChallans(data.challans);
+          }
+        }
+      } catch { }
+    };
+
     fetchQuotations();
+    fetchCustomerChallans();
   }, [customerId, customer?.name, customer?.business_name, dataVersion]);
 
   const materialRates: CustomerMaterialRate[] = useMemo(() => {

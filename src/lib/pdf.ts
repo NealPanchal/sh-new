@@ -1028,6 +1028,7 @@ export function downloadChallanPDF(options: PDFOptions): void {
   if (
     typeof window !== 'undefined' &&
     options.challan?.id &&
+    (options.challan as any).__serverSaved !== true &&
     getPendingSyncChallanIds().includes(options.challan.id)
   ) {
     window.alert?.(
@@ -1066,6 +1067,7 @@ export function printChallanPDF(options: PDFOptions): void {
   if (
     typeof window !== 'undefined' &&
     options.challan?.id &&
+    (options.challan as any).__serverSaved !== true &&
     getPendingSyncChallanIds().includes(options.challan.id)
   ) {
     window.alert?.(
@@ -1087,7 +1089,7 @@ export function printChallanPDF(options: PDFOptions): void {
       }
     };
   } else {
-    // Fallback if popup blocked
+    // Fallback if popup blocked (e.g. mobile Safari/Chrome after async save)
     const iframe = document.createElement('iframe');
     iframe.style.position = 'fixed';
     iframe.style.right = '0';
@@ -1098,8 +1100,15 @@ export function printChallanPDF(options: PDFOptions): void {
     iframe.src = blobUrl;
     document.body.appendChild(iframe);
     iframe.onload = () => {
-      iframe.contentWindow?.print();
+      try {
+        iframe.contentWindow?.print();
+      } catch {}
     };
+    const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (isMobile) {
+      const safeNum = (options.challan.challan_number || 'challan').replace(/[\/\\]/g, '-');
+      doc.save(`Showhouse_Challan_${safeNum}.pdf`);
+    }
   }
 }
 
