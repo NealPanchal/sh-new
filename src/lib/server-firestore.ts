@@ -8,6 +8,7 @@ import { safeWriteDataFile } from './server-storage';
 import {
   saveDocToSupabase,
   fetchDocFromSupabase,
+  fetchDocWithVersionFromSupabase,
   fetchCollectionDocsFromSupabase,
   fetchCollectionVersionSignatureFromSupabase,
   deleteDocFromSupabase,
@@ -136,10 +137,32 @@ async function fetchWithTimeout(
 export async function fetchSingleChallanFromFirestore(id: string): Promise<Challan | null> {
   if (!id) return null;
 
-  // 0. Try Supabase first (Instant, unlimited operations)
+  // 0. Try Supabase individual doc first (Instant)
   try {
     const supa = await fetchDocFromSupabase('challans', id);
     if (supa && supa.id) return supa as Challan;
+  } catch { }
+
+  // 0b. Also check cached snapshot or all_challans bundle in case individual doc row wasn't written yet
+  const cleanTarget = String(id).trim().toLowerCase();
+  const findInList = (list?: any[] | null): Challan | null => {
+    if (!Array.isArray(list)) return null;
+    const hit = list.find(
+      (c) =>
+        c &&
+        (String(c.id || '').trim().toLowerCase() === cleanTarget ||
+          String(c.challan_number || '').trim().toLowerCase() === cleanTarget)
+    );
+    return (hit as Challan) || null;
+  };
+
+  const fromSnap = findInList(cachedChallansSnapshot?.challans);
+  if (fromSnap) return fromSnap;
+
+  try {
+    const bundleDoc = await fetchDocFromSupabase('challans', 'all_challans');
+    const fromBundle = findInList(bundleDoc?.list);
+    if (fromBundle) return fromBundle;
   } catch { }
 
   // 1. Try direct doc lookup in Firestore
@@ -245,29 +268,48 @@ export async function fetchAllChallansWithMeta(
     }
   }
 
-  // 1. Read authoritative Supabase bundle + individual rows + lightweight version signature in parallel
+  // 1. Read authoritative all_challans bundle + version signature FIRST (avoids re-downloading 950 redundant individual rows!),
+  //    then overlay ONLY individual rows updated near/after bundle updated_at (0-5 rows instead of 950 rows!).
   let supabaseHasBundle = false;
   let fetchedSig: string | null = null;
   try {
-    let [supaDoc, supaDocs, sig] = await Promise.all([
-      fetchDocFromSupabase('challans', 'all_challans').catch(() => null),
-      fetchCollectionDocsFromSupabase('challans', ['all_challans', 'deleted_ids', 'sequence_counters']).catch(() => []),
+    const [supaBundleRes, sig] = await Promise.all([
+      fetchDocWithVersionFromSupabase('challans', 'all_challans').catch(() => null),
       fetchCollectionVersionSignatureFromSupabase('challans').catch(() => null),
     ]);
     fetchedSig = sig;
-    // Retry all_challans once if individual rows loaded cleanly but the 750KB bundle read transiently failed
-    if (!supaDoc && Array.isArray(supaDocs) && supaDocs.length > 0) {
-      supaDoc = await fetchDocFromSupabase('challans', 'all_challans').catch(() => null);
-    }
+    const supaDoc = supaBundleRes?.data || null;
     if (supaDoc && Array.isArray(supaDoc.list) && supaDoc.list.length > 0) {
       supabaseHasBundle = true;
       for (const c of supaDoc.list) {
         if (c) mergeRecord(c as Challan);
       }
-    }
-    if (Array.isArray(supaDocs)) {
-      for (const c of supaDocs) {
-        if (c) mergeRecord(c as Challan);
+      // Overlay only recently modified individual challan rows (within 30 min before bundle updated_at or newer)
+      const bundleMs = supaBundleRes?.updated_at ? Date.parse(supaBundleRes.updated_at) : NaN;
+      const sinceIso = !Number.isNaN(bundleMs)
+        ? new Date(bundleMs - 30 * 60 * 1000).toISOString()
+        : new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+      const recentDocs = await fetchCollectionDocsFromSupabase(
+        'challans',
+        ['all_challans', 'deleted_ids', 'sequence_counters'],
+        sinceIso
+      ).catch(() => []);
+      if (Array.isArray(recentDocs)) {
+        for (const c of recentDocs) {
+          if (c) mergeRecord(c as Challan);
+        }
+      }
+    } else {
+      // Fallback: bundle missing -> load all individual rows cleanly
+      const supaDocs = await fetchCollectionDocsFromSupabase('challans', [
+        'all_challans',
+        'deleted_ids',
+        'sequence_counters',
+      ]).catch(() => []);
+      if (Array.isArray(supaDocs)) {
+        for (const c of supaDocs) {
+          if (c) mergeRecord(c as Challan);
+        }
       }
     }
   } catch { }

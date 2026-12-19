@@ -10,11 +10,11 @@ let supabaseClient: SupabaseClient | null = null;
 let cachedSupabaseUrl = '';
 let cachedSupabaseKey = '';
 
-const SUPABASE_TIMEOUT_MS = 5000;
-const SUPABASE_BUNDLE_TIMEOUT_MS = 7500;
-const SUPABASE_WRITE_TIMEOUT_MS = 5500;
-const SUPABASE_WRAPPER_TIMEOUT_MS = 8500;
-const SUPABASE_COOLDOWN_MS = 25000;
+const SUPABASE_TIMEOUT_MS = 10000;
+const SUPABASE_BUNDLE_TIMEOUT_MS = 15000;
+const SUPABASE_WRITE_TIMEOUT_MS = 10000;
+const SUPABASE_WRAPPER_TIMEOUT_MS = 16000;
+const SUPABASE_COOLDOWN_MS = 5000;
 let supabaseUnhealthyUntil = 0;
 let consecutiveFailures = 0;
 
@@ -29,11 +29,11 @@ function recordSupabaseSuccess(): void {
 
 function tripSupabaseCooldown(reason?: string): void {
   consecutiveFailures += 1;
-  if (consecutiveFailures >= 2) {
+  if (consecutiveFailures >= 4) {
     supabaseUnhealthyUntil = Date.now() + SUPABASE_COOLDOWN_MS;
-    console.warn(`[Supabase] Tripped 25s circuit breaker after ${consecutiveFailures} failures${reason ? `: ${reason}` : ''}`);
+    console.warn(`[Supabase] Tripped 5s circuit breaker after ${consecutiveFailures} failures${reason ? `: ${reason}` : ''}`);
   } else {
-    console.warn(`[Supabase] Transient failure (${consecutiveFailures}/2)${reason ? `: ${reason}` : ''}`);
+    console.warn(`[Supabase] Transient failure (${consecutiveFailures}/4)${reason ? `: ${reason}` : ''}`);
   }
 }
 
@@ -314,7 +314,8 @@ export async function fetchDocFromSupabase(
  */
 export async function fetchCollectionDocsFromSupabase(
   collection: string,
-  excludeDocIds: string[] = []
+  excludeDocIds: string[] = [],
+  updatedAfterIso?: string
 ): Promise<Record<string, any>[]> {
   if (!collection) return [];
   if (isSupabaseInCooldown()) return [];
@@ -333,6 +334,10 @@ export async function fetchCollectionDocsFromSupabase(
           .select('data')
           .eq('collection', cleanColl)
           .range(from, to);
+
+        if (updatedAfterIso) {
+          query = query.gte('updated_at', updatedAfterIso);
+        }
 
         for (const exId of excludeDocIds) {
           if (exId) {

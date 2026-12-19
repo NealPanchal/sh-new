@@ -247,6 +247,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               const ageMs = Date.now() - new Date(lc.created_at || lc.challan_date || 0).getTime();
               return ageMs < 14 * 24 * 60 * 60 * 1000;
             }
+            const curUser = getCurrentUser();
+            const serverLocked =
+              Boolean(sc.is_approved) ||
+              sc.status === 'approved' ||
+              sc.status === 'delivered' ||
+              sc.status === 'final';
+            if (curUser?.role === 'employee' && serverLocked) {
+              return false;
+            }
             const tLocal = new Date(lc.updated_at || lc.created_at || 0).getTime();
             const tServer = new Date(sc.updated_at || sc.created_at || 0).getTime();
             return tLocal > tServer + 2000;

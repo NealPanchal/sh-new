@@ -605,12 +605,13 @@ export async function GET(req: NextRequest) {
 
     if (resolved) {
       if (session?.role === 'employee') {
-        const uName = (session.name || '').toLowerCase();
-        const uUser = (session.username || '').toLowerCase();
-        const prep = (resolved.prepared_by || '').toLowerCase();
-        const cr = (resolved.created_by || '').toLowerCase();
-        const belongs = (uName && (prep.includes(uName) || cr.includes(uName))) ||
-                        (uUser && (prep === uUser || cr === uUser));
+        const uName = (session.name || '').toLowerCase().trim();
+        const uUser = (session.username || '').toLowerCase().trim();
+        const prep = (resolved.prepared_by || '').toLowerCase().trim();
+        const cr = (resolved.created_by || '').toLowerCase().trim();
+        const uid = ((resolved as any).user_id || '').toLowerCase().trim();
+        const belongs = (uName && (prep.includes(uName) || cr.includes(uName) || uid.includes(uName))) ||
+                        (uUser && (prep === uUser || cr === uUser || uid === uUser));
         if (!belongs) {
           return NextResponse.json({ success: false, error: 'Access denied. Employees can only view their own challans.' }, { status: 403 });
         }
@@ -649,9 +650,10 @@ export async function GET(req: NextRequest) {
     const targetDate = searchParams.get('date') || undefined;
     const prefix = searchParams.get('prefix') || 'SH/';
     const activeList = list.filter((c) => isValidChallanEntry(c) && !c.is_deleted && c.status !== 'void');
+    const recentLocksSince = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
     const [chLocks, piLocks] = await Promise.all([
-      fetchCollectionDocsFromSupabase('challan_num_locks').catch(() => []),
-      fetchCollectionDocsFromSupabase('pi_num_locks').catch(() => []),
+      fetchCollectionDocsFromSupabase('challan_num_locks', [], recentLocksSince).catch(() => []),
+      fetchCollectionDocsFromSupabase('pi_num_locks', [], recentLocksSince).catch(() => []),
     ]);
     const deletedSet = new Set(Array.from(deletedIds));
     const activeWithLocks = [...activeList];
@@ -909,11 +911,12 @@ export async function POST(req: NextRequest) {
     }
 
     const validChallan = validationResult.data;
-    // Always merge Cloud DB + active atomic locks in parallel so all concurrent devices share exact global numbering fast
+    // Always merge Cloud DB + active recent atomic locks in parallel so all concurrent devices share exact global numbering fast
+    const recentLocksSince = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
     const [{ list: mergedList, deletedIds, cloudSynced, bundleLoaded }, existingChLocks, existingPiLocks] = await Promise.all([
       mergeLocalAndRemoteChallans(true, true),
-      fetchCollectionDocsFromSupabase('challan_num_locks').catch(() => []),
-      fetchCollectionDocsFromSupabase('pi_num_locks').catch(() => []),
+      fetchCollectionDocsFromSupabase('challan_num_locks', [], recentLocksSince).catch(() => []),
+      fetchCollectionDocsFromSupabase('pi_num_locks', [], recentLocksSince).catch(() => []),
     ]);
     const challans = await deduplicateAndRepairChallanNumbers(mergedList, false);
     const idx = challans.findIndex((c) => c.id === validChallan.id);
@@ -1571,62 +1574,64 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Non-destructively sync challan materials & site address back into customers.json on the server
+    // Offload heavy 2MB+ customer material/site sync to Next.js after() so POST /api/challans returns in ~1.5s instead of 12s+
     if (finalRecord.customer_id && !finalRecord.is_deleted && finalRecord.status !== 'void' && finalRecord.status !== 'cancelled') {
-      try {
-        invalidateDataCache('customers.json');
-        await syncFromFirestoreIfCold('customers.json', [], true);
-        const { getAllCustomers, saveCustomersAsync } = await import('@/lib/server-accounting');
-        const allCusts = [...getAllCustomers()];
-        const cIdx = allCusts.findIndex(
-          (c) =>
-            c.id === finalRecord.customer_id ||
-            (finalRecord.customer_name &&
-              (c.name?.trim().toLowerCase() === finalRecord.customer_name.trim().toLowerCase() ||
-                c.business_name?.trim().toLowerCase() === finalRecord.customer_name.trim().toLowerCase()))
-        );
-        if (cIdx >= 0) {
-          const cust = allCusts[cIdx];
-          const chAddr = (finalRecord.delivery_address || finalRecord.customer_address || '').trim();
-          const chSiteName = (finalRecord.site_name || '').trim();
-          const updatedSites =
-            chSiteName && chSiteName !== 'All Sites'
-              ? deduplicateCustomerSites([
-                  ...(Array.isArray(cust.sites) ? cust.sites : []),
-                  {
-                    id: finalRecord.site_id || `site_${cust.id}_${Date.now()}`,
-                    customer_id: cust.id,
-                    site_name: chSiteName,
-                    site_address: chAddr || cust.delivery_address || 'Thane (W)',
-                    ...(finalRecord.site_incharge ? { contact_person: finalRecord.site_incharge, site_incharge: finalRecord.site_incharge } : {}),
-                    ...(finalRecord.site_incharge_phone ? { phone: finalRecord.site_incharge_phone } : {}),
-                    updated_at: now,
-                    created_at: finalRecord.created_at || now,
-                    is_active: true,
-                  },
-                ])
-              : cust.sites;
-
-          const mergedRates = syncItemsIntoCustomerMaterialRates(cust.material_rates, finalRecord.items || [], {
-            site_id: finalRecord.site_id || null,
-            site_name: chSiteName || null,
-            sites: updatedSites || cust.sites,
-            deleted_rate_ids: cust.deleted_rate_ids,
-            updated_at: now,
-          });
-
-          allCusts[cIdx] = {
-            ...cust,
-            ...(updatedSites ? { sites: updatedSites } : {}),
-            material_rates: mergedRates,
-            updated_at: now,
-          };
-          await saveCustomersAsync(allCusts);
+      after(async () => {
+        try {
           invalidateDataCache('customers.json');
+          await syncFromFirestoreIfCold('customers.json', [], true);
+          const { getAllCustomers, saveCustomersAsync } = await import('@/lib/server-accounting');
+          const allCusts = [...getAllCustomers()];
+          const cIdx = allCusts.findIndex(
+            (c) =>
+              c.id === finalRecord.customer_id ||
+              (finalRecord.customer_name &&
+                (c.name?.trim().toLowerCase() === finalRecord.customer_name.trim().toLowerCase() ||
+                  c.business_name?.trim().toLowerCase() === finalRecord.customer_name.trim().toLowerCase()))
+          );
+          if (cIdx >= 0) {
+            const cust = allCusts[cIdx];
+            const chAddr = (finalRecord.delivery_address || finalRecord.customer_address || '').trim();
+            const chSiteName = (finalRecord.site_name || '').trim();
+            const updatedSites =
+              chSiteName && chSiteName !== 'All Sites'
+                ? deduplicateCustomerSites([
+                    ...(Array.isArray(cust.sites) ? cust.sites : []),
+                    {
+                      id: finalRecord.site_id || `site_${cust.id}_${Date.now()}`,
+                      customer_id: cust.id,
+                      site_name: chSiteName,
+                      site_address: chAddr || cust.delivery_address || 'Thane (W)',
+                      ...(finalRecord.site_incharge ? { contact_person: finalRecord.site_incharge, site_incharge: finalRecord.site_incharge } : {}),
+                      ...(finalRecord.site_incharge_phone ? { phone: finalRecord.site_incharge_phone } : {}),
+                      updated_at: now,
+                      created_at: finalRecord.created_at || now,
+                      is_active: true,
+                    },
+                  ])
+                : cust.sites;
+
+            const mergedRates = syncItemsIntoCustomerMaterialRates(cust.material_rates, finalRecord.items || [], {
+              site_id: finalRecord.site_id || null,
+              site_name: chSiteName || null,
+              sites: updatedSites || cust.sites,
+              deleted_rate_ids: cust.deleted_rate_ids,
+              updated_at: now,
+            });
+
+            allCusts[cIdx] = {
+              ...cust,
+              ...(updatedSites ? { sites: updatedSites } : {}),
+              material_rates: mergedRates,
+              updated_at: now,
+            };
+            await saveCustomersAsync(allCusts);
+            invalidateDataCache('customers.json');
+          }
+        } catch (custSyncErr) {
+          console.warn('Challan -> customer material/site sync note:', custSyncErr);
         }
-      } catch (custSyncErr) {
-        console.warn('Challan -> customer material/site sync note:', custSyncErr);
-      }
+      });
     }
 
     return NextResponse.json({ success: true, challan: finalRecord });
