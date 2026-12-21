@@ -25,11 +25,45 @@ import { getClientAuthToken, getCurrentUser, isAdmin } from '@/lib/auth';
 import { formatCurrency, formatDate } from '@/lib/utils';
 
 export default function CreditControlPage() {
-  const [statuses, setStatuses] = useState<CustomerCreditStatus[]>([]);
-  const [exceptions, setExceptions] = useState<CreditException[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [statuses, setStatuses] = useState<CustomerCreditStatus[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem('showhouse_credit_control_cache_v1');
+      const parsed = raw ? JSON.parse(raw) : null;
+      return Array.isArray(parsed?.statuses) ? parsed.statuses : [];
+    } catch {
+      return [];
+    }
+  });
+  const [exceptions, setExceptions] = useState<CreditException[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem('showhouse_credit_control_cache_v1');
+      const parsed = raw ? JSON.parse(raw) : null;
+      return Array.isArray(parsed?.exceptions) ? parsed.exceptions : [];
+    } catch {
+      return [];
+    }
+  });
+  const [loading, setLoading] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const raw = localStorage.getItem('showhouse_credit_control_cache_v1');
+      const parsed = raw ? JSON.parse(raw) : null;
+      return !(Array.isArray(parsed?.statuses) && parsed.statuses.length > 0);
+    } catch {
+      return true;
+    }
+  });
+  const [isDegradedSnapshot, setIsDegradedSnapshot] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterState, setFilterState] = useState<'all' | 'blocked' | 'overdue' | 'exception'>('all');
+  const [filterState, setFilterState] = useState<'all' | 'blocked' | 'overdue' | 'exception'>(() => {
+    if (typeof window !== 'undefined') {
+      const f = new URLSearchParams(window.location.search).get('filter');
+      if (f === 'overdue' || f === 'blocked' || f === 'exception') return f;
+    }
+    return 'all';
+  });
 
   // Modal: Grant Exception
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerCreditStatus | null>(null);
@@ -68,8 +102,25 @@ export default function CreditControlPage() {
       });
       if (res.ok) {
         const d = await res.json();
-        setStatuses(d.statuses || []);
-        setExceptions(d.exceptions || []);
+        const serverStatuses = Array.isArray(d.statuses) ? d.statuses : [];
+        const serverExceptions = Array.isArray(d.exceptions) ? d.exceptions : [];
+        if (d.cloudSynced !== false) {
+          setIsDegradedSnapshot(false);
+          setStatuses(serverStatuses);
+          setExceptions(serverExceptions);
+          if (typeof window !== 'undefined') {
+            try {
+              localStorage.setItem(
+                'showhouse_credit_control_cache_v1',
+                JSON.stringify({ statuses: serverStatuses, exceptions: serverExceptions, savedAt: Date.now() })
+              );
+            } catch {}
+          }
+        } else {
+          setIsDegradedSnapshot(true);
+          setStatuses((prev) => (prev.length > 0 ? prev : serverStatuses));
+          setExceptions((prev) => (prev.length > 0 ? prev : serverExceptions));
+        }
       }
     } catch (err) {
       console.error('Failed to load credit control data:', err);
@@ -279,6 +330,19 @@ export default function CreditControlPage() {
           </div>
         </div>
       </div>
+
+      {isDegradedSnapshot && (
+        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium flex items-center justify-between gap-2">
+          <span>⚠️ Cloud database is temporarily slow/reconnecting — showing preserved snapshot instead of resetting overdue counts.</span>
+          <button
+            type="button"
+            onClick={() => loadData(false)}
+            className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px] shrink-0 cursor-pointer"
+          >
+            Retry Sync
+          </button>
+        </div>
+      )}
 
       {/* Status feedback banner */}
       {actionMessage && (

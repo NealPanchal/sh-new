@@ -11,7 +11,7 @@ import {
   recordAuditLog,
 } from '@/lib/server-accounting';
 import { CreditException, Customer } from '@/types';
-import { syncFromFirestoreIfCold, isDataFileDegraded } from '@/lib/server-storage';
+import { syncFromFirestoreIfCold, isDataFileDegraded, syncAuthoritativeChallansSnapshot } from '@/lib/server-storage';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -76,10 +76,10 @@ export async function GET(req: NextRequest) {
   }
 
   // Evaluate status for all unique parties in one fast O(N) pass
-  await Promise.all([
+  const [, , chSynced] = await Promise.all([
     syncFromFirestoreIfCold('customers.json', [], false),
     syncFromFirestoreIfCold('credit_exceptions.json', [], true),
-    syncFromFirestoreIfCold('challans.json', [], false),
+    syncAuthoritativeChallansSnapshot(false),
     syncFromFirestoreIfCold('payments.json', [], false),
     syncFromFirestoreIfCold('goods_returns.json', [], false),
     syncFromFirestoreIfCold('manual_ledger_entries.json', [], false),
@@ -89,9 +89,11 @@ export async function GET(req: NextRequest) {
 
   const { statuses, exceptions } = computeAllCreditStatuses();
   const cloudSynced = Boolean(
+    chSynced &&
     !isDataFileDegraded('customers.json') &&
     !isDataFileDegraded('challans.json') &&
-    !isDataFileDegraded('payments.json')
+    !isDataFileDegraded('payments.json') &&
+    !isDataFileDegraded('manual_ledger_entries.json')
   );
 
   return NextResponse.json(

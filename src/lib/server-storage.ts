@@ -518,6 +518,47 @@ export function isDataFileDegraded(filename: string): boolean {
   return degradedFallback.has(filename);
 }
 
+let lastAuthoritativeChallanSyncAt = 0;
+
+/**
+ * Shared authoritative challan hydrator for Ledger & Credit Control APIs.
+ * Merges all_challans + recent individual updates and clears degradedFallback ONLY when a full bundle loaded.
+ */
+export async function syncAuthoritativeChallansSnapshot(forceFresh = false): Promise<boolean> {
+  if (!forceFresh && Date.now() - lastAuthoritativeChallanSyncAt < 60000 && isDataFileHydrated('challans.json') && !isDataFileDegraded('challans.json')) {
+    const cached = readRuntimeTmpDataFile<any[]>('challans.json', []);
+    if (Array.isArray(cached) && cached.length > 0) {
+      return true;
+    }
+  }
+  if (isSupabaseInCooldown() && isDataFileHydrated('challans.json') && !isDataFileDegraded('challans.json')) {
+    const cached = readRuntimeTmpDataFile<any[]>('challans.json', []);
+    if (Array.isArray(cached) && cached.length > 0) {
+      return true;
+    }
+  }
+  try {
+    const { fetchAllChallansWithMeta } = await import('./server-firestore');
+    const [remoteMeta, delDoc] = await Promise.all([
+      fetchAllChallansWithMeta(true, forceFresh),
+      isSupabaseInCooldown() ? Promise.resolve(null) : fetchDocFromSupabase('challans', 'deleted_ids').catch(() => null),
+    ]);
+    const remote = remoteMeta.challans;
+    const deletedIds = new Set<string>(Array.isArray(delDoc?.ids) ? delDoc.ids.map(String) : []);
+    if (Array.isArray(remote) && remote.length > 0 && remoteMeta.bundleLoaded) {
+      const filtered = remote.filter((c) => c && c.id && !(deletedIds.has(c.id) && !c.is_deleted));
+      safeWriteDataFile('challans.json', filtered, true);
+      degradedFallback.delete('challans.json');
+      lastAuthoritativeChallanSyncAt = Date.now();
+      return true;
+    }
+  } catch (err) {
+    console.warn('[server-storage] Authoritative challan sync fallback:', err);
+  }
+  const fallback = await syncFromFirestoreIfCold('challans.json', [], false);
+  return Array.isArray(fallback) && fallback.length > 0 && !isDataFileDegraded('challans.json');
+}
+
 /**
  * Reads runtime-written /tmp cache ONLY (never static Git-bundled seed files in data/).
  */

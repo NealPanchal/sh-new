@@ -276,7 +276,7 @@ export default function DashboardPage() {
           monthlyCols: monthlyCols || null,
           monthlyAdvCols: monthlyAdvCols || null,
         });
-        if (ledgerLoaded) {
+        if (ledgerLoaded && (creditLoaded || prev.overdueCount === 0)) {
           cachedDashboardAccounting = nextSnapshot;
           try {
             localStorage.setItem(
@@ -291,6 +291,8 @@ export default function DashboardPage() {
               })
             );
           } catch {}
+        } else if (ledgerLoaded) {
+          cachedDashboardAccounting = nextSnapshot;
         }
         if (serialized !== lastAccountingJsonRef.current) {
           lastAccountingJsonRef.current = serialized;

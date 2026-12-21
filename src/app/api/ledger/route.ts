@@ -1,13 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { cleanTallyParticulars, buildEmployeeCustomerActivitySets, isCustomerVisibleToEmployee } from '@/lib/utils';
-import { syncFromFirestoreIfCold, safeWriteDataFileAsync, safeWriteDataFile, isDataFileHydrated, isDataFileDegraded, readRuntimeTmpDataFile } from '@/lib/server-storage';
+import { syncFromFirestoreIfCold, safeWriteDataFileAsync, safeWriteDataFile, isDataFileHydrated, isDataFileDegraded, syncAuthoritativeChallansSnapshot } from '@/lib/server-storage';
 import {
   deleteDocFromFirestoreRest,
   saveChallanToFirestoreRest,
-  fetchAllChallansWithMeta,
 } from '@/lib/server-firestore';
-import { fetchDocFromSupabase, isSupabaseInCooldown } from '@/lib/server-supabase';
 import {
   computeCustomerLedger,
   computeAllPartiesLedgerSummary,
@@ -25,46 +23,6 @@ import {
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
-
-let lastChallansLedgerSyncAt = 0;
-
-/**
- * Hydrate challans.json for Ledger using BOTH all_challans bundle AND individual challans/* rows,
- * taking the newest updated_at per challan ID so Signed Copy Received / Delivered reflects immediately.
- */
-async function syncAuthoritativeChallansForLedger(forceFresh = false): Promise<boolean> {
-  if (!forceFresh && Date.now() - lastChallansLedgerSyncAt < 60000 && isDataFileHydrated('challans.json')) {
-    const cached = readRuntimeTmpDataFile<any[]>('challans.json', []);
-    if (Array.isArray(cached) && cached.length > 0) {
-      return true;
-    }
-  }
-  // When Supabase is in cooldown and runtime cache already has challans, avoid burning 300+ Firestore reads on every GET
-  if (isSupabaseInCooldown() && isDataFileHydrated('challans.json')) {
-    const cached = readRuntimeTmpDataFile<any[]>('challans.json', []);
-    if (Array.isArray(cached) && cached.length > 0) {
-      return true;
-    }
-  }
-  try {
-    const [remoteMeta, delDoc] = await Promise.all([
-      fetchAllChallansWithMeta(true, forceFresh),
-      fetchDocFromSupabase('challans', 'deleted_ids').catch(() => null),
-    ]);
-    const remote = remoteMeta.challans;
-    const deletedIds = new Set<string>(Array.isArray(delDoc?.ids) ? delDoc.ids.map(String) : []);
-    if (Array.isArray(remote) && remote.length > 0 && remoteMeta.bundleLoaded) {
-      const filtered = remote.filter((c) => c && c.id && !(deletedIds.has(c.id) && !c.is_deleted));
-      safeWriteDataFile('challans.json', filtered, true);
-      lastChallansLedgerSyncAt = Date.now();
-      return true;
-    }
-  } catch (err) {
-    console.warn('[Ledger API] Authoritative challan sync fallback:', err);
-  }
-  const fallback = await syncFromFirestoreIfCold('challans.json', [], false);
-  return Array.isArray(fallback) && fallback.length > 0 && !isDataFileDegraded('challans.json');
-}
 
 export async function GET(req: NextRequest) {
   const session = getAuthenticatedSession(req);
@@ -88,7 +46,7 @@ export async function GET(req: NextRequest) {
       syncFromFirestoreIfCold('manual_ledger_entries.json', [], forceFresh),
       syncFromFirestoreIfCold('payments.json', [], forceFresh),
       syncFromFirestoreIfCold('customers.json', [], forceFresh),
-      syncAuthoritativeChallansForLedger(forceFresh),
+      syncAuthoritativeChallansSnapshot(forceFresh),
       syncFromFirestoreIfCold('quotations.json', [], forceFresh),
       syncFromFirestoreIfCold('goods_returns.json', [], forceFresh),
       syncFromFirestoreIfCold('site_adjustments.json', [], forceFresh),
@@ -636,7 +594,7 @@ export async function DELETE(req: NextRequest) {
       ...(needsFullBundleSync
         ? [
             syncFromFirestoreIfCold('customers.json', [], false),
-            syncAuthoritativeChallansForLedger(),
+            syncAuthoritativeChallansSnapshot(),
             syncFromFirestoreIfCold('quotations.json', [], false),
             syncFromFirestoreIfCold('customer_sites.json', [], false),
           ]
