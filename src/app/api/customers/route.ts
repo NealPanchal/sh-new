@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { getAllCustomers, getAllChallans, getAllQuotations, saveCustomers, saveCustomersAsync, getCustomerSites, saveCustomerSites, recordAuditLog } from '@/lib/server-accounting';
-import { syncFromFirestoreIfCold, safeWriteDataFileAsync, mergeCustomerRecords, isGenericCreator } from '@/lib/server-storage';
+import { syncFromFirestoreIfCold, safeWriteDataFileAsync, mergeCustomerRecords, isGenericCreator, isDataFileHydrated } from '@/lib/server-storage';
 import { fetchDocFromSupabase } from '@/lib/server-supabase';
 import { Customer, CustomerSite } from '@/types';
 import {
@@ -12,6 +12,7 @@ import {
   isCustomerVisibleToEmployee,
 } from '@/lib/utils';
 
+export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
 
 // Per-instance async mutex to prevent concurrent customer saves from dropping selections
@@ -238,23 +239,25 @@ export async function POST(req: NextRequest) {
 
     const customers = [...getAllCustomers()];
 
-    // Non-destructively hydrate latest cloud all_customers BEFORE merging so warm Lambdas never drop rates or sites
-    try {
-      const supaDoc = await fetchDocFromSupabase('customers', 'all_customers').catch(() => null);
-      if (supaDoc && Array.isArray(supaDoc.list) && supaDoc.list.length > 0) {
-        const byId = new Map<string, Customer>();
-        for (const c of customers) {
-          if (c && c.id) byId.set(c.id, c);
+    // Non-destructively hydrate latest cloud all_customers only if cold/degraded (syncFromFirestoreIfCold already hydrated above)
+    if (!isDataFileHydrated('customers.json')) {
+      try {
+        const supaDoc = await fetchDocFromSupabase('customers', 'all_customers').catch(() => null);
+        if (supaDoc && Array.isArray(supaDoc.list) && supaDoc.list.length > 0) {
+          const byId = new Map<string, Customer>();
+          for (const c of customers) {
+            if (c && c.id) byId.set(c.id, c);
+          }
+          for (const rc of supaDoc.list as Customer[]) {
+            if (!rc || !rc.id || rc.id === 'all_customers') continue;
+            const existingC = byId.get(rc.id);
+            byId.set(rc.id, existingC ? mergeCustomerRecords(existingC, rc) : rc);
+          }
+          customers.length = 0;
+          customers.push(...Array.from(byId.values()));
         }
-        for (const rc of supaDoc.list as Customer[]) {
-          if (!rc || !rc.id || rc.id === 'all_customers') continue;
-          const existingC = byId.get(rc.id);
-          byId.set(rc.id, existingC ? mergeCustomerRecords(existingC, rc) : rc);
-        }
-        customers.length = 0;
-        customers.push(...Array.from(byId.values()));
-      }
-    } catch {}
+      } catch {}
+    }
 
     const now = new Date().toISOString();
     let custId =

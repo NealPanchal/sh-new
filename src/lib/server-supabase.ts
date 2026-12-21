@@ -11,9 +11,10 @@ let cachedSupabaseUrl = '';
 let cachedSupabaseKey = '';
 
 const SUPABASE_TIMEOUT_MS = 10000;
-const SUPABASE_BUNDLE_TIMEOUT_MS = 15000;
-const SUPABASE_WRITE_TIMEOUT_MS = 10000;
-const SUPABASE_WRAPPER_TIMEOUT_MS = 16000;
+const SUPABASE_BUNDLE_TIMEOUT_MS = 18000;
+const SUPABASE_WRITE_TIMEOUT_MS = 12000;
+const SUPABASE_BUNDLE_WRITE_TIMEOUT_MS = 24000;
+const SUPABASE_WRAPPER_TIMEOUT_MS = 20000;
 const SUPABASE_COOLDOWN_MS = 5000;
 let supabaseUnhealthyUntil = 0;
 let consecutiveFailures = 0;
@@ -61,7 +62,12 @@ export function getSupabase(): SupabaseClient {
       global: {
         fetch: (input, init) => {
           const method = (init?.method || 'GET').toUpperCase();
-          const timeoutMs = method === 'GET' || method === 'HEAD' ? SUPABASE_TIMEOUT_MS : SUPABASE_WRITE_TIMEOUT_MS;
+          const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.href : String((input as any)?.url || '');
+          const isBundleRead = urlStr.includes('doc_id=eq.all_');
+          const timeoutMs =
+            method === 'GET' || method === 'HEAD'
+              ? (isBundleRead ? SUPABASE_BUNDLE_TIMEOUT_MS : SUPABASE_TIMEOUT_MS)
+              : SUPABASE_BUNDLE_WRITE_TIMEOUT_MS;
           return fetch(input, {
             ...init,
             cache: 'no-store',
@@ -109,9 +115,10 @@ export async function saveDocToSupabase(
   data: Record<string, any>
 ): Promise<boolean> {
   if (!collection || !docId || !data) return false;
-  if (isSupabaseInCooldown()) return false;
   const cleanColl = String(collection).trim().toLowerCase();
   const cleanId = String(docId).trim().toLowerCase();
+  const isLargeBundle = cleanId.startsWith('all_');
+  if (!isLargeBundle && isSupabaseInCooldown()) return false;
   const row = {
     collection: cleanColl,
     doc_id: cleanId,
@@ -119,7 +126,7 @@ export async function saveDocToSupabase(
     updated_at: new Date().toISOString(),
   };
 
-  const isLargeBundle = cleanId.startsWith('all_');
+  const wrapperTimeout = isLargeBundle ? SUPABASE_BUNDLE_WRITE_TIMEOUT_MS + 3000 : SUPABASE_WRAPPER_TIMEOUT_MS;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (!isLargeBundle && isSupabaseInCooldown()) return false;
     const startMs = Date.now();
@@ -148,8 +155,12 @@ export async function saveDocToSupabase(
         }
         return false;
       }
-    }, false);
+    }, false, wrapperTimeout);
     if (ok) return true;
+    if (isLargeBundle && attempt === 0 && Date.now() - startMs < 15000) {
+      await new Promise((r) => setTimeout(r, 350));
+      continue;
+    }
     if (Date.now() - startMs > 2500 || (!isLargeBundle && isSupabaseInCooldown())) break;
   }
   return false;

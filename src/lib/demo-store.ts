@@ -82,40 +82,51 @@ export async function persistCustomerToServer(
     console.warn('Firebase saveCustomer sync note:', err);
   });
 
-  try {
-    const apiRes = await fetch('/api/customers', {
-      method: 'POST',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(20000),
-      headers: getAuthHeaders(),
-      body: JSON.stringify(payload),
-    });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const apiRes = await fetch('/api/customers', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(35000),
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload),
+      });
 
-    const data = await apiRes.json().catch(() => ({}));
-    if (!apiRes.ok || !data.success) {
+      const data = await apiRes.json().catch(() => ({}));
+      if (!apiRes.ok || !data.success) {
+        if (attempt === 0 && (apiRes.status >= 500 || apiRes.status === 0)) {
+          await new Promise((r) => setTimeout(r, 400));
+          continue;
+        }
+        return {
+          success: false,
+          error: data?.error || `Server returned ${apiRes.status}`,
+        };
+      }
+
+      if (data.customer && data.customer.id) {
+        const idx = state.customers.findIndex((c) => c.id === data.customer.id);
+        if (idx !== -1) {
+          state.customers[idx] = data.customer;
+          saveState(state);
+        }
+        return { success: true, customer: data.customer };
+      }
+
+      return { success: true, customer };
+    } catch (err: any) {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
       return {
         success: false,
-        error: data?.error || `Server returned ${apiRes.status}`,
+        error: err?.name === 'TimeoutError' ? 'Save timed out. Please try again.' : err?.message || 'Network error while saving customer',
       };
     }
-
-    if (data.customer && data.customer.id) {
-      const idx = state.customers.findIndex((c) => c.id === data.customer.id);
-      if (idx !== -1) {
-        state.customers[idx] = data.customer;
-        saveState(state);
-      }
-      return { success: true, customer: data.customer };
-    }
-
-    return { success: true, customer };
-  } catch (err: any) {
-    return {
-      success: false,
-      error: err?.name === 'TimeoutError' ? 'Save timed out. Please try again.' : err?.message || 'Network error while saving customer',
-    };
   }
+  return { success: false, error: 'Failed to save customer to cloud database. Please retry.' };
 }
 
 /** Awaited quotation persistence to Server API */

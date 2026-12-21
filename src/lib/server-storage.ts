@@ -334,9 +334,22 @@ export async function safeWriteDataFileAsync<T = any>(filename: string, data: T)
 
   // If this instance had failed to read Supabase earlier OR is writing a critical bundle,
   // merge safely against live Supabase copy first so a timeout/stale cache never shrinks or drops data
+  // (Skip redundant 1.5-2.5MB re-fetch if this instance JUST hydrated cleanly from Supabase within 4 seconds)
+  const memCached = inMemoryCache.get(filename);
+  const memAgeMs = Date.now() - (cacheTimestamps.get(filename) || 0);
+  const recentlyHydratedFromSupabase =
+    supabaseHydrated.has(filename) &&
+    !degradedFallback.has(filename) &&
+    memAgeMs >= 0 &&
+    memAgeMs < 4000 &&
+    Array.isArray(memCached) &&
+    Array.isArray(safeData) &&
+    safeData.length >= memCached.length;
+
   if (
     mapping?.wrapAs &&
     Array.isArray(safeData) &&
+    !recentlyHydratedFromSupabase &&
     (degradedFallback.has(filename) || filename === 'customers.json' || filename === 'challans.json')
   ) {
     let liveSupa: any = null;
