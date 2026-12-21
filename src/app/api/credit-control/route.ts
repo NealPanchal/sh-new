@@ -26,10 +26,9 @@ export async function GET(req: NextRequest) {
   const customerId = searchParams.get('customerId');
 
   if (customerId) {
-    // Always fetch fresh credit_exceptions & customers on single-customer checks
-    // so an admin Unblock / Override / Limit change applies to all employees immediately across Lambdas.
+    // Refresh lightweight credit_exceptions (~2KB) immediately and let version-checked cache handle customers.json (1.5MB)
     await Promise.all([
-      syncFromFirestoreIfCold('customers.json', [], true),
+      syncFromFirestoreIfCold('customers.json', [], false),
       syncFromFirestoreIfCold('credit_exceptions.json', [], true),
       syncFromFirestoreIfCold('challans.json', [], false),
       syncFromFirestoreIfCold('payments.json', [], false),

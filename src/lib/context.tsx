@@ -278,7 +278,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!serverResult.cloudSynced && typeof window !== 'undefined') {
           setTimeout(() => {
             if (isMounted) window.dispatchEvent(new Event('app-reload-data'));
-          }, 4000);
+          }, 15000);
         }
 
         if (remoteCustServer.length > 0) {
@@ -547,10 +547,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('app-reload-data', handleForcedReload);
 
     const interval = setInterval(() => {
-      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 19000) {
+      if (document.visibilityState === 'visible' && Date.now() - lastReloadAtRef.current >= 115000) {
         reloadAllData();
       }
-    }, 20000);
+    }, 120000);
 
     return () => {
       document.removeEventListener('visibilitychange', handleResume);

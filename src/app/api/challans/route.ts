@@ -625,10 +625,9 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // All challans lookup: read-only GET uses version-checked snapshot cache (0KB data egress when unchanged);
-  // next_number / fresh / mutations always bypass cache cleanly.
-  const forceAuthoritative =
-    searchParams.get('next_number') === 'true' || searchParams.get('fresh') === 'true';
+  // All challans lookup: read-only GET (including next_number preview) uses version-checked snapshot cache
+  // so 2.5MB bundles are never re-downloaded redundantly unless changed or explicit fresh=true is passed.
+  const forceAuthoritative = searchParams.get('fresh') === 'true';
   const { list: mergedList, deletedIds, cloudSynced } = await mergeLocalAndRemoteChallans(
     includeDeleted,
     forceAuthoritative

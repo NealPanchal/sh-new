@@ -739,7 +739,7 @@ function CreateChallanContent() {
         lastPreviewFetchAt = Date.now();
         refreshGlobalNumbers();
       }
-    }, 12000);
+    }, 45000);
 
     const handleFocusRefresh = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
