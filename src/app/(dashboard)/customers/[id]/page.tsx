@@ -125,7 +125,9 @@ export default function CustomerDetailPage() {
         if (res.ok) {
           const data = await res.json();
           if (data?.success && data.customer?.id) {
-            updateCustomer(data.customer.id, { ...data.customer, skipServerSync: true });
+            const { syncCustomersFromFirebase } = await import('@/lib/demo-store');
+            syncCustomersFromFirebase([data.customer]);
+            updateCustomer(data.customer.id, { skipServerSync: true });
           }
         }
       } catch {}

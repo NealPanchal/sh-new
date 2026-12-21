@@ -71,17 +71,20 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
     let cancelled = false;
     const mergeCloudRates = (cloudCust: Customer) => {
       if (cancelled || !cloudCust) return;
+      const deleted = new Set<string>([
+        ...Array.from(deletedIdsRef.current),
+        ...(Array.isArray(cloudCust.deleted_rate_ids) ? cloudCust.deleted_rate_ids : []),
+      ]);
       const cloudRates = deduplicateMaterialRates(cloudCust.material_rates || [], cloudCust.sites || sites);
       setRates((prev) => {
-        const localEdited = prev.filter((r) => dirtyRowIdsRef.current.has(r.id));
-        const localEditedMap = new Map(localEdited.map((r) => [r.id, r]));
-        const deleted = deletedIdsRef.current;
-        const base = cloudRates
-          .filter((r) => !deleted.has(r.id))
-          .map((r) => localEditedMap.get(r.id) || r);
-        const baseIds = new Set(base.map((r) => r.id));
-        const extraLocal = prev.filter((r) => !baseIds.has(r.id) && dirtyRowIdsRef.current.has(r.id) && !deleted.has(r.id));
-        return deduplicateMaterialRates([...base, ...extraLocal], cloudCust.sites || sites);
+        const merged = deduplicateMaterialRates(
+          [...prev, ...cloudRates].filter((r) => r && (!r.id || !deleted.has(r.id))),
+          cloudCust.sites || sites
+        );
+        const localEditedMap = new Map(
+          prev.filter((r) => dirtyRowIdsRef.current.has(r.id)).map((r) => [r.id, r])
+        );
+        return merged.map((r) => localEditedMap.get(r.id) || r);
       });
     };
 
@@ -97,7 +100,9 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
         const data = await res.json().catch(() => null);
         if (data?.success && data.customer?.id) {
           mergeCloudRates(data.customer as Customer);
-          updateCustomer(data.customer.id, { ...data.customer, skipServerSync: true });
+          const { syncCustomersFromFirebase } = await import('@/lib/demo-store');
+          syncCustomersFromFirebase([data.customer]);
+          updateCustomer(data.customer.id, { skipServerSync: true });
         }
       } catch {}
     })();

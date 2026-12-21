@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { getAllCustomers, getAllChallans, getAllQuotations, saveCustomers, saveCustomersAsync, getCustomerSites, saveCustomerSites, recordAuditLog } from '@/lib/server-accounting';
-import { syncFromFirestoreIfCold, safeWriteDataFileAsync, mergeCustomerRecords, isGenericCreator, isDataFileHydrated } from '@/lib/server-storage';
+import { syncFromFirestoreIfCold, safeWriteDataFileAsync, mergeCustomerRecords, isGenericCreator, isDataFileHydrated, isDataFileDegraded } from '@/lib/server-storage';
 import { fetchDocFromSupabase, saveDocToSupabase, isSupabaseInCooldown } from '@/lib/server-supabase';
 import { fetchDocFromFirestoreRest, saveDocToFirestoreRest, deleteDocFromFirestoreRest } from '@/lib/server-firestore';
 import { Customer, CustomerSite } from '@/types';
@@ -88,8 +88,14 @@ export async function GET(req: NextRequest) {
       );
       if (!belongs) found = null;
     }
+    const singleCloudSynced = Boolean(
+      (supaBundle && Array.isArray(supaBundle.list) && supaBundle.list.length > 0) ||
+      (supaSingle && supaSingle.id) ||
+      (fsSingle && fsSingle.id) ||
+      !isDataFileDegraded('customers.json')
+    );
     return NextResponse.json(
-      { success: Boolean(found), customer: found },
+      { success: Boolean(found), customer: found, cloudSynced: singleCloudSynced },
       {
         status: found ? 200 : 404,
         headers: {
@@ -144,7 +150,7 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json(
-    { success: true, customers: list },
+    { success: true, customers: list, cloudSynced: !isDataFileDegraded('customers.json') },
     {
       headers: {
         'Cache-Control': 'no-store, no-cache, must-revalidate',
