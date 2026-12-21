@@ -5,6 +5,7 @@ import {
   saveDocToFirestoreRest,
   fetchDocFromFirestoreRest,
   fetchCollectionDocsFromFirestoreRest,
+  deleteDocFromFirestoreRest,
 } from './server-firestore';
 import {
   saveDocToSupabase,
@@ -13,6 +14,7 @@ import {
   fetchDocUpdatedAtFromSupabase,
   fetchCollectionDocsFromSupabase,
   deleteDocFromSupabase,
+  isSupabaseInCooldown,
 } from './server-supabase';
 
 const DATA_DIR = path.join(process.cwd(), 'data');
@@ -690,6 +692,69 @@ function normalizeAndMergeWithLocal(filename: string, remoteData: any, fromCloud
 }
 
 /**
+ * Merges individual customer documents saved to Firestore during Supabase outages back into customers list,
+ * and cleans up healed Firestore markers once Supabase all_customers is back online.
+ */
+async function mergePendingFirestoreCustomerMarkers(list: any[], healToSupabase: boolean): Promise<{ list: any[]; changed: boolean }> {
+  if (!Array.isArray(list)) return { list, changed: false };
+  try {
+    const markers = await fetchCollectionDocsFromFirestoreRest('customer_sync_markers').catch(() => []);
+    if (!Array.isArray(markers) || markers.length === 0) return { list, changed: false };
+
+    const byId = new Map<string, any>();
+    for (const c of list) {
+      if (c?.id) byId.set(c.id, c);
+    }
+
+    const toFetchIds: string[] = [];
+    const staleMarkerIds: string[] = [];
+    for (const m of markers) {
+      const id = String(m?.id || '').trim();
+      if (!id || id === 'all_customers') continue;
+      const existing = byId.get(id);
+      const tMark = m?.updated_at ? Date.parse(String(m.updated_at)) : 0;
+      const tExist = existing?.updated_at ? Date.parse(String(existing.updated_at)) : 0;
+      if (!existing || (tMark && tMark > tExist)) {
+        toFetchIds.push(id);
+      } else if (healToSupabase) {
+        staleMarkerIds.push(id);
+      }
+    }
+
+    let changed = false;
+    if (toFetchIds.length > 0) {
+      const docs = await Promise.all(
+        toFetchIds.slice(0, 30).map((id) => fetchDocFromFirestoreRest('customers', id).catch(() => null))
+      );
+      for (const doc of docs) {
+        if (!doc || !doc.id) continue;
+        const prev = byId.get(doc.id);
+        byId.set(doc.id, prev ? mergeCustomerRecords(prev, doc) : mergeCustomerRecords(null, doc));
+        changed = true;
+      }
+    }
+
+    const merged = changed ? Array.from(byId.values()) : list;
+    if (healToSupabase && !isSupabaseInCooldown()) {
+      if (changed) {
+        const ok = await saveDocToSupabase('customers', 'all_customers', { list: merged, count: merged.length }).catch(() => false);
+        if (ok) {
+          for (const id of toFetchIds) {
+            void deleteDocFromFirestoreRest('customer_sync_markers', id).catch(() => {});
+          }
+        }
+      }
+      for (const id of staleMarkerIds) {
+        void deleteDocFromFirestoreRest('customer_sync_markers', id).catch(() => {});
+      }
+    }
+    return { list: merged, changed };
+  } catch {
+    return { list, changed: false };
+  }
+}
+
+/**
  * Async hydrator from Cloud Firestore REST API for cold start serverless containers
  */
 export async function syncFromFirestoreIfCold<T = any>(
@@ -725,11 +790,9 @@ export async function syncFromFirestoreIfCold<T = any>(
         }
       }
 
-      let supaRes = await fetchDocWithVersionFromSupabase(mapping.collection, mapping.docId);
-      if (!supaRes && forceFresh) {
-        await new Promise((r) => setTimeout(r, 250));
-        supaRes = await fetchDocWithVersionFromSupabase(mapping.collection, mapping.docId);
-      }
+      const supaRes = isSupabaseInCooldown()
+        ? null
+        : await fetchDocWithVersionFromSupabase(mapping.collection, mapping.docId);
       const supaDoc = supaRes?.data || null;
       if (supaDoc) {
         const rawSupaData =
@@ -739,7 +802,11 @@ export async function syncFromFirestoreIfCold<T = any>(
             ? null
             : supaDoc;
 
-        const supaData = rawSupaData !== null ? normalizeAndMergeWithLocal(filename, rawSupaData, true) : null;
+        let supaData = rawSupaData !== null ? normalizeAndMergeWithLocal(filename, rawSupaData, true) : null;
+        if (filename === 'customers.json' && Array.isArray(supaData)) {
+          const healed = await mergePendingFirestoreCustomerMarkers(supaData, true);
+          supaData = healed.list;
+        }
         const isEmptyProtectedList =
           filename === 'employees.json' && (!Array.isArray(supaData) || supaData.length === 0);
 
@@ -801,6 +868,10 @@ export async function syncFromFirestoreIfCold<T = any>(
           bestLen = len;
           best = cand;
         }
+      }
+      if (filename === 'customers.json' && Array.isArray(best)) {
+        const patched = await mergePendingFirestoreCustomerMarkers(best, false);
+        best = patched.list;
       }
       if (best !== fallback) {
         inMemoryCache.set(filename, best);

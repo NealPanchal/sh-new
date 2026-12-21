@@ -2,7 +2,8 @@ import { NextRequest, NextResponse, after } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { getAllCustomers, getAllChallans, getAllQuotations, saveCustomers, saveCustomersAsync, getCustomerSites, saveCustomerSites, recordAuditLog } from '@/lib/server-accounting';
 import { syncFromFirestoreIfCold, safeWriteDataFileAsync, mergeCustomerRecords, isGenericCreator, isDataFileHydrated } from '@/lib/server-storage';
-import { fetchDocFromSupabase } from '@/lib/server-supabase';
+import { fetchDocFromSupabase, saveDocToSupabase, isSupabaseInCooldown } from '@/lib/server-supabase';
+import { fetchDocFromFirestoreRest, saveDocToFirestoreRest, deleteDocFromFirestoreRest } from '@/lib/server-firestore';
 import { Customer, CustomerSite } from '@/types';
 import {
   deduplicateMaterialRates,
@@ -62,13 +63,21 @@ export async function GET(req: NextRequest) {
 
   if (singleId) {
     let pool = getAllCustomers();
-    try {
-      const supaDoc = await fetchDocFromSupabase('customers', 'all_customers').catch(() => null);
-      if (supaDoc && Array.isArray(supaDoc.list) && supaDoc.list.length > 0) {
-        pool = supaDoc.list;
-      }
-    } catch {}
+    const [supaBundle, fsSingle, supaSingle] = await Promise.all([
+      isSupabaseInCooldown() ? Promise.resolve(null) : fetchDocFromSupabase('customers', 'all_customers').catch(() => null),
+      fetchDocFromFirestoreRest('customers', singleId).catch(() => null),
+      isSupabaseInCooldown() ? Promise.resolve(null) : fetchDocFromSupabase('customers', singleId).catch(() => null),
+    ]);
+    if (supaBundle && Array.isArray(supaBundle.list) && supaBundle.list.length > 0) {
+      pool = supaBundle.list;
+    }
     let found = pool.find((c) => c.id === singleId) || null;
+    if (fsSingle && fsSingle.id) {
+      found = found ? mergeCustomerRecords(found, fsSingle) : (fsSingle as Customer);
+    }
+    if (supaSingle && supaSingle.id) {
+      found = found ? mergeCustomerRecords(found, supaSingle) : (supaSingle as Customer);
+    }
     if (found && isEmployee) {
       const belongs = isCustomerVisibleToEmployee(
         found,
@@ -156,7 +165,7 @@ export async function POST(req: NextRequest) {
   const operatorUsername = session.username;
 
   try {
-    await syncFromFirestoreIfCold('customers.json', [], true);
+    await syncFromFirestoreIfCold('customers.json', [], !isSupabaseInCooldown());
     const body = await req.json();
 
     // Fast non-destructive bulk merge from a device/backup into server DB
@@ -257,6 +266,19 @@ export async function POST(req: NextRequest) {
           customers.push(...Array.from(byId.values()));
         }
       } catch {}
+    }
+
+    // Merge any newer individual Firestore/Supabase doc for this customer ID so offline/failover edits are preserved
+    if (id) {
+      const fsCust = await fetchDocFromFirestoreRest('customers', id).catch(() => null);
+      if (fsCust && fsCust.id) {
+        const iIdx = customers.findIndex((c) => c.id === id);
+        if (iIdx >= 0) {
+          customers[iIdx] = mergeCustomerRecords(customers[iIdx], fsCust);
+        } else {
+          customers.push(fsCust as Customer);
+        }
+      }
     }
 
     const now = new Date().toISOString();
@@ -420,12 +442,29 @@ export async function POST(req: NextRequest) {
       customers.push(record);
     }
 
-    const savedOk = await saveCustomersAsync(customers);
-    if (!savedOk) {
+    // Update runtime memory + save individual customer doc (~3-15KB) to Firestore in ~550ms
+    // AND attempt Supabase bundle save so Supabase outages never block customer/site/rate saves.
+    saveCustomers(customers);
+    const [fsDocSaved, fsMarkerSaved, supaBundleSaved] = await Promise.all([
+      saveDocToFirestoreRest('customers', record.id, record).catch(() => false),
+      saveDocToFirestoreRest('customer_sync_markers', record.id, { id: record.id, updated_at: now }).catch(() => false),
+      saveCustomersAsync(customers).catch(() => false),
+    ]);
+
+    if (!supaBundleSaved && !fsDocSaved) {
       return NextResponse.json(
         { success: false, error: 'Failed to save customer to cloud database. Please retry.' },
         { status: 503 }
       );
+    }
+
+    if (supaBundleSaved) {
+      after(async () => {
+        await Promise.all([
+          saveDocToSupabase('customers', record.id, record).catch(() => false),
+          fsMarkerSaved ? deleteDocFromFirestoreRest('customer_sync_markers', record.id).catch(() => false) : Promise.resolve(false),
+        ]);
+      });
     }
 
     // Offload secondary customer_sites.json sync to Next.js after() so party creation/save returns fast (~1s)

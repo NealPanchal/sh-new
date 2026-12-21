@@ -10,12 +10,12 @@ let supabaseClient: SupabaseClient | null = null;
 let cachedSupabaseUrl = '';
 let cachedSupabaseKey = '';
 
-const SUPABASE_TIMEOUT_MS = 10000;
-const SUPABASE_BUNDLE_TIMEOUT_MS = 18000;
-const SUPABASE_WRITE_TIMEOUT_MS = 12000;
-const SUPABASE_BUNDLE_WRITE_TIMEOUT_MS = 24000;
-const SUPABASE_WRAPPER_TIMEOUT_MS = 20000;
-const SUPABASE_COOLDOWN_MS = 5000;
+const SUPABASE_TIMEOUT_MS = 8000;
+const SUPABASE_BUNDLE_TIMEOUT_MS = 10000;
+const SUPABASE_WRITE_TIMEOUT_MS = 9000;
+const SUPABASE_BUNDLE_WRITE_TIMEOUT_MS = 12000;
+const SUPABASE_WRAPPER_TIMEOUT_MS = 13000;
+const SUPABASE_COOLDOWN_MS = 15000;
 let supabaseUnhealthyUntil = 0;
 let consecutiveFailures = 0;
 
@@ -30,11 +30,11 @@ function recordSupabaseSuccess(): void {
 
 function tripSupabaseCooldown(reason?: string): void {
   consecutiveFailures += 1;
-  if (consecutiveFailures >= 4) {
+  if (consecutiveFailures >= 2) {
     supabaseUnhealthyUntil = Date.now() + SUPABASE_COOLDOWN_MS;
-    console.warn(`[Supabase] Tripped 5s circuit breaker after ${consecutiveFailures} failures${reason ? `: ${reason}` : ''}`);
+    console.warn(`[Supabase] Tripped 15s circuit breaker after ${consecutiveFailures} failures${reason ? `: ${reason}` : ''}`);
   } else {
-    console.warn(`[Supabase] Transient failure (${consecutiveFailures}/4)${reason ? `: ${reason}` : ''}`);
+    console.warn(`[Supabase] Transient failure (${consecutiveFailures}/2)${reason ? `: ${reason}` : ''}`);
   }
 }
 
@@ -115,10 +115,10 @@ export async function saveDocToSupabase(
   data: Record<string, any>
 ): Promise<boolean> {
   if (!collection || !docId || !data) return false;
+  if (isSupabaseInCooldown()) return false;
   const cleanColl = String(collection).trim().toLowerCase();
   const cleanId = String(docId).trim().toLowerCase();
   const isLargeBundle = cleanId.startsWith('all_');
-  if (!isLargeBundle && isSupabaseInCooldown()) return false;
   const row = {
     collection: cleanColl,
     doc_id: cleanId,
@@ -126,9 +126,9 @@ export async function saveDocToSupabase(
     updated_at: new Date().toISOString(),
   };
 
-  const wrapperTimeout = isLargeBundle ? SUPABASE_BUNDLE_WRITE_TIMEOUT_MS + 3000 : SUPABASE_WRAPPER_TIMEOUT_MS;
+  const wrapperTimeout = isLargeBundle ? SUPABASE_BUNDLE_WRITE_TIMEOUT_MS + 1000 : SUPABASE_WRAPPER_TIMEOUT_MS;
   for (let attempt = 0; attempt < 2; attempt++) {
-    if (!isLargeBundle && isSupabaseInCooldown()) return false;
+    if (isSupabaseInCooldown()) return false;
     const startMs = Date.now();
     const ok = await withSupabaseTimeout(async () => {
       try {
@@ -139,7 +139,7 @@ export async function saveDocToSupabase(
 
         if (error) {
           console.warn(`[Supabase] saveDoc error (${cleanColl}/${cleanId}) attempt ${attempt + 1}:`, error.message);
-          if (!isLargeBundle && /timeout|aborted|upstream|504|522/i.test(error.message || '')) {
+          if (/timeout|aborted|upstream|504|522/i.test(error.message || '')) {
             tripSupabaseCooldown(error.message);
           }
           return false;
@@ -148,7 +148,7 @@ export async function saveDocToSupabase(
         return true;
       } catch (err: any) {
         const msg = err?.message || String(err || '');
-        if (!isLargeBundle && /timeout|aborted|upstream/i.test(msg)) {
+        if (/timeout|aborted|upstream/i.test(msg)) {
           tripSupabaseCooldown(msg);
         } else {
           console.warn(`[Supabase] saveDoc exception attempt ${attempt + 1}:`, msg);
@@ -157,11 +157,7 @@ export async function saveDocToSupabase(
       }
     }, false, wrapperTimeout);
     if (ok) return true;
-    if (isLargeBundle && attempt === 0 && Date.now() - startMs < 15000) {
-      await new Promise((r) => setTimeout(r, 350));
-      continue;
-    }
-    if (Date.now() - startMs > 2500 || (!isLargeBundle && isSupabaseInCooldown())) break;
+    if (Date.now() - startMs > 2500 || isSupabaseInCooldown()) break;
   }
   return false;
 }
