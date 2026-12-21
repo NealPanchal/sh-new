@@ -217,10 +217,16 @@ export default function ChallansPage() {
     try {
       let list = (getChallans({
         search: search || undefined,
-        status: statusFilter !== 'all' ? (statusFilter as ChallanStatus) : undefined,
+        status:
+          statusFilter !== 'all' && statusFilter !== 'final'
+            ? (statusFilter as ChallanStatus)
+            : undefined,
       }) || []).filter(
         (c) => c && c.id && c.id !== 'all_challans' && !c.id.startsWith('all_') && (c.challan_number || c.customer_name)
       );
+      if (statusFilter === 'final') {
+        list = list.filter((c) => c && c.status !== 'draft' && c.status !== 'cancelled' && c.status !== 'void');
+      }
       if (isEmp && currentUser) {
         const uName = (currentUser.name || '').toLowerCase();
         const uUser = (currentUser.username || '').toLowerCase();
@@ -255,12 +261,17 @@ export default function ChallansPage() {
   const counts = useMemo(() => {
     try {
       const safe = (allChallans || []).filter(Boolean);
+      const draftCount = safe.filter((c) => c?.status === 'draft').length;
+      const cancelledCount = safe.filter((c) => c?.status === 'cancelled').length;
+      const confirmedFinalCount = safe.filter(
+        (c) => c && c.status !== 'draft' && c.status !== 'cancelled' && c.status !== 'void'
+      ).length;
       return {
         all: safe.length,
-        final: safe.filter((c) => c?.status === 'final').length,
+        final: confirmedFinalCount,
         delivered: safe.filter((c) => c?.status === 'delivered').length,
-        draft: safe.filter((c) => c?.status === 'draft').length,
-        cancelled: safe.filter((c) => c?.status === 'cancelled').length,
+        draft: draftCount,
+        cancelled: cancelledCount,
       };
     } catch {
       return { all: 0, final: 0, delivered: 0, draft: 0, cancelled: 0 };

@@ -810,18 +810,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       // STRICT DATA ISOLATION FOR EMPLOYEES:
       // Employee can ONLY see challans they created or prepared!
-      // This prevents outgoing employees from harvesting company client databases.
+      // Matches /api/challans & Dashboard isolation rules so employee challan counts never diverge.
       if (user && user.role === 'employee') {
         const empName = (user.name || '').trim().toLowerCase();
         const empUser = (user.username || '').trim().toLowerCase();
+        const empId = ((user as any).id || '').trim().toLowerCase();
         list = list.filter((c) => {
           const creator = (c.created_by || '').trim().toLowerCase();
           const preparer = (c.prepared_by || '').trim().toLowerCase();
+          const uid = ((c as any).user_id || '').trim().toLowerCase();
           return (
-            creator === empName ||
-            creator === empUser ||
-            preparer === empName ||
-            preparer === empUser
+            (empName && (creator === empName || preparer === empName || creator.includes(empName) || preparer.includes(empName))) ||
+            (empUser && (creator === empUser || preparer === empUser || uid === empUser || creator.includes(empUser) || preparer.includes(empUser))) ||
+            (empId && uid === empId)
           );
         });
       }
@@ -837,18 +838,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return store.getDashboardStats();
     }
 
-    // Isolated stats for employee
-    const userChallans = getChallansFn();
-    const today = new Date().toISOString().slice(0, 10);
+    // Isolated IST stats for employee
+    const userChallans = getChallansFn().filter((c) => c.status !== 'cancelled' && c.status !== 'void' && !c.is_deleted);
+    const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+    const today = istNow.toISOString().slice(0, 10);
     const thisMonth = today.slice(0, 7);
 
     return {
       totalChallans: userChallans.length,
-      challansToday: userChallans.filter((c) => c.challan_date === today).length,
-      challansThisMonth: userChallans.filter((c) => c.challan_date.startsWith(thisMonth)).length,
-      recentChallans: [...userChallans]
-        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-        .slice(0, 10),
+      challansToday: userChallans.filter((c) => (c.challan_date || c.created_at || '').slice(0, 10) === today).length,
+      challansThisMonth: userChallans.filter((c) => (c.challan_date || c.created_at || '').slice(0, 7) === thisMonth).length,
+      recentChallans: [...userChallans].slice(0, 10),
     };
   }, [dataVersion, challans, getChallansFn]);
 

@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Customer, CustomerMaterialRate, CustomerSite } from '@/types';
 import { useApp } from '@/lib/context';
-import { getCurrentUser } from '@/lib/auth';
+import { getCurrentUser, getClientAuthToken } from '@/lib/auth';
 import {
   X,
   Plus,
@@ -13,6 +13,7 @@ import {
   Send,
   Building2,
   Check,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Tag,
@@ -54,6 +55,7 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
   const [deletedRateIds, setDeletedRateIds] = useState<string[]>([]);
   const [selectedRateIds, setSelectedRateIds] = useState<Set<string>>(new Set());
   const [activeSiteFilter, setActiveSiteFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [transportCharges, setTransportCharges] = useState(
     customer.transportation_charges ? String(customer.transportation_charges) : ''
   );
@@ -61,8 +63,51 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
     customer.selection_charges ? String(customer.selection_charges) : ''
   );
   const [saving, setSaving] = useState(false);
+  const dirtyRowIdsRef = useRef<Set<string>>(new Set());
+  const deletedIdsRef = useRef<Set<string>>(new Set());
 
-  const filteredRates = activeSiteFilter === 'all'
+  // Sync live cloud rates when opening the modal so stale cached browser state never hides newly added codes/rates
+  useEffect(() => {
+    let cancelled = false;
+    const mergeCloudRates = (cloudCust: Customer) => {
+      if (cancelled || !cloudCust) return;
+      const cloudRates = deduplicateMaterialRates(cloudCust.material_rates || [], cloudCust.sites || sites);
+      setRates((prev) => {
+        const localEdited = prev.filter((r) => dirtyRowIdsRef.current.has(r.id));
+        const localEditedMap = new Map(localEdited.map((r) => [r.id, r]));
+        const deleted = deletedIdsRef.current;
+        const base = cloudRates
+          .filter((r) => !deleted.has(r.id))
+          .map((r) => localEditedMap.get(r.id) || r);
+        const baseIds = new Set(base.map((r) => r.id));
+        const extraLocal = prev.filter((r) => !baseIds.has(r.id) && dirtyRowIdsRef.current.has(r.id) && !deleted.has(r.id));
+        return deduplicateMaterialRates([...base, ...extraLocal], cloudCust.sites || sites);
+      });
+    };
+
+    (async () => {
+      try {
+        const token = getClientAuthToken();
+        const res = await fetch(`/api/customers?id=${encodeURIComponent(customer.id)}&_t=${Date.now()}`, {
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (!res.ok || cancelled) return;
+        const data = await res.json().catch(() => null);
+        if (data?.success && data.customer?.id) {
+          mergeCloudRates(data.customer as Customer);
+          updateCustomer(data.customer.id, { ...data.customer, skipServerSync: true });
+        }
+      } catch {}
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [customer.id]);
+
+  const siteFilteredRates = activeSiteFilter === 'all'
     ? rates
     : rates.filter((r) => {
         const filterKey = normalizeSiteKey(activeSiteFilter);
@@ -71,6 +116,21 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
           (filterKey && normalizeSiteKey(r.site_name) === filterKey)
         );
       });
+
+  const filteredRates = searchQuery.trim()
+    ? siteFilteredRates.filter((r) => {
+        const q = searchQuery.trim().toLowerCase();
+        return (
+          (r.particulars || '').toLowerCase().includes(q) ||
+          (r.material || '').toLowerCase().includes(q) ||
+          (r.code || '').toLowerCase().includes(q) ||
+          (r.company_name || '').toLowerCase().includes(q) ||
+          (r.room || '').toLowerCase().includes(q)
+        );
+      })
+    : siteFilteredRates;
+
+  const codedRatesCount = rates.filter((r) => Boolean((r.code || '').trim())).length;
 
   const handleAddRow = () => {
     const newId =
@@ -94,17 +154,20 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
       updated_at: new Date().toISOString(),
     };
 
+    dirtyRowIdsRef.current.add(newId);
     setRates((prev) => [...prev, newRow]);
   };
 
   const handleUpdateRow = (id: string, field: keyof CustomerMaterialRate, value: any) => {
     const now = new Date().toISOString();
+    dirtyRowIdsRef.current.add(id);
     setRates((prev) =>
       prev.map((r) => (r.id === id ? { ...r, [field]: value, updated_at: now } : r))
     );
   };
 
   const handleRemoveRow = (id: string) => {
+    deletedIdsRef.current.add(id);
     setDeletedRateIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
     setRates((prev) => prev.filter((r) => r.id !== id));
     setSelectedRateIds((prev) => {
@@ -138,6 +201,7 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
     }
     const count = selectedRateIds.size;
     const removedIds = Array.from(selectedRateIds);
+    removedIds.forEach((id) => deletedIdsRef.current.add(id));
     setDeletedRateIds((prev) => Array.from(new Set([...prev, ...removedIds])));
     setRates((prev) => prev.filter((r) => !selectedRateIds.has(r.id)));
     setSelectedRateIds(new Set());
@@ -353,6 +417,34 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
             </div>
           </div>
 
+          {/* Quick Search Bar */}
+          {rates.length > 0 && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="relative flex-1">
+                <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-surface-400 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search material description, code, company or room..."
+                  className="input pl-8 pr-7 py-1.5 text-xs w-full bg-white"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-surface-400 hover:text-surface-700"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+              <div className="text-[11px] font-semibold text-surface-600 px-2 py-1 rounded-lg bg-surface-100 border border-surface-200 shrink-0">
+                Total: <strong>{rates.length}</strong> rows · With Code: <strong className={codedRatesCount > 0 ? 'text-emerald-700' : 'text-amber-700'}>{codedRatesCount}</strong>
+              </div>
+            </div>
+          )}
+
           {/* Table */}
           {filteredRates.length === 0 ? (
             <div className="p-8 bg-surface-50 rounded-xl border border-dashed border-surface-200 text-center text-xs text-surface-500 space-y-2">
@@ -562,7 +654,7 @@ export function MaterialRateModal({ customer, onClose, onSaved }: MaterialRateMo
           {/* Privacy Note */}
           <div className="flex items-center justify-between text-[11px] text-surface-500 bg-surface-50 p-2.5 rounded-lg border border-surface-200">
             <span>
-              Showing <strong>{filteredRates.length}</strong> material rate(s) {activeSiteFilter !== 'all' ? `for ${activeSiteFilter}` : ''}
+              Showing <strong>{filteredRates.length}</strong> of <strong>{rates.length}</strong> material rate(s) {activeSiteFilter !== 'all' ? `for ${activeSiteFilter}` : ''} ({codedRatesCount} with internal code)
             </span>
             <span className="text-emerald-700 font-semibold flex items-center gap-1">
               <ShieldCheck size={13} />

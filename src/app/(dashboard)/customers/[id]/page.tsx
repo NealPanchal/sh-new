@@ -115,9 +115,11 @@ export default function CustomerDetailPage() {
     if (!customerId) return;
     const fetchLatestCustomer = async () => {
       try {
-        const token = typeof window !== 'undefined' ? localStorage.getItem('showhouse_admin_token') : null;
+        const { getClientAuthToken } = await import('@/lib/auth');
+        const token = getClientAuthToken();
         const res = await fetch(`/api/customers?id=${encodeURIComponent(customerId)}&_t=${Date.now()}`, {
           cache: 'no-store',
+          credentials: 'same-origin',
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
         if (res.ok) {

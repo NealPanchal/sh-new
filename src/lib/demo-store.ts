@@ -1621,7 +1621,7 @@ export function getDashboardStats(): DashboardStats {
   const thisMonthName = monthNames[mo];
   const lastMonthName = monthNames[prevDate.getMonth()];
 
-  const activeChallans = state.challans.filter((c) => c.status !== 'void' && !c.is_deleted);
+  const activeChallans = state.challans.filter((c) => c.status !== 'void' && c.status !== 'cancelled' && !c.is_deleted);
 
   return {
     totalChallans: activeChallans.length,
@@ -1634,9 +1634,7 @@ export function getDashboardStats(): DashboardStats {
     ).length,
     thisMonthName,
     lastMonthName,
-    recentChallans: [...activeChallans]
-      .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
-      .slice(0, 10),
+    recentChallans: sortChallansByNumber([...activeChallans], 'desc').slice(0, 10),
   };
 }
 

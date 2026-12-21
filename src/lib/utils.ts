@@ -1050,10 +1050,21 @@ export function deduplicateMaterialRates<T extends {
     // Skip totally empty rows
     if (!partKey && !codeKey && !compKey && !(rateVal > 0)) continue;
 
-    // Strictly merge ONLY true duplicates; never collapse items with different codes or different companies
+    // Strictly merge ONLY true duplicates; never collapse distinct items with different codes or companies
+    // (unless both rows share the exact same persistent row ID, meaning an in-place edit of that row)
     const matchIdx = result.findIndex((existing) => {
       const eSiteKey = normalizeSiteKey(existing.site_name || existing.site_id) || 'site_1';
       if (eSiteKey !== effectiveSiteKey) return false;
+
+      if (
+        mr.id &&
+        existing.id &&
+        String(mr.id) === String(existing.id) &&
+        !String(mr.id).startsWith('chrate_') &&
+        !String(mr.id).startsWith('qrate_')
+      ) {
+        return true;
+      }
 
       const eRoomKey = normRoom(existing.room);
       const roomCompatible = eRoomKey === roomKey || isGenericRoom(eRoomKey) || isGenericRoom(roomKey);
