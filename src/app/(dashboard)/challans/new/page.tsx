@@ -890,7 +890,15 @@ function CreateChallanContent() {
   // Pre-load from goods return if returnId is passed in URL
   useEffect(() => {
     if (preselectedReturnId) {
-      fetch('/api/goods-returns')
+      import('@/lib/auth')
+        .then(({ getClientAuthToken }) => {
+          const token = getClientAuthToken();
+          return fetch(`/api/goods-returns?_t=${Date.now()}`, {
+            cache: 'no-store',
+            credentials: 'same-origin',
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          });
+        })
         .then((r) => r.json())
         .then((data) => {
           if (data.success && Array.isArray(data.returns)) {

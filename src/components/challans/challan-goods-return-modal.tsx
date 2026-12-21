@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Challan, ChallanItem } from '@/types';
 import { useApp } from '@/lib/context';
@@ -28,14 +28,16 @@ export function ChallanGoodsReturnModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  // Selected items state
+  // Selected items state (preserve raw string qtyInput so mobile typing/backspacing never snaps back to bill qty or vanishes)
   const [selectedItems, setSelectedItems] = useState<
     Record<
       string,
       {
         selected: boolean;
         return_quantity: number;
+        qtyInput: string;
         max_allowed: number;
+        delivered_quantity: number;
         rate: number;
         unit: string;
         description: string;
@@ -47,8 +49,10 @@ export function ChallanGoodsReturnModal({
       const qty = Number(item.quantity) || 0;
       initial[item.id] = {
         selected: false,
-        return_quantity: qty > 0 ? 1 : 0,
+        return_quantity: 0,
+        qtyInput: '',
         max_allowed: qty,
+        delivered_quantity: qty,
         rate: Number(item.rate) || 0,
         unit: item.unit || 'sheets',
         description: item.item_description || '',
@@ -57,24 +61,69 @@ export function ChallanGoodsReturnModal({
     return initial;
   });
 
+  // Deduct previously returned quantities for this challan
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const token = getClientAuthToken();
+        const res = await fetch(`/api/goods-returns?challanId=${encodeURIComponent(challan.id)}&_t=${Date.now()}`, {
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (!res.ok || !active) return;
+        const data = await res.json().catch(() => null);
+        const prevList: any[] = Array.isArray(data?.returns) ? data.returns : [];
+        if (prevList.length === 0) return;
+
+        setSelectedItems((prev) => {
+          const next = { ...prev };
+          (challan.items || []).forEach((item) => {
+            const cur = next[item.id];
+            if (!cur) return;
+            let alreadyReturned = 0;
+            prevList.forEach((pr) => {
+              const matched = (pr.items || []).find((pri: any) => pri.original_item_id === item.id);
+              if (matched) alreadyReturned += Number(matched.return_quantity) || 0;
+            });
+            const remaining = Math.max(0, Math.round((cur.delivered_quantity - alreadyReturned) * 1000) / 1000);
+            next[item.id] = {
+              ...cur,
+              max_allowed: remaining,
+            };
+          });
+          return next;
+        });
+      } catch {}
+    })();
+    return () => {
+      active = false;
+    };
+  }, [challan.id]);
+
   const handleToggleItem = (itemId: string) => {
     setSelectedItems((prev) => {
       const current = prev[itemId];
-      if (!current) return prev;
+      if (!current || current.max_allowed <= 0) return prev;
+      const nextSelected = !current.selected;
+      const defaultQty = nextSelected && current.max_allowed === 1 ? 1 : 0;
       return {
         ...prev,
         [itemId]: {
           ...current,
-          selected: !current.selected,
-          return_quantity: !current.selected && current.return_quantity === 0 ? Math.min(1, current.max_allowed) : current.return_quantity,
+          selected: nextSelected,
+          return_quantity: nextSelected ? (current.return_quantity > 0 ? current.return_quantity : defaultQty) : 0,
+          qtyInput: nextSelected ? (current.qtyInput || (defaultQty > 0 ? String(defaultQty) : '')) : '',
         },
       };
     });
   };
 
   const handleQtyChange = (itemId: string, newQtyStr: string) => {
-    const num = parseInt(newQtyStr, 10);
-    const validNum = isNaN(num) ? 0 : Math.max(0, num);
+    const cleaned = newQtyStr.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+    const parsed = parseFloat(cleaned);
+    const validNum = cleaned === '' || isNaN(parsed) ? 0 : Math.max(0, parsed);
     setSelectedItems((prev) => {
       const current = prev[itemId];
       if (!current) return prev;
@@ -82,8 +131,9 @@ export function ChallanGoodsReturnModal({
         ...prev,
         [itemId]: {
           ...current,
-          return_quantity: Math.min(validNum, current.max_allowed),
-          selected: validNum > 0,
+          qtyInput: cleaned,
+          return_quantity: validNum,
+          selected: true,
         },
       };
     });
@@ -119,8 +169,15 @@ export function ChallanGoodsReturnModal({
       }));
 
     if (itemsToReturn.length === 0) {
-      setError('Please select at least one item to return with quantity > 0');
+      setError('Please select at least one item and enter a return quantity greater than 0');
       return;
+    }
+
+    for (const item of Object.values(selectedItems)) {
+      if (item.selected && item.return_quantity > item.max_allowed) {
+        setError(`Cannot return ${item.return_quantity} for "${item.description}". Max available is ${item.max_allowed}.`);
+        return;
+      }
     }
 
     try {
@@ -156,10 +213,18 @@ export function ChallanGoodsReturnModal({
         return;
       }
 
+      if (data.replacementChallan && typeof window !== 'undefined') {
+        try {
+          const { syncFromFirebase } = await import('@/lib/demo-store');
+          syncFromFirebase([data.replacementChallan], false);
+          window.dispatchEvent(new Event('app-reload-data'));
+        } catch {}
+      }
+
       showToast(
         `✓ Goods return recorded! Credit note added to Party Ledger in RED.` +
           (data.replacementChallan?.challan_number
-            ? ` Delivered materials challan ${data.replacementChallan.challan_number} created with remaining delivered items.`
+            ? ` Replacement challan ${data.replacementChallan.challan_number} created for returned items.`
             : ''),
         'success'
       );
@@ -259,8 +324,9 @@ export function ChallanGoodsReturnModal({
                       type="checkbox"
                       id={`chk_${item.id}`}
                       checked={state.selected}
+                      disabled={state.max_allowed <= 0}
                       onChange={() => handleToggleItem(item.id)}
-                      className="mt-1 w-4 h-4 rounded text-amber-600 focus:ring-amber-400 cursor-pointer"
+                      className="mt-1 w-4 h-4 rounded text-amber-600 focus:ring-amber-400 cursor-pointer disabled:cursor-not-allowed"
                     />
 
                     <div className="flex-1 min-w-0">
@@ -272,22 +338,31 @@ export function ChallanGoodsReturnModal({
                       </label>
                       <div className="text-[11px] text-surface-500 flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5">
                         <span>Rate: <b className="font-mono">₹{state.rate.toLocaleString('en-IN')}</b></span>
-                        <span>Delivered: <b>{state.max_allowed} {state.unit}</b></span>
+                        <span>Available: <b className={state.max_allowed > 0 ? 'text-emerald-700' : 'text-red-600'}>{state.max_allowed} {state.unit}</b></span>
                       </div>
                     </div>
 
                     {state.selected && (
                       <div className="flex items-center gap-2 shrink-0">
                         <div className="text-right">
-                          <span className="text-[10px] text-surface-500 block">Return Qty:</span>
+                          <span className="text-[10px] text-surface-500 block">Return Qty (Max {state.max_allowed}):</span>
                           <input
-                            type="number"
-                            min="1"
-                            max={state.max_allowed}
-                            value={state.return_quantity}
+                            type="text"
+                            inputMode="decimal"
+                            placeholder={`0–${state.max_allowed}`}
+                            value={state.qtyInput}
                             onChange={(e) => handleQtyChange(item.id, e.target.value)}
-                            className="input text-xs w-16 py-1 px-1.5 text-center font-bold"
+                            className={`input text-xs w-20 py-1 px-1.5 text-center font-bold ${
+                              state.return_quantity > state.max_allowed
+                                ? 'border-red-500 bg-red-50 text-red-700'
+                                : ''
+                            }`}
                           />
+                          {state.return_quantity > state.max_allowed && (
+                            <span className="text-[10px] text-red-600 font-bold block mt-0.5">
+                              Max {state.max_allowed}
+                            </span>
+                          )}
                         </div>
                         <div className="text-right min-w-[70px]">
                           <span className="text-[10px] text-surface-500 block">Credit:</span>

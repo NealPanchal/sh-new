@@ -44,6 +44,7 @@ export default function GoodsReturnsPage() {
     [itemId: string]: {
       selected: boolean;
       return_quantity: number;
+      qtyInput: string;
       max_allowed: number;
       description: string;
       rate: number;
@@ -164,6 +165,7 @@ export default function GoodsReturnsPage() {
       itemMap[item.id] = {
         selected: false,
         return_quantity: 0,
+        qtyInput: '',
         max_allowed: maxAllowed,
         description: item.item_description || item.description || '',
         rate: Number(item.rate) || 0,
@@ -741,14 +743,20 @@ export default function GoodsReturnsPage() {
                               disabled={item.max_allowed <= 0}
                               onChange={(e) => {
                                 const checked = e.target.checked;
-                                setSelectedItems((prev) => ({
-                                  ...prev,
-                                  [itemId]: {
-                                    ...prev[itemId],
-                                    selected: checked,
-                                    return_quantity: checked ? Math.min(1, prev[itemId].max_allowed) : 0,
-                                  },
-                                }));
+                                setSelectedItems((prev) => {
+                                  const cur = prev[itemId];
+                                  if (!cur) return prev;
+                                  const defaultQty = checked && cur.max_allowed === 1 ? 1 : 0;
+                                  return {
+                                    ...prev,
+                                    [itemId]: {
+                                      ...cur,
+                                      selected: checked,
+                                      return_quantity: checked ? (cur.return_quantity > 0 ? cur.return_quantity : defaultQty) : 0,
+                                      qtyInput: checked ? (cur.qtyInput || (defaultQty > 0 ? String(defaultQty) : '')) : '',
+                                    },
+                                  };
+                                });
                               }}
                               className="mt-1 h-4 w-4 rounded text-primary-600 focus:ring-primary-500 border-surface-300 cursor-pointer disabled:cursor-not-allowed"
                             />
@@ -768,26 +776,40 @@ export default function GoodsReturnsPage() {
 
                           {item.selected && (
                             <div className="flex items-center gap-3 self-end sm:self-center">
-                              <div className="flex items-center gap-1.5">
-                                <label className="text-[11px] font-semibold text-zinc-600">Return Qty:</label>
-                                <input
-                                  type="number"
-                                  min="1"
-                                  max={item.max_allowed}
-                                  value={item.return_quantity || ''}
-                                  onChange={(e) => {
-                                    const val = Math.max(0, Math.min(item.max_allowed, Number(e.target.value) || 0));
-                                    setSelectedItems((prev) => ({
-                                      ...prev,
-                                      [itemId]: {
-                                        ...prev[itemId],
-                                        return_quantity: val,
-                                      },
-                                    }));
-                                  }}
-                                  className="w-16 px-2 py-1 bg-surface-50 border border-surface-300 rounded font-bold text-center text-xs focus:outline-none focus:border-primary-500"
-                                />
-                                <span className="text-[11px] text-zinc-500">{item.unit}</span>
+                              <div className="flex flex-col items-end gap-0.5">
+                                <div className="flex items-center gap-1.5">
+                                  <label className="text-[11px] font-semibold text-zinc-600">Return Qty:</label>
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    placeholder={`0–${item.max_allowed}`}
+                                    value={item.qtyInput}
+                                    onChange={(e) => {
+                                      const cleaned = e.target.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+                                      const parsed = parseFloat(cleaned);
+                                      const val = cleaned === '' || isNaN(parsed) ? 0 : Math.max(0, parsed);
+                                      setSelectedItems((prev) => ({
+                                        ...prev,
+                                        [itemId]: {
+                                          ...prev[itemId],
+                                          qtyInput: cleaned,
+                                          return_quantity: val,
+                                        },
+                                      }));
+                                    }}
+                                    className={`w-20 px-2 py-1 bg-surface-50 border rounded font-bold text-center text-xs focus:outline-none ${
+                                      item.return_quantity > item.max_allowed
+                                        ? 'border-red-500 bg-red-50 text-red-700'
+                                        : 'border-surface-300 focus:border-primary-500'
+                                    }`}
+                                  />
+                                  <span className="text-[11px] text-zinc-500">{item.unit}</span>
+                                </div>
+                                {item.return_quantity > item.max_allowed && (
+                                  <span className="text-[10px] text-red-600 font-bold">
+                                    Max allowed: {item.max_allowed}
+                                  </span>
+                                )}
                               </div>
 
                               <div className="text-right min-w-[70px]">
