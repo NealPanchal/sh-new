@@ -11,7 +11,7 @@ import {
   updateChallanPayment,
   computeAllPartiesLedgerSummary,
 } from '@/lib/server-accounting';
-import { syncFromFirestoreIfCold, safeWriteDataFileAsync, safeWriteDataFile } from '@/lib/server-storage';
+import { syncFromFirestoreIfCold, safeWriteDataFileAsync, safeWriteDataFile, isDataFileDegraded } from '@/lib/server-storage';
 import {
   fetchAllChallansFromFirestore,
   saveChallanToFirestoreRest,
@@ -109,12 +109,13 @@ export async function GET(req: NextRequest) {
         collections,
         monthlyCollections: summaryRes.summary.monthlyCollections,
         monthlyAdvanceCollections: summaryRes.summary.monthlyAdvanceCollections,
+        cloudSynced: Boolean(!isDataFileDegraded('payments.json') && !isDataFileDegraded('challans.json') && !isDataFileDegraded('customers.json')),
       },
       { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
     );
   }
 
-  return NextResponse.json({ success: true, payments: list });
+  return NextResponse.json({ success: true, payments: list, cloudSynced: !isDataFileDegraded('payments.json') });
 }
 
 export async function POST(req: NextRequest) {

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/server-auth';
 import { cleanTallyParticulars, buildEmployeeCustomerActivitySets, isCustomerVisibleToEmployee } from '@/lib/utils';
-import { syncFromFirestoreIfCold, safeWriteDataFileAsync, safeWriteDataFile, isDataFileHydrated, readRuntimeTmpDataFile } from '@/lib/server-storage';
+import { syncFromFirestoreIfCold, safeWriteDataFileAsync, safeWriteDataFile, isDataFileHydrated, isDataFileDegraded, readRuntimeTmpDataFile } from '@/lib/server-storage';
 import {
   deleteDocFromFirestoreRest,
   saveChallanToFirestoreRest,
@@ -53,7 +53,7 @@ async function syncAuthoritativeChallansForLedger(forceFresh = false): Promise<b
     ]);
     const remote = remoteMeta.challans;
     const deletedIds = new Set<string>(Array.isArray(delDoc?.ids) ? delDoc.ids.map(String) : []);
-    if (Array.isArray(remote) && remote.length > 0) {
+    if (Array.isArray(remote) && remote.length > 0 && remoteMeta.bundleLoaded) {
       const filtered = remote.filter((c) => c && c.id && !(deletedIds.has(c.id) && !c.is_deleted));
       safeWriteDataFile('challans.json', filtered, true);
       lastChallansLedgerSyncAt = Date.now();
@@ -63,7 +63,7 @@ async function syncAuthoritativeChallansForLedger(forceFresh = false): Promise<b
     console.warn('[Ledger API] Authoritative challan sync fallback:', err);
   }
   const fallback = await syncFromFirestoreIfCold('challans.json', [], false);
-  return Array.isArray(fallback) && fallback.length > 0;
+  return Array.isArray(fallback) && fallback.length > 0 && !isDataFileDegraded('challans.json');
 }
 
 export async function GET(req: NextRequest) {
@@ -96,6 +96,14 @@ export async function GET(req: NextRequest) {
     ]);
 
     const isEmployee = session.role === 'employee';
+
+    const isLedgerCloudSynced = Boolean(
+      chSynced &&
+      !isDataFileDegraded('challans.json') &&
+      !isDataFileDegraded('customers.json') &&
+      !isDataFileDegraded('payments.json') &&
+      !isDataFileDegraded('manual_ledger_entries.json')
+    );
 
     // Strict employee customer segregation: employee sees created/assigned OR billed customers
     if (isEmployee) {
@@ -140,7 +148,7 @@ export async function GET(req: NextRequest) {
           parties: filteredParties,
         };
         return NextResponse.json(
-          { success: true, allPartiesSummary: filteredSummary, goodsReturns: getGoodsReturns(), cloudSynced: Boolean(chSynced && custSynced) },
+          { success: true, allPartiesSummary: filteredSummary, goodsReturns: getGoodsReturns(), cloudSynced: isLedgerCloudSynced, degraded: !isLedgerCloudSynced },
           { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
         );
       }
@@ -183,7 +191,7 @@ export async function GET(req: NextRequest) {
     if (summary === 'all' || customerId === 'all') {
       const summaryResult = computeAllPartiesLedgerSummary({ includeEntries });
       return NextResponse.json(
-        { success: true, allPartiesSummary: summaryResult, goodsReturns: getGoodsReturns(), cloudSynced: Boolean(chSynced && custSynced) },
+        { success: true, allPartiesSummary: summaryResult, goodsReturns: getGoodsReturns(), cloudSynced: isLedgerCloudSynced, degraded: !isLedgerCloudSynced },
         { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
       );
     }

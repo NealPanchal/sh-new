@@ -27,7 +27,8 @@ const cacheRemoteUpdatedAt = new Map<string, number>();
 const firestoreHydrated = new Set<string>();
 const supabaseHydrated = new Set<string>();
 const degradedFallback = new Set<string>();
-const CACHE_TTL_MS = 2000;
+const inFlightSyncPromises = new Map<string, Promise<any>>();
+const CACHE_TTL_MS = 10000;
 
 const SUPABASE_AUTHORITATIVE_BUNDLES = new Set<string>([
   'customers.json',
@@ -513,6 +514,10 @@ export function isDataFileHydrated(filename: string): boolean {
   return firestoreHydrated.has(filename);
 }
 
+export function isDataFileDegraded(filename: string): boolean {
+  return degradedFallback.has(filename);
+}
+
 /**
  * Reads runtime-written /tmp cache ONLY (never static Git-bundled seed files in data/).
  */
@@ -771,6 +776,13 @@ export async function syncFromFirestoreIfCold<T = any>(
     return inMemoryCache.get(filename);
   }
 
+  const inflightKey = `${filename}:${forceFresh ? '1' : '0'}`;
+  const existingPromise = inFlightSyncPromises.get(inflightKey);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const runSync = (async (): Promise<T> => {
   try {
     // 0. Primary Check: Supabase PostgreSQL (Authoritative cloud store)
     try {
@@ -838,11 +850,12 @@ export async function syncFromFirestoreIfCold<T = any>(
     } catch {}
 
     // If Supabase is degraded/throttled, mark degradedFallback so cache NEVER overwrites Supabase,
-    // and return the richest read-only copy among in-memory cache, single Firestore bundle doc (never 300-doc scan!), or /tmp+disk.
+    // and return the richest read-only copy among in-memory cache, /tmp runtime snapshot, Firestore bundle, or disk.
     if (SUPABASE_AUTHORITATIVE_BUNDLES.has(filename)) {
       degradedFallback.add(filename);
       const cachedMem = inMemoryCache.get(filename);
-      const cachedOrDisk = safeReadDataFile(filename, fallback);
+      const runtimeTmp = readRuntimeTmpDataFile(filename, null);
+      const cachedOrDisk = runtimeTmp ?? safeReadDataFile(filename, fallback);
 
       let firestoreBundleData: any = null;
       if (filename !== 'challans.json' && mapping.wrapAs) {
@@ -977,4 +990,11 @@ export async function syncFromFirestoreIfCold<T = any>(
   cacheTimestamps.set(filename, Date.now());
   // Do NOT mark firestoreHydrated on failed cloud fallback so next request retries cloud
   return resolvedFallback;
+  })();
+  inFlightSyncPromises.set(inflightKey, runSync);
+  try {
+    return await runSync;
+  } finally {
+    inFlightSyncPromises.delete(inflightKey);
+  }
 }

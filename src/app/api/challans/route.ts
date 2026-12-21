@@ -289,7 +289,7 @@ async function mergeLocalAndRemoteChallans(
     const remote = remoteMeta.challans;
     bundleLoaded = remoteMeta.bundleLoaded;
     deletedIds = delIds;
-    if (Array.isArray(remote) && remote.length > 0) {
+    if (Array.isArray(remote) && remote.length > 0 && bundleLoaded) {
       cloudSynced = true;
     }
     for (const rc of remote) {

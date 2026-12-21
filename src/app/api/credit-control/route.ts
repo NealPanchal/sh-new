@@ -11,7 +11,7 @@ import {
   recordAuditLog,
 } from '@/lib/server-accounting';
 import { CreditException, Customer } from '@/types';
-import { syncFromFirestoreIfCold } from '@/lib/server-storage';
+import { syncFromFirestoreIfCold, isDataFileDegraded } from '@/lib/server-storage';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -88,12 +88,19 @@ export async function GET(req: NextRequest) {
   ]);
 
   const { statuses, exceptions } = computeAllCreditStatuses();
+  const cloudSynced = Boolean(
+    !isDataFileDegraded('customers.json') &&
+    !isDataFileDegraded('challans.json') &&
+    !isDataFileDegraded('payments.json')
+  );
 
   return NextResponse.json(
     {
       success: true,
       statuses,
       exceptions,
+      cloudSynced,
+      degraded: !cloudSynced,
     },
     { headers: { 'Cache-Control': 'no-store' } }
   );

@@ -86,7 +86,7 @@ interface DashboardAccountingSnapshot {
   monthlyAdvanceCollections?: Record<string, number>;
 }
 
-const DASHBOARD_ACCOUNTING_CACHE_KEY = 'showhouse_dashboard_accounting_v1';
+const DASHBOARD_ACCOUNTING_CACHE_KEY = 'showhouse_dashboard_accounting_v2';
 let cachedDashboardAccounting: DashboardAccountingSnapshot | null = null;
 
 function readSavedAccountingSnapshot(): DashboardAccountingSnapshot | null {
@@ -171,6 +171,11 @@ export default function DashboardPage() {
 
   useEffect(() => {
     setMounted(true);
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem('showhouse_dashboard_accounting_v1');
+      } catch {}
+    }
     const user = getCurrentUser();
     setCurrentUser(user);
 
@@ -205,8 +210,12 @@ export default function DashboardPage() {
 
         if (resPay && resPay.ok) {
           const pd = await resPay.json();
-          pays = (pd.payments || []).filter((p: any) => !p.is_cleared && !p.is_deleted);
-          colTotal = Math.round(pays.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100;
+          if (pd?.cloudSynced !== false) {
+            pays = (pd.payments || []).filter((p: any) => !p.is_cleared && !p.is_deleted);
+            if (!prev.monthlyCollections) {
+              colTotal = Math.round(pays.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100;
+            }
+          }
         }
 
         let outTotal = prev.totalOutstanding;
@@ -218,19 +227,21 @@ export default function DashboardPage() {
         let ledgerLoaded = false;
 
         if (resCredit && resCredit.ok) {
-          creditLoaded = true;
           const cd = await resCredit.json();
-          const stList: CustomerCreditStatus[] = cd.statuses || [];
-          const creditOut = stList.reduce((s, c) => s + (c.totalOutstanding || 0), 0);
-          if (outTotal <= 0 && creditOut > 0) outTotal = creditOut;
-          odCount = stList.filter((c) => c.isOverdue).length;
-          blCount = stList.filter((c) => c.isBlocked).length;
+          if (cd?.cloudSynced !== false && Array.isArray(cd?.statuses)) {
+            creditLoaded = true;
+            const stList: CustomerCreditStatus[] = cd.statuses;
+            const creditOut = stList.reduce((s, c) => s + (c.totalOutstanding || 0), 0);
+            if (outTotal <= 0 && creditOut > 0) outTotal = creditOut;
+            odCount = stList.filter((c) => c.isOverdue).length;
+            blCount = stList.filter((c) => c.isBlocked).length;
+          }
         }
 
         if (resLedger && resLedger.ok) {
           const ld = await resLedger.json();
           const sumObj = ld?.allPartiesSummary?.summary;
-          if (sumObj) {
+          if (sumObj && ld?.cloudSynced === true) {
             ledgerLoaded = true;
             const netOut = sumObj.totalOutstanding ?? sumObj.totalReceivable;
             if (typeof netOut === 'number' && !isNaN(netOut)) {
