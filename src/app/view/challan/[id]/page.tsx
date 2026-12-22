@@ -18,6 +18,7 @@ import {
 import { Challan, BusinessProfile } from '@/types';
 import { formatDateIndian, formatPhone, formatINR } from '@/lib/utils';
 import { downloadChallanPDF, printChallanPDF } from '@/lib/pdf';
+import { markServerConfirmedChallan } from '@/lib/firebase-service';
 import { DeliveryMemoBill } from '@/components/challans/delivery-memo-bill';
 import { OfficialChallanDocument } from '@/components/challan/official-challan-document';
 
@@ -44,6 +45,8 @@ export default function PublicChallanViewPage() {
       })
       .then((data) => {
         if (data.success && data.challan) {
+          markServerConfirmedChallan(data.challan);
+          (data.challan as any).__serverSaved = true;
           setChallan(data.challan);
           if (data.profile) setProfile(data.profile);
         } else {

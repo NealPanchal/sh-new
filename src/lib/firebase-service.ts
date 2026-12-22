@@ -86,20 +86,33 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
 }
 
 const PENDING_SYNC_KEY = 'showhouse_pending_sync_challans';
+const pendingSyncMemory = new Set<string>();
+const verifiedServerChallans = new Map<string, string>();
+
+function normalizeChallanNumberKey(num: string | null | undefined): string {
+  return String(num || '').trim().toUpperCase();
+}
 
 export function getPendingSyncChallanIds(): string[] {
-  if (typeof window === 'undefined') return [];
+  if (typeof window === 'undefined') return Array.from(pendingSyncMemory);
+  const merged = new Set<string>(pendingSyncMemory);
   try {
     const raw = localStorage.getItem(PENDING_SYNC_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string' && id.trim()) : [];
-  } catch {
-    return [];
-  }
+    if (Array.isArray(parsed)) {
+      for (const id of parsed) {
+        if (typeof id === 'string' && id.trim()) merged.add(id);
+      }
+    }
+  } catch {}
+  return Array.from(merged);
 }
 
 export function markPendingSyncChallan(id: string): void {
-  if (typeof window === 'undefined' || !id) return;
+  if (!id) return;
+  pendingSyncMemory.add(id);
+  verifiedServerChallans.delete(id);
+  if (typeof window === 'undefined') return;
   try {
     const set = new Set(getPendingSyncChallanIds());
     set.add(id);
@@ -108,15 +121,51 @@ export function markPendingSyncChallan(id: string): void {
 }
 
 export function clearPendingSyncChallan(id: string): void {
-  if (typeof window === 'undefined' || !id) return;
+  if (!id) return;
+  pendingSyncMemory.delete(id);
+  if (typeof window === 'undefined') return;
   try {
     const filtered = getPendingSyncChallanIds().filter((x) => x !== id);
     localStorage.setItem(PENDING_SYNC_KEY, JSON.stringify(filtered));
   } catch {}
 }
 
+export function markServerConfirmedChallan(
+  challan: Pick<Challan, 'id' | 'challan_number'> | null | undefined
+): void {
+  if (!challan?.id || !challan.challan_number) return;
+  const numKey = normalizeChallanNumberKey(challan.challan_number);
+  if (!numKey) return;
+  verifiedServerChallans.set(challan.id, numKey);
+  clearPendingSyncChallan(challan.id);
+}
+
+export function markServerConfirmedChallans(challans: Challan[]): void {
+  if (!Array.isArray(challans) || challans.length === 0) return;
+  const pendingSet = new Set(getPendingSyncChallanIds());
+  for (const ch of challans) {
+    if (!ch?.id || !ch.challan_number || pendingSet.has(ch.id)) continue;
+    const numKey = normalizeChallanNumberKey(ch.challan_number);
+    if (numKey) {
+      verifiedServerChallans.set(ch.id, numKey);
+    }
+  }
+}
+
+export function isChallanServerConfirmedForOutput(
+  challan: (Pick<Challan, 'id' | 'challan_number'> & { __serverSaved?: boolean }) | null | undefined
+): boolean {
+  if (typeof window === 'undefined') return true;
+  if (!challan?.id || !challan.challan_number) return false;
+  if (getPendingSyncChallanIds().includes(challan.id)) return false;
+  if ((challan as any).__serverSaved === false) return false;
+  if ((challan as any).__serverSaved === true) return true;
+  const verifiedNum = verifiedServerChallans.get(challan.id);
+  return Boolean(verifiedNum && verifiedNum === normalizeChallanNumberKey(challan.challan_number));
+}
+
 /**
- * Ensures any pending-sync local challan is saved & locked with its unique server
+ * Ensures any unconfirmed or pending-sync challan is verified/locked with its unique server
  * Challan No. BEFORE printing, PDF export, or WhatsApp sharing — returning null if still offline.
  */
 export async function ensureChallanConfirmedBeforeOutput(
@@ -129,14 +178,13 @@ export async function ensureChallanConfirmedBeforeOutput(
   if (!challan?.id) return null;
   if (typeof window === 'undefined') return challan;
 
-  const isPending =
-    getPendingSyncChallanIds().includes(challan.id) ||
-    (challan as any).__serverSaved === false;
-  if (!isPending) return challan;
+  if (isChallanServerConfirmedForOutput(challan)) {
+    return challan;
+  }
 
   try {
-    // 1. Check cloud server first: if this challan is already saved on Supabase (e.g. marked FINAL/approved),
-    //    never re-POST it (which fails with 403 for employees) — simply clear the stale local pending flag!
+    // 1. Check cloud server first: if this challan is already saved on Supabase,
+    //    accept its locked server challan_number (even if local pending flag was stale or Storage failed).
     try {
       const token = getClientAuthToken();
       const headers: Record<string, string> = {};
@@ -159,12 +207,19 @@ export async function ensureChallanConfirmedBeforeOutput(
             remote.status === 'delivered' ||
             remote.status === 'final';
           if (remoteLocked || tRemote >= tLocal || remote.challan_number === challan.challan_number) {
-            clearPendingSyncChallan(challan.id);
+            markServerConfirmedChallan(remote);
             const verified: Challan = { ...remote };
             (verified as any).__serverSaved = true;
+            if (verified.challan_number !== challan.challan_number) {
+              options?.onToast?.(
+                `Confirmed unique Challan No: ${verified.challan_number} (reassigned from ${challan.challan_number} to match cloud server)`,
+                'info'
+              );
+            }
             if (
               verified.challan_number !== challan.challan_number ||
-              verified.status !== challan.status
+              verified.status !== challan.status ||
+              tRemote > tLocal
             ) {
               options?.onUpdated?.(verified);
             }
@@ -179,7 +234,7 @@ export async function ensureChallanConfirmedBeforeOutput(
     const savedOk = Boolean((resolved as any)?.__serverSaved);
     if (!savedOk || !resolved?.id) {
       options?.onToast?.(
-        'Cannot print, download, or share while offline / pending cloud sync — connect & confirm Challan No. first so numbers never mismatch.',
+        'Cannot print, download, or share until cloud server confirms Challan No. — please retry while online.',
         'error'
       );
       return null;
@@ -250,7 +305,7 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
           if (resJson?.success && resJson?.challan) {
             finalChallan = resJson.challan as Challan;
             serverSaved = true;
-            clearPendingSyncChallan(finalChallan.id);
+            markServerConfirmedChallan(finalChallan);
             break;
           }
         } else {
@@ -270,7 +325,7 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
                 if (verifyJson?.challan?.id && verifyJson.challan.challan_number) {
                   finalChallan = verifyJson.challan as Challan;
                   serverSaved = true;
-                  clearPendingSyncChallan(finalChallan.id);
+                  markServerConfirmedChallan(finalChallan);
                   break;
                 }
               }
@@ -835,6 +890,9 @@ export async function fetchChallansFromServerSynced(): Promise<{ challans: Chall
         syncDeletedIdsToStorage(data.deleted_ids, Boolean(data.cloud_synced));
       }
       if (data.success && Array.isArray(data.challans)) {
+        if (data.cloud_synced) {
+          markServerConfirmedChallans(data.challans as Challan[]);
+        }
         return {
           challans: data.challans as Challan[],
           cloudSynced: Boolean(data.cloud_synced),
@@ -920,6 +978,9 @@ export function subscribeToChallans(
             syncDeletedIdsToStorage(data.deleted_ids);
           }
           if (data.success && Array.isArray(data.challans)) {
+            if (data.cloud_synced) {
+              markServerConfirmedChallans(data.challans as Challan[]);
+            }
             onUpdate(data.challans, Boolean(data.cloud_synced));
           }
         }

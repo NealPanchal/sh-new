@@ -14,7 +14,7 @@ import {
   SHOWHOUSE_OFFICIAL_LOGO_HEIGHT,
 } from '@/lib/logo-data';
 import { SHOWHOUSE_PAYMENT_QR_BASE64 } from '@/lib/payment-qr';
-import { getPendingSyncChallanIds } from '@/lib/firebase-service';
+import { isChallanServerConfirmedForOutput } from '@/lib/firebase-service';
 
 export interface PDFOptions {
   challan: Challan;
@@ -1028,11 +1028,10 @@ export function downloadChallanPDF(options: PDFOptions): void {
   if (
     typeof window !== 'undefined' &&
     options.challan?.id &&
-    (options.challan as any).__serverSaved !== true &&
-    getPendingSyncChallanIds().includes(options.challan.id)
+    !isChallanServerConfirmedForOutput(options.challan)
   ) {
     window.alert?.(
-      `Challan ${options.challan.challan_number} is still pending cloud confirmation. Sync online first so your PDF matches the final server Challan No.`
+      `Challan ${options.challan.challan_number} is NOT yet confirmed on the cloud server. Please wait for cloud confirmation before downloading PDF so the Challan No. never mismatches.`
     );
     return;
   }
@@ -1067,11 +1066,10 @@ export function printChallanPDF(options: PDFOptions): void {
   if (
     typeof window !== 'undefined' &&
     options.challan?.id &&
-    (options.challan as any).__serverSaved !== true &&
-    getPendingSyncChallanIds().includes(options.challan.id)
+    !isChallanServerConfirmedForOutput(options.challan)
   ) {
     window.alert?.(
-      `Challan ${options.challan.challan_number} is still pending cloud confirmation. Sync online first so your printed slip matches the final server Challan No.`
+      `Challan ${options.challan.challan_number} is NOT yet confirmed on the cloud server. Please wait for cloud confirmation before printing so the Challan No. never mismatches.`
     );
     return;
   }

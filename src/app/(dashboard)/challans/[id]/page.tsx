@@ -40,7 +40,12 @@ import {
   printInternalChallanPDF,
 } from '@/lib/pdf';
 import { ChallanGoodsReturnModal } from '@/components/challans/challan-goods-return-modal';
-import { getPendingSyncChallanIds, ensureChallanConfirmedBeforeOutput } from '@/lib/firebase-service';
+import {
+  getPendingSyncChallanIds,
+  ensureChallanConfirmedBeforeOutput,
+  isChallanServerConfirmedForOutput,
+  markServerConfirmedChallan,
+} from '@/lib/firebase-service';
 import {
   openWhatsApp,
   generateShareMessage,
@@ -77,6 +82,9 @@ export default function ChallanDetailPage() {
   const [mounted, setMounted] = useState(false);
   const [pageLoading, setPageLoading] = useState(true);
   const [challan, setChallan] = useState<Challan | null>(null);
+  const [cloudVerifyChecked, setCloudVerifyChecked] = useState(false);
+  const [confirmingCloud, setConfirmingCloud] = useState(false);
+  const [confirmTick, setConfirmTick] = useState(0);
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showPhoneModal, setShowPhoneModal] = useState(false);
@@ -302,7 +310,19 @@ export default function ChallanDetailPage() {
         });
         if (res.ok) {
           const json = await res.json();
-          if (json.success && json.challan && (await applyIfNewer(json.challan))) {
+          if (json.success && json.challan) {
+            markServerConfirmedChallan(json.challan);
+            (json.challan as any).__serverSaved = true;
+            await applyIfNewer(json.challan);
+            if (!isCancelled) {
+              setChallan((prev) =>
+                prev
+                  ? ({ ...prev, ...(json.challan as Challan), __serverSaved: true } as Challan)
+                  : ({ ...json.challan, __serverSaved: true } as Challan)
+              );
+              setCloudVerifyChecked(true);
+              setConfirmTick((t) => t + 1);
+            }
             return;
           }
         }
@@ -315,6 +335,7 @@ export default function ChallanDetailPage() {
         const { fetchSingleChallanFromFirebase } = await import('@/lib/firebase-service');
         const remote = await fetchSingleChallanFromFirebase(challanId);
         if (await applyIfNewer(remote)) {
+          if (!isCancelled) setCloudVerifyChecked(true);
           return;
         }
       } catch (err) {
@@ -328,7 +349,19 @@ export default function ChallanDetailPage() {
         });
         if (res.ok) {
           const json = await res.json();
-          if (json.success && json.challan && (await applyIfNewer(json.challan))) {
+          if (json.success && json.challan) {
+            markServerConfirmedChallan(json.challan);
+            (json.challan as any).__serverSaved = true;
+            await applyIfNewer(json.challan);
+            if (!isCancelled) {
+              setChallan((prev) =>
+                prev
+                  ? ({ ...prev, ...(json.challan as Challan), __serverSaved: true } as Challan)
+                  : ({ ...json.challan, __serverSaved: true } as Challan)
+              );
+              setCloudVerifyChecked(true);
+              setConfirmTick((t) => t + 1);
+            }
             return;
           }
         }
@@ -336,10 +369,13 @@ export default function ChallanDetailPage() {
         console.warn('Public API challans fetch attempt note:', err);
       }
 
-      // 5. If not found in any store/remote/API
-      if (!isCancelled && !local) {
-        setChallan(null);
-        setPageLoading(false);
+      // 5. If not found in any store/remote/API (or still local-only pending sync)
+      if (!isCancelled) {
+        setCloudVerifyChecked(true);
+        if (!local) {
+          setChallan(null);
+          setPageLoading(false);
+        }
       }
     }
 
@@ -411,7 +447,7 @@ export default function ChallanDetailPage() {
 
   const ensureServerConfirmedForOutput = async (): Promise<Challan | null> => {
     if (!challan) return null;
-    return ensureChallanConfirmedBeforeOutput(challan, {
+    const confirmed = await ensureChallanConfirmedBeforeOutput(challan, {
       onToast: showToast,
       onUpdated: (resolved) => {
         updateChallan(challan.id, {
@@ -424,6 +460,27 @@ export default function ChallanDetailPage() {
         setChallan(resolved);
       },
     });
+    if (confirmed) {
+      setChallan((prev) => (prev ? ({ ...prev, ...confirmed, __serverSaved: true } as Challan) : confirmed));
+      setConfirmTick((t) => t + 1);
+      setCloudVerifyChecked(true);
+    }
+    return confirmed;
+  };
+
+  const isServerConfirmed = isChallanServerConfirmedForOutput(challan);
+
+  const handleRetryCloudConfirm = async () => {
+    if (!challan || confirmingCloud) return;
+    setConfirmingCloud(true);
+    try {
+      const confirmed = await ensureServerConfirmedForOutput();
+      if (confirmed) {
+        showToast(`Cloud confirmed Challan No: ${confirmed.challan_number}`, 'success');
+      }
+    } finally {
+      setConfirmingCloud(false);
+    }
   };
 
   const handlePrint = async (typeOverride?: 'DELIVERY CHALLAN' | 'PROFORMA INVOICE') => {
@@ -962,15 +1019,49 @@ export default function ChallanDetailPage() {
         </div>
       )}
 
+      {/* Unconfirmed Local Challan Warning (Blocks print/PDF/WhatsApp & Cmd+P until server locks number) */}
+      {cloudVerifyChecked && !isServerConfirmed && (
+        <div className="p-3.5 bg-rose-50 border-2 border-rose-400 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs print:hidden shadow-xs">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle size={18} className="text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-extrabold text-rose-950">
+                Unconfirmed Local Challan — Waiting for Cloud Server Number Lock
+              </p>
+              <p className="text-[11px] text-rose-800 mt-0.5">
+                {challan.challan_number} is saved on this device only and has NOT been locked on Supabase yet. Printing, PDF, and WhatsApp sharing are disabled until the server confirms the final unique Challan No. (prevents mismatched slips).
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={confirmingCloud}
+            onClick={handleRetryCloudConfirm}
+            className="btn-primary py-2 px-3.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+          >
+            {confirmingCloud ? 'Confirming...' : 'Confirm Number on Server'}
+          </button>
+        </div>
+      )}
+
       {/* Official Showhouse Print Challan / Proforma Invoice Preview Document */}
-      <OfficialChallanDocument
-        challan={challan}
-        customer={matchedCustomer}
-        profile={profile}
-        viewMode={viewMode === 'office' ? 'office' : viewMode === 'pi' ? 'pi' : 'challan'}
-        showBrandAndCode={viewMode === 'office'}
-        hideRate={false}
-      />
+      <div className={!isServerConfirmed ? 'print:hidden relative' : undefined}>
+        {cloudVerifyChecked && !isServerConfirmed && (
+          <div className="pointer-events-none select-none absolute inset-x-0 top-4 z-10 flex justify-center">
+            <span className="px-3 py-1 rounded-full bg-rose-600/90 text-white font-black text-[11px] tracking-wider uppercase shadow-md">
+              Unconfirmed Preview — Do Not Print Until Confirmed
+            </span>
+          </div>
+        )}
+        <OfficialChallanDocument
+          challan={challan}
+          customer={matchedCustomer}
+          profile={profile}
+          viewMode={viewMode === 'office' ? 'office' : viewMode === 'pi' ? 'pi' : 'challan'}
+          showBrandAndCode={viewMode === 'office'}
+          hideRate={false}
+        />
+      </div>
 
       {/* Cancel Confirmation Dialog */}
       <ConfirmDialog

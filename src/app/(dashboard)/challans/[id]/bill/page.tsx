@@ -6,7 +6,16 @@ import { useParams, useRouter } from 'next/navigation';
 import { useApp } from '@/lib/context';
 import { Challan } from '@/types';
 import { DeliveryMemoBill } from '@/components/challans/delivery-memo-bill';
-import { openWhatsApp, shareChallanViaWhatsApp, resolveCustomerPhone } from '@/lib/whatsapp';
+import {
+  openWhatsApp,
+  shareChallanViaWhatsApp,
+  resolveCustomerPhone,
+} from '@/lib/whatsapp';
+import {
+  ensureChallanConfirmedBeforeOutput,
+  isChallanServerConfirmedForOutput,
+  markServerConfirmedChallan,
+} from '@/lib/firebase-service';
 import { printChallanPDF, downloadChallanPDF } from '@/lib/pdf';
 import {
   ArrowLeft,
@@ -80,7 +89,11 @@ export default function ChallanBillPage() {
         });
         if (res.ok) {
           const json = await res.json();
-          if (json.success && json.challan && (await applyIfNewer(json.challan))) {
+          if (json.success && json.challan) {
+            markServerConfirmedChallan(json.challan);
+            (json.challan as any).__serverSaved = true;
+            if (await applyIfNewer(json.challan)) return;
+            setChallan((prev) => (prev ? { ...prev, __serverSaved: true } as Challan : prev));
             return;
           }
         }
@@ -134,15 +147,26 @@ export default function ChallanBillPage() {
     );
   }
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
+    if (!challan) return;
+    const verified = await ensureChallanConfirmedBeforeOutput(challan, {
+      onToast: showToast,
+      onUpdated: (resolved) => initChallanFields(resolved),
+    });
+    if (!verified) return;
     window.print();
   };
 
-  const handleDownload = () => {
-    if (!profile) return;
+  const handleDownload = async () => {
+    if (!profile || !challan) return;
+    const verified = await ensureChallanConfirmedBeforeOutput(challan, {
+      onToast: showToast,
+      onUpdated: (resolved) => initChallanFields(resolved),
+    });
+    if (!verified) return;
     downloadChallanPDF({
-      challan,
-      items: challan.items || [],
+      challan: verified,
+      items: verified.items || [],
       profile,
     });
     showToast(`Downloading Bill / Memo PDF`);
@@ -150,7 +174,12 @@ export default function ChallanBillPage() {
 
   const handleWhatsApp = async () => {
     if (!profile || !challan) return;
-    const targetPhone = resolveCustomerPhone(challan, customers, liveChallans);
+    const verified = await ensureChallanConfirmedBeforeOutput(challan, {
+      onToast: showToast,
+      onUpdated: (resolved) => initChallanFields(resolved),
+    });
+    if (!verified) return;
+    const targetPhone = resolveCustomerPhone(verified, customers, liveChallans);
     if (!targetPhone) {
       setPhoneInput('');
       setShowPhoneModal(true);
@@ -158,9 +187,9 @@ export default function ChallanBillPage() {
     }
 
     await shareChallanViaWhatsApp({
-      challan,
+      challan: verified,
       phoneOverride: targetPhone,
-      items: challan.items || [],
+      items: verified.items || [],
       profile,
       isBillMemo: true,
       memoNo,
@@ -168,9 +197,9 @@ export default function ChallanBillPage() {
       onToast: showToast,
     });
 
-    if (!challan.customer_phone?.trim()) {
-      updateChallan(challan.id, { customer_phone: targetPhone });
-      setChallan({ ...challan, customer_phone: targetPhone });
+    if (!verified.customer_phone?.trim()) {
+      updateChallan(verified.id, { customer_phone: targetPhone });
+      setChallan({ ...verified, customer_phone: targetPhone });
     }
   };
 
@@ -307,7 +336,7 @@ export default function ChallanBillPage() {
       </div>
 
       {/* The Exact Delivery Bill Slip Component */}
-      <div className="printable-delivery-bill">
+      <div className={isChallanServerConfirmedForOutput(challan) ? 'printable-delivery-bill' : 'printable-delivery-bill print:hidden'}>
         <DeliveryMemoBill
           challan={challan}
           profile={profile}

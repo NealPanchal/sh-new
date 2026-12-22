@@ -1486,8 +1486,8 @@ function CreateChallanContent() {
 
       if (!serverConfirmed) {
         showToast(
-          `Challan ${challan.challan_number} saved on this device — cloud sync is retrying automatically. Please do not clear browser data.`,
-          'info'
+          `Challan ${challan.challan_number} saved locally ONLY — cloud server has NOT confirmed its Challan No. yet. Do NOT print/share until cloud sync completes.`,
+          'error'
         );
       } else if (previewBeforeSave && challan.challan_number !== previewBeforeSave) {
         setChallanNumberPreview(challan.challan_number);
