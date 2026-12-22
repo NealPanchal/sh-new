@@ -1620,6 +1620,37 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Automatic zero-latency item-history backup whenever an existing challan's items change
+    if (
+      idx >= 0 &&
+      existingItems.length > 0 &&
+      !preserveExistingItems &&
+      JSON.stringify(existingItems) !== JSON.stringify(cleanItems)
+    ) {
+      after(async () => {
+        try {
+          const prevBackup = await fetchDocFromSupabase('challan_item_backups', validChallan.id).catch(() => null);
+          const historyList = Array.isArray(prevBackup?.snapshots) ? [...prevBackup.snapshots] : [];
+          historyList.unshift({
+            saved_at: now,
+            saved_by: operatorName,
+            challan_number: assignedChallanNumber,
+            total_quantity: challans[idx]?.total_quantity ?? existingItems.reduce((s: number, it: any) => s + (Number(it.quantity) || 0), 0),
+            total_amount: challans[idx]?.total_amount ?? null,
+            items: existingItems,
+          });
+          await saveDocToSupabase('challan_item_backups', validChallan.id, {
+            id: validChallan.id,
+            challan_number: assignedChallanNumber,
+            updated_at: now,
+            snapshots: historyList.slice(0, 5),
+          });
+        } catch (bkErr) {
+          console.warn('Challan item backup snapshot note:', bkErr);
+        }
+      });
+    }
+
     // Offload heavy 2MB+ customer material/site sync to Next.js after() so POST /api/challans returns in ~1.5s instead of 12s+
     if (finalRecord.customer_id && !finalRecord.is_deleted && finalRecord.status !== 'void' && finalRecord.status !== 'cancelled') {
       after(async () => {

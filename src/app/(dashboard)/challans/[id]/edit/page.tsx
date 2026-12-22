@@ -35,7 +35,7 @@ import {
   resolveRoomSelectValue,
   applyRoomSelectionToItem,
 } from '@/lib/utils';
-import { getCurrentUser, isEmployee, isAdmin } from '@/lib/auth';
+import { getCurrentUser, isEmployee, isAdmin, getClientAuthToken } from '@/lib/auth';
 import { UNIT_OPTIONS } from '@/lib/validations';
 import { ChallanItemFormData, UnitType, Customer, Product, CustomerSite } from '@/types';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -82,6 +82,7 @@ export default function EditChallanPage() {
   const [pageLoading, setPageLoading] = useState(true);
   const [challanNumber, setChallanNumber] = useState('');
   const [piNumber, setPiNumber] = useState('');
+  const isDirtyRef = useRef(false);
 
   // Raw Challan & Role Restriction State
   const [rawChallan, setRawChallan] = useState<any>(null);
@@ -272,27 +273,43 @@ export default function EditChallanPage() {
     let isCancelled = false;
 
     async function loadChallan() {
-      // 1. Local check
+      // 1. Local check for instant initial render, but NEVER stop before checking authoritative cloud copy
       const local = getChallan(challanId);
-      if (local) {
-        if (!isCancelled) {
-          populateChallan(local);
-        }
-        return;
+      const localTs = local ? new Date(local.updated_at || local.created_at || 0).getTime() : 0;
+      const localHasItems = Array.isArray(local?.items) && local.items.length > 0;
+      if (local && !isCancelled) {
+        populateChallan(local);
       }
+
+      const applyRemoteIfAuthoritative = async (remote: any): Promise<boolean> => {
+        if (!remote || isCancelled) return false;
+        const { syncFromFirebase } = await import('@/lib/demo-store');
+        syncFromFirebase([remote]);
+        const remoteTs = new Date(remote.updated_at || remote.created_at || 0).getTime();
+        const remoteHasItems = Array.isArray(remote.items) && remote.items.length > 0;
+        const shouldApply =
+          !local ||
+          (!isDirtyRef.current && (remoteTs > localTs || (!localHasItems && remoteHasItems)));
+        if (shouldApply) {
+          populateChallan(remote);
+        }
+        return true;
+      };
 
       // 2. Server API FIRST (authoritative & up-to-date)
       try {
+        const token = getClientAuthToken();
+        const headers: Record<string, string> = {};
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+
         const res = await fetch(`/api/challans?id=${encodeURIComponent(challanId)}`, {
           credentials: 'same-origin',
           cache: 'no-store',
+          headers,
         });
         if (res.ok) {
           const json = await res.json();
-          if (json.success && json.challan && !isCancelled) {
-            const { syncFromFirebase } = await import('@/lib/demo-store');
-            syncFromFirebase([json.challan]);
-            populateChallan(json.challan);
+          if (json.success && json.challan && (await applyRemoteIfAuthoritative(json.challan))) {
             return;
           }
         }
@@ -304,17 +321,14 @@ export default function EditChallanPage() {
       try {
         const { fetchSingleChallanFromFirebase } = await import('@/lib/firebase-service');
         const remote = await fetchSingleChallanFromFirebase(challanId);
-        if (remote && !isCancelled) {
-          const { syncFromFirebase } = await import('@/lib/demo-store');
-          syncFromFirebase([remote]);
-          populateChallan(remote);
+        if (await applyRemoteIfAuthoritative(remote)) {
           return;
         }
       } catch (err) {
         console.warn('Edit page direct Firestore fetch note:', err);
       }
 
-      if (!isCancelled) {
+      if (!isCancelled && !local) {
         setPageLoading(false);
       }
     }
@@ -727,7 +741,12 @@ export default function EditChallanPage() {
   const isLockedForEmployee = isEmployeeUser && isApprovedRecord;
 
   return (
-    <div className="space-y-4 pb-28 sm:pb-16 max-w-4xl mx-auto">
+    <div
+      className="space-y-4 pb-28 sm:pb-16 max-w-4xl mx-auto"
+      onChangeCapture={() => {
+        isDirtyRef.current = true;
+      }}
+    >
       {/* Locked Notice for Staff Members */}
       {isLockedForEmployee && (
         <div className="p-4 bg-red-50 border border-red-300 rounded-xl text-xs text-red-900 flex items-start gap-3">
