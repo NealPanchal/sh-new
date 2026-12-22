@@ -702,9 +702,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (res && !skipServerSync) {
       try {
         const { saveChallanToFirebase } = await import('@/lib/firebase-service');
-        const serverResolved = await saveChallanToFirebase(res);
+        const syncPayload: Challan =
+          !items && (!Array.isArray(res.items) || res.items.length === 0)
+            ? (() => {
+                const copy = { ...res };
+                delete (copy as any).items;
+                return copy;
+              })()
+            : res;
+        const serverResolved = await saveChallanToFirebase(syncPayload);
         const serverSaved = Boolean((serverResolved as any)?.__serverSaved);
         if (serverSaved && serverResolved && serverResolved.id) {
+          const resolvedItems =
+            Array.isArray(serverResolved.items) && serverResolved.items.length > 0 && (!res.items || res.items.length === 0)
+              ? serverResolved.items
+              : undefined;
           finalRes = store.updateChallan(
             id,
             {
@@ -714,7 +726,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               status: serverResolved.status,
               updated_at: serverResolved.updated_at,
             },
-            undefined,
+            resolvedItems,
             true
           ) || serverResolved;
         }

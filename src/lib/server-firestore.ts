@@ -248,7 +248,17 @@ export async function fetchAllChallansWithMeta(
     const tExisting = new Date(existing.updated_at || existing.created_at || 0).getTime();
     const tIncoming = new Date(c.updated_at || c.created_at || 0).getTime();
     if (tIncoming >= tExisting) {
-      merged.set(c.id, c);
+      const keepExistingItems =
+        (!Array.isArray(c.items) || c.items.length === 0) &&
+        Array.isArray(existing.items) &&
+        existing.items.length > 0;
+      merged.set(c.id, keepExistingItems ? { ...c, items: existing.items } : c);
+    } else if (
+      (!Array.isArray(existing.items) || existing.items.length === 0) &&
+      Array.isArray(c.items) &&
+      c.items.length > 0
+    ) {
+      merged.set(c.id, { ...existing, items: c.items });
     }
   };
 

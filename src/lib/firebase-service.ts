@@ -207,11 +207,20 @@ export async function ensureChallanConfirmedBeforeOutput(
  */
 export async function saveChallanToFirebase(challan: Challan): Promise<Challan> {
   let finalChallan: Challan = challan;
-  const data = sanitizeForFirestore({
+  const rawPayload: Record<string, any> = {
     ...challan,
     id: challan.id,
     updated_at: new Date().toISOString(),
-  });
+  };
+  // Never overwrite existing server items with an empty items array during status/metadata updates
+  if (
+    (!Array.isArray(rawPayload.items) || rawPayload.items.length === 0) &&
+    !rawPayload.allow_empty_items &&
+    ((Number(rawPayload.total_quantity) || 0) > 0 || (Number(rawPayload.total_amount) || 0) > 0)
+  ) {
+    delete rawPayload.items;
+  }
+  const data = sanitizeForFirestore(rawPayload);
 
   if (typeof window !== 'undefined' && challan?.id) {
     markPendingSyncChallan(challan.id);

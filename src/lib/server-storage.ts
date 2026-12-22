@@ -629,8 +629,13 @@ function normalizeAndMergeWithLocal(filename: string, remoteData: any, fromCloud
         const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
         const winner = tRemote >= tLocal ? { ...existing, ...rc } : { ...rc, ...existing };
         if (!Array.isArray(winner.items) || winner.items.length === 0) {
-          const fallbackItems = tRemote >= tLocal ? existing.items : rc.items;
-          if (Array.isArray(fallbackItems) && fallbackItems.length > 0) {
+          const fallbackItems =
+            Array.isArray(rc.items) && rc.items.length > 0
+              ? rc.items
+              : Array.isArray(existing.items) && existing.items.length > 0
+              ? existing.items
+              : null;
+          if (fallbackItems) {
             winner.items = fallbackItems;
           }
         }

@@ -277,8 +277,12 @@ export default function ChallanDetailPage() {
         const remoteTs = new Date(remote.updated_at || remote.created_at || 0).getTime();
         const localMissingItems = !Array.isArray(local?.items) || local.items.length === 0;
         const remoteHasItems = Array.isArray(remote.items) && remote.items.length > 0;
+        const mergedView =
+          remoteHasItems || !localMissingItems || !local
+            ? remote
+            : { ...remote, items: local.items };
         if (!local || remoteTs > localTs || (localMissingItems && remoteHasItems)) {
-          setChallan(remote);
+          setChallan(mergedView);
           setPageLoading(false);
         }
         return true;

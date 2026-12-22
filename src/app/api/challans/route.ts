@@ -310,7 +310,17 @@ async function mergeLocalAndRemoteChallans(
           const tLocal = new Date(existing.updated_at || existing.created_at || 0).getTime();
           const tRemote = new Date(rc.updated_at || rc.created_at || 0).getTime();
           if (tRemote >= tLocal) {
-            map.set(rc.id, rc);
+            const keepExistingItems =
+              (!Array.isArray(rc.items) || rc.items.length === 0) &&
+              Array.isArray(existing.items) &&
+              existing.items.length > 0;
+            map.set(rc.id, keepExistingItems ? { ...rc, items: existing.items } : rc);
+          } else if (
+            (!Array.isArray(existing.items) || existing.items.length === 0) &&
+            Array.isArray(rc.items) &&
+            rc.items.length > 0
+          ) {
+            map.set(rc.id, { ...existing, items: rc.items });
           }
         }
       }
@@ -341,7 +351,17 @@ async function mergeLocalAndRemoteChallans(
       const tExisting = new Date(existing.updated_at || existing.created_at || 0).getTime();
       const tLocal = new Date(c.updated_at || c.created_at || 0).getTime();
       if (tLocal > tExisting) {
-        map.set(c.id, c);
+        const keepExistingItems =
+          (!Array.isArray(c.items) || c.items.length === 0) &&
+          Array.isArray(existing.items) &&
+          existing.items.length > 0;
+        map.set(c.id, keepExistingItems ? { ...c, items: existing.items } : c);
+      } else if (
+        (!Array.isArray(existing.items) || existing.items.length === 0) &&
+        Array.isArray(c.items) &&
+        c.items.length > 0
+      ) {
+        map.set(c.id, { ...existing, items: c.items });
       }
     }
   }
@@ -1225,7 +1245,7 @@ export async function POST(req: NextRequest) {
     }
     const isNewCreation = idx < 0;
     const previousChallanNumber = idx >= 0 ? challans[idx]?.challan_number : null;
-    const cleanItems = (validChallan.items || []).map((it, i) => {
+    const incomingItems = (validChallan.items || []).map((it, i) => {
       const codeVal = it.code || it.item_code || it.product_id || null;
       return {
         ...it,
@@ -1242,6 +1262,31 @@ export async function POST(req: NextRequest) {
         created_at: it.created_at || now,
       };
     });
+
+    const existingItems = idx >= 0 && Array.isArray(challans[idx]?.items) ? challans[idx].items : [];
+    const preserveExistingItems =
+      idx >= 0 &&
+      existingItems.length > 0 &&
+      incomingItems.length === 0 &&
+      body.allow_empty_items !== true;
+
+    // Never allow a brand-new billed challan with total_quantity/total_amount > 0 to persist empty items
+    if (
+      isNewCreation &&
+      incomingItems.length === 0 &&
+      body.allow_empty_items !== true &&
+      ((Number(validChallan.total_quantity) || 0) > 0 || (Number(validChallan.total_amount) || 0) > 0)
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Challan items cannot be empty when quantity or amount is non-zero. Please re-enter items.',
+        },
+        { status: 422 }
+      );
+    }
+
+    const cleanItems: any[] = preserveExistingItems ? existingItems : incomingItems;
 
     // Revision Tracking: Track exact changes when challan is edited
     let revisionHistory = Array.isArray(challans[idx]?.revision_history)
@@ -1264,25 +1309,27 @@ export async function POST(req: NextRequest) {
         diffs.push(`Total Quantity changed from ${prev.total_quantity} to ${validChallan.total_quantity}`);
       }
 
-      // Check items modifications (rates / quantities)
+      // Check items modifications only when incoming items were explicitly provided
       const prevItems = prev.items || [];
-      cleanItems.forEach((newItem, i) => {
-        const oldItem = prevItems[i] || prevItems.find((o: any) => o.id === newItem.id || o.item_description === newItem.item_description);
-        if (oldItem) {
-          if (oldItem.rate !== newItem.rate) {
-            diffs.push(
-              `Item "${newItem.item_description || 'Item #' + (i + 1)}": Rate changed from ₹${oldItem.rate ?? 0} to ₹${newItem.rate ?? 0}`
-            );
+      if (!preserveExistingItems) {
+        cleanItems.forEach((newItem: any, i: number) => {
+          const oldItem = prevItems[i] || prevItems.find((o: any) => o.id === newItem.id || o.item_description === newItem.item_description);
+          if (oldItem) {
+            if (oldItem.rate !== newItem.rate) {
+              diffs.push(
+                `Item "${newItem.item_description || 'Item #' + (i + 1)}": Rate changed from ₹${oldItem.rate ?? 0} to ₹${newItem.rate ?? 0}`
+              );
+            }
+            if (oldItem.quantity !== newItem.quantity) {
+              diffs.push(
+                `Item "${newItem.item_description || 'Item #' + (i + 1)}": Qty changed from ${oldItem.quantity} to ${newItem.quantity}`
+              );
+            }
+          } else {
+            diffs.push(`Added new item: "${newItem.item_description || 'Item #' + (i + 1)}" (Qty: ${newItem.quantity}, Rate: ₹${newItem.rate || 0})`);
           }
-          if (oldItem.quantity !== newItem.quantity) {
-            diffs.push(
-              `Item "${newItem.item_description || 'Item #' + (i + 1)}": Qty changed from ${oldItem.quantity} to ${newItem.quantity}`
-            );
-          }
-        } else {
-          diffs.push(`Added new item: "${newItem.item_description || 'Item #' + (i + 1)}" (Qty: ${newItem.quantity}, Rate: ₹${newItem.rate || 0})`);
-        }
-      });
+        });
+      }
 
       // Check delivery address / site
       if ((prev.site_name || '') !== (validChallan.site_name || '')) {
@@ -1333,7 +1380,7 @@ export async function POST(req: NextRequest) {
         if (validChallan.total_amount != null && !isNaN(Number(validChallan.total_amount))) {
           return Number(validChallan.total_amount);
         }
-        const itemsSum = cleanItems.reduce((s, it) => {
+        const itemsSum = cleanItems.reduce((s: number, it: any) => {
           if (it.amount != null && !isNaN(Number(it.amount))) return s + Number(it.amount);
           return s + Math.max(0, (Number(it.quantity) || 0) * (Number(it.rate) || 0) - (Number(it.discount_amount) || 0));
         }, 0);

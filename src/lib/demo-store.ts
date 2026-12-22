@@ -241,69 +241,73 @@ function loadState(): DemoState {
 
 function saveState(state: DemoState): void {
   if (typeof window === 'undefined') return;
-  
-  const trySave = (data: DemoState, attempt = 0): boolean => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-      return true;
-    } catch (err: any) {
-      const isQuotaExceeded = 
-        err?.name === 'QuotaExceededError' || 
-        err?.code === 22 || 
-        err?.name === 'NS_ERROR_DOM_QUOTA_REACHED';
-      if (isQuotaExceeded && attempt < 3) {
-        console.warn(`[demo-store] localStorage quota exceeded, trimming data (attempt ${attempt + 1})`);
-        
-        // Trim non-essential heavy data
-        const trimmed = { ...data };
-        
-        if (attempt === 0) {
-          // First attempt: trim verbose revision_history on challans (keep last 3)
-          if (trimmed.challans) {
-            trimmed.challans = trimmed.challans.map((c: any) => ({
-              ...c,
-              revision_history: Array.isArray(c.revision_history) && c.revision_history.length > 3
-                ? c.revision_history.slice(-3)
-                : c.revision_history,
-            }));
-          }
-          // Trim activity log to last 100 entries
-          if (trimmed.activityLog && trimmed.activityLog.length > 100) {
-            trimmed.activityLog = trimmed.activityLog.slice(-100);
-          }
-          // Trim challan items to essential fields only if still too large
-          if (trimmed.challanItems && trimmed.challanItems.length > 5000) {
-            trimmed.challanItems = trimmed.challanItems.slice(-5000);
-          }
-        } else if (attempt === 1) {
-          // Second attempt: more aggressive trimming
-          if (trimmed.challans) {
-            trimmed.challans = trimmed.challans.map((c: any) => ({
-              ...c,
-              revision_history: undefined,
-              items: undefined, // items are in challanItems
-            }));
-          }
-          trimmed.activityLog = [];
-          trimmed.quotations = trimmed.quotations?.slice(-50) || [];
-        } else {
-          // Final attempt: keep only critical data
-          trimmed.customers = trimmed.customers?.slice(-200) || [];
-          trimmed.products = trimmed.products?.slice(-200) || [];
-          trimmed.challans = trimmed.challans?.slice(-500) || [];
-          trimmed.challanItems = trimmed.challanItems?.slice(-3000) || [];
-          trimmed.quotations = [];
-          trimmed.activityLog = [];
-        }
-        
-        return trySave(trimmed, attempt + 1);
-      }
-      console.error('[demo-store] Failed to save to localStorage:', err);
-      return false;
+
+  // Never duplicate items in both challan.items and state.challanItems in localStorage (halves storage size so 5MB quota isn't exceeded)
+  const buildSerializable = (data: DemoState, level: number): DemoState => {
+    const baseChallans = (data.challans || []).map((c: any) => {
+      const embeddedItems =
+        Array.isArray(c.items) && c.items.length > 0
+          ? c.items
+          : (data.challanItems || []).filter((it: any) => it && it.challan_id === c.id);
+      return {
+        ...c,
+        ...(embeddedItems.length > 0 ? { items: embeddedItems } : {}),
+        ...(level >= 1 ? { revision_history: Array.isArray(c.revision_history) ? c.revision_history.slice(-2) : c.revision_history } : {}),
+        ...(level >= 2 ? { revision_history: undefined } : {}),
+      };
+    });
+
+    if (level === 0) {
+      return {
+        ...data,
+        challans: baseChallans,
+        challanItems: [],
+      };
     }
+    if (level === 1) {
+      return {
+        ...data,
+        challans: baseChallans,
+        challanItems: [],
+        activityLog: (data.activityLog || []).slice(-50),
+      };
+    }
+    if (level === 2) {
+      return {
+        ...data,
+        challans: baseChallans.slice(0, 400),
+        challanItems: [],
+        activityLog: [],
+        quotations: (data.quotations || []).slice(0, 50),
+      };
+    }
+    return {
+      ...data,
+      customers: (data.customers || []).slice(0, 200),
+      products: (data.products || []).slice(0, 100),
+      challans: baseChallans.slice(0, 150),
+      challanItems: [],
+      quotations: [],
+      activityLog: [],
+    };
   };
-  
-  trySave(state);
+
+  for (let level = 0; level <= 3; level++) {
+    try {
+      const payload = buildSerializable(state, level);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      return;
+    } catch (err: any) {
+      const isQuotaExceeded =
+        err?.name === 'QuotaExceededError' ||
+        err?.code === 22 ||
+        err?.name === 'NS_ERROR_DOM_QUOTA_REACHED';
+      if (!isQuotaExceeded || level === 3) {
+        console.error('[demo-store] Failed to save to localStorage:', err);
+        return;
+      }
+    }
+  }
 }
 
 let state: DemoState = getDefaultState();
@@ -1345,7 +1349,16 @@ export function updateChallan(
 
   const updated = getChallan(id);
   if (updated && !skipServerSync) {
-    saveChallanToFirebase(updated).catch((err) =>
+    // When doing a status/metadata update without editing items, never send an empty items array that could overwrite server items
+    const syncPayload: Challan =
+      !items && (!Array.isArray(updated.items) || updated.items.length === 0)
+        ? (() => {
+            const copy = { ...updated };
+            delete (copy as any).items;
+            return copy;
+          })()
+        : updated;
+    saveChallanToFirebase(syncPayload).catch((err) =>
       console.warn('Firebase updateChallan sync:', err)
     );
   }
