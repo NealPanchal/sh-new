@@ -930,10 +930,10 @@ export async function POST(req: NextRequest) {
     }
 
     const validChallan = validationResult.data;
-    // Always merge Cloud DB + active recent atomic locks in parallel so all concurrent devices share exact global numbering fast
+    // Use lightweight version-checked snapshot cache (skips 2.92MB re-download when unchanged) + live recent locks
     const recentLocksSince = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
     const [{ list: mergedList, deletedIds, cloudSynced, bundleLoaded }, existingChLocks, existingPiLocks] = await Promise.all([
-      mergeLocalAndRemoteChallans(true, true),
+      mergeLocalAndRemoteChallans(true, false),
       fetchCollectionDocsFromSupabase('challan_num_locks', [], recentLocksSince).catch(() => []),
       fetchCollectionDocsFromSupabase('pi_num_locks', [], recentLocksSince).catch(() => []),
     ]);
@@ -1023,8 +1023,8 @@ export async function POST(req: NextRequest) {
     if (idx < 0 && validChallan.customer_id && operatorRole !== 'admin') {
       try {
         await Promise.all([
-          syncFromFirestoreIfCold('credit_exceptions.json', [], true),
-          syncFromFirestoreIfCold('customers.json', [], true),
+          syncFromFirestoreIfCold('credit_exceptions.json', [], false),
+          syncFromFirestoreIfCold('customers.json', [], false),
           syncFromFirestoreIfCold('payments.json', [], false),
           syncFromFirestoreIfCold('goods_returns.json', [], false),
         ]);

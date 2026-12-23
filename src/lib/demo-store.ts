@@ -82,7 +82,7 @@ export async function persistCustomerToServer(
     console.warn('Firebase saveCustomer sync note:', err);
   });
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const apiRes = await fetch('/api/customers', {
         method: 'POST',
@@ -95,8 +95,8 @@ export async function persistCustomerToServer(
 
       const data = await apiRes.json().catch(() => ({}));
       if (!apiRes.ok || !data.success) {
-        if (attempt === 0 && (apiRes.status >= 500 || apiRes.status === 0)) {
-          await new Promise((r) => setTimeout(r, 400));
+        if (attempt < 2 && (apiRes.status >= 500 || apiRes.status === 0 || apiRes.status === 408 || apiRes.status === 429)) {
+          await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
           continue;
         }
         return {
@@ -116,8 +116,8 @@ export async function persistCustomerToServer(
 
       return { success: true, customer };
     } catch (err: any) {
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 400));
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
         continue;
       }
       return {

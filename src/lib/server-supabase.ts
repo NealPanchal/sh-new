@@ -10,12 +10,12 @@ let supabaseClient: SupabaseClient | null = null;
 let cachedSupabaseUrl = '';
 let cachedSupabaseKey = '';
 
-const SUPABASE_TIMEOUT_MS = 8000;
-const SUPABASE_BUNDLE_TIMEOUT_MS = 10000;
-const SUPABASE_WRITE_TIMEOUT_MS = 9000;
-const SUPABASE_BUNDLE_WRITE_TIMEOUT_MS = 12000;
-const SUPABASE_WRAPPER_TIMEOUT_MS = 13000;
-const SUPABASE_COOLDOWN_MS = 15000;
+const SUPABASE_TIMEOUT_MS = 12000;
+const SUPABASE_BUNDLE_TIMEOUT_MS = 20000;
+const SUPABASE_WRITE_TIMEOUT_MS = 14000;
+const SUPABASE_BUNDLE_WRITE_TIMEOUT_MS = 22000;
+const SUPABASE_WRAPPER_TIMEOUT_MS = 24000;
+const SUPABASE_COOLDOWN_MS = 8000;
 let supabaseUnhealthyUntil = 0;
 let consecutiveFailures = 0;
 
@@ -30,11 +30,11 @@ function recordSupabaseSuccess(): void {
 
 function tripSupabaseCooldown(reason?: string): void {
   consecutiveFailures += 1;
-  if (consecutiveFailures >= 2) {
+  if (consecutiveFailures >= 4) {
     supabaseUnhealthyUntil = Date.now() + SUPABASE_COOLDOWN_MS;
-    console.warn(`[Supabase] Tripped 15s circuit breaker after ${consecutiveFailures} failures${reason ? `: ${reason}` : ''}`);
+    console.warn(`[Supabase] Tripped 8s circuit breaker after ${consecutiveFailures} failures${reason ? `: ${reason}` : ''}`);
   } else {
-    console.warn(`[Supabase] Transient failure (${consecutiveFailures}/2)${reason ? `: ${reason}` : ''}`);
+    console.warn(`[Supabase] Transient failure (${consecutiveFailures}/4)${reason ? `: ${reason}` : ''}`);
   }
 }
 
@@ -160,7 +160,7 @@ export async function saveDocToSupabase(
       }
     }, false, wrapperTimeout);
     if (ok) return true;
-    if (Date.now() - startMs > 2500 || isSupabaseInCooldown()) break;
+    if (Date.now() - startMs > 14000 || isSupabaseInCooldown()) break;
   }
   return false;
 }

@@ -660,6 +660,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (serverResolved && serverResolved.id) {
         finalRes = { ...serverResolved };
         (finalRes as any).__serverSaved = saved;
+        if (!saved && (serverResolved as any).__serverError) {
+          (finalRes as any).__serverError = (serverResolved as any).__serverError;
+          (finalRes as any).__serverStatus = (serverResolved as any).__serverStatus;
+        }
         if (
           serverResolved.challan_number !== res.challan_number ||
           serverResolved.pi_number !== res.pi_number

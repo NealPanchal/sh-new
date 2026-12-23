@@ -281,8 +281,10 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
     markPendingSyncChallan(challan.id);
   }
 
-  // 1. Authoritative Server DB save first (with 1 automatic retry) so concurrent staff never get duplicate numbers
+  // 1. Authoritative Server DB save first (up to 3 attempts on transient network/5xx errors) so concurrent staff never get duplicate numbers
   let serverSaved = false;
+  let lastServerError = '';
+  let lastServerStatus = 0;
   if (typeof window !== 'undefined') {
     const token = getClientAuthToken();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -290,13 +292,13 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const res = await fetch('/api/challans', {
           method: 'POST',
           credentials: 'same-origin',
           cache: 'no-store',
-          signal: AbortSignal.timeout(26000),
+          signal: AbortSignal.timeout(28000),
           headers,
           body: JSON.stringify({ challan: data }),
         });
@@ -305,11 +307,15 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
           if (resJson?.success && resJson?.challan) {
             finalChallan = resJson.challan as Challan;
             serverSaved = true;
+            lastServerError = '';
+            lastServerStatus = 200;
             markServerConfirmedChallan(finalChallan);
             break;
           }
         } else {
           const errJson = await res.json().catch(() => ({}));
+          lastServerStatus = res.status;
+          lastServerError = errJson?.error || `Server error (HTTP ${res.status})`;
           console.error(`Server DB save error (attempt ${attempt + 1}):`, res.status, errJson);
           if (res.status === 403 && challan.id) {
             // Employee attempted re-POST on a challan already finalized/approved on cloud server; verify GET & clear stale pending flag
@@ -325,6 +331,7 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
                 if (verifyJson?.challan?.id && verifyJson.challan.challan_number) {
                   finalChallan = verifyJson.challan as Challan;
                   serverSaved = true;
+                  lastServerError = '';
                   markServerConfirmedChallan(finalChallan);
                   break;
                 }
@@ -335,16 +342,24 @@ export async function saveChallanToFirebase(challan: Challan): Promise<Challan> 
             break;
           }
         }
-      } catch (err) {
+      } catch (err: any) {
+        lastServerError =
+          err?.name === 'TimeoutError'
+            ? 'Server took too long to respond (timeout).'
+            : err?.message || 'Network connection error while reaching server.';
         console.warn(`Server DB sync network error (attempt ${attempt + 1}):`, err);
       }
-      if (attempt < 1) {
-        await new Promise((r) => setTimeout(r, 350));
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
       }
     }
   }
 
   (finalChallan as any).__serverSaved = serverSaved;
+  if (!serverSaved && lastServerError) {
+    (finalChallan as any).__serverError = lastServerError;
+    (finalChallan as any).__serverStatus = lastServerStatus;
+  }
 
   // 2. Mirror ONLY server-verified challan (with server-assigned sequential number) to Cloud Firestore
   if (serverSaved || typeof window === 'undefined') {

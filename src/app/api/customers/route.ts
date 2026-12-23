@@ -171,7 +171,7 @@ export async function POST(req: NextRequest) {
   const operatorUsername = session.username;
 
   try {
-    await syncFromFirestoreIfCold('customers.json', [], !isSupabaseInCooldown());
+    await syncFromFirestoreIfCold('customers.json', [], false);
     const body = await req.json();
 
     // Fast non-destructive bulk merge from a device/backup into server DB

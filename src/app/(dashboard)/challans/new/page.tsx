@@ -1442,10 +1442,13 @@ function CreateChallanContent() {
       );
 
       const serverConfirmed = (challan as any).__serverSaved === true;
+      const serverErrMsg = String((challan as any).__serverError || '').trim();
 
       if (!serverConfirmed && (action === 'print' || action === 'whatsapp')) {
         showToast(
-          `Challan saved locally, but cloud server is unreachable — sync & confirm unique Challan No. before printing/sharing so it doesn't clash.`,
+          serverErrMsg
+            ? `Server error: ${serverErrMsg}`
+            : `Challan saved locally, but cloud server is unreachable — sync & confirm unique Challan No. before printing/sharing.`,
           'error'
         );
         router.replace(`/challans/${challan.id}`);
@@ -1486,7 +1489,9 @@ function CreateChallanContent() {
 
       if (!serverConfirmed) {
         showToast(
-          `Challan ${challan.challan_number} saved locally ONLY — cloud server has NOT confirmed its Challan No. yet. Do NOT print/share until cloud sync completes.`,
+          serverErrMsg
+            ? `Cloud save failed: ${serverErrMsg}`
+            : `Challan ${challan.challan_number} saved locally ONLY — cloud server has NOT confirmed its Challan No. yet. Do NOT print/share until cloud sync completes.`,
           'error'
         );
       } else if (previewBeforeSave && challan.challan_number !== previewBeforeSave) {
